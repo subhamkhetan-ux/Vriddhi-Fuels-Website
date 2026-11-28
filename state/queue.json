@@ -9653,6 +9653,27 @@
       },
       "queued_at": "2026-11-28T14:15:22.357032+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "97818047e0bd8ebd",
+      "gmail_msg_id": "1883146847363295398",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "29/11/2026",
+      "date_serial": 46355,
+      "amount": 500000.0,
+      "raw_payer": "INDIABUILD INFRA PRIVATE LIMITED",
+      "customer": "Indiabuild Infra Private Limited",
+      "candidates": [
+        "Indiabuild Infra Private Limited"
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-11-28T23:45:27.499390+00:00",
+      "status": "matched"
     }
   ]
 }
