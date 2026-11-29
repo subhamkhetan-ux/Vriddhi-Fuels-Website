@@ -9699,6 +9699,27 @@
       },
       "queued_at": "2026-11-29T02:45:23.880965+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "bb14b6eadab0b0bf",
+      "gmail_msg_id": "1883178899370130516",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "29/11/26",
+      "date_serial": 46355,
+      "amount": 46705.0,
+      "raw_payer": "mail. Please do not reply.\r",
+      "customer": "Swagat Sundar Mohanty",
+      "candidates": [
+        "Swagat Sundar Mohanty"
+      ],
+      "match_tier": "info_scan",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-11-29T08:15:26.854957+00:00",
+      "status": "matched"
     }
   ]
 }
