@@ -10036,6 +10036,27 @@
       },
       "queued_at": "2026-12-01T12:45:30.045979+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "fbf938c908cc17e1",
+      "gmail_msg_id": "1883379351564299743",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "01/12/26",
+      "date_serial": 46357,
+      "amount": 586462.0,
+      "raw_payer": "VIRENDRA LOGISTICS PVT",
+      "customer": "Virendra Logistics Private Limited",
+      "candidates": [
+        "Virendra Logistics Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-01T13:15:27.184302+00:00",
+      "status": "matched"
     }
   ]
 }
