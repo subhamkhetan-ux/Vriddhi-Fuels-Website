@@ -9973,6 +9973,48 @@
       },
       "queued_at": "2026-12-01T10:15:35.839750+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "b68c59449b93618c",
+      "gmail_msg_id": "1883371593605145055",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "01/12/26",
+      "date_serial": 46357,
+      "amount": 5000000.0,
+      "raw_payer": "DBL SIARMAL COAL MINES",
+      "customer": "Dbl-Siarmal Coal Mines Private Limited",
+      "candidates": [
+        "Dbl-Siarmal Coal Mines Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-01T11:15:28.547185+00:00",
+      "status": "matched"
+    },
+    {
+      "entry_id": "c0dfcb40c418560b",
+      "gmail_msg_id": "1883372171666037236",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "01/12/2026",
+      "date_serial": 46357,
+      "amount": 120888.0,
+      "raw_payer": "ANKITA AIR PRODUCTS PVT LTD",
+      "customer": "M/s  Ankita Air Products Private Limited",
+      "candidates": [
+        "M/s  Ankita Air Products Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-01T11:15:30.303110+00:00",
+      "status": "matched"
     }
   ]
 }
