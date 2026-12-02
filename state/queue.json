@@ -10132,6 +10132,48 @@
       },
       "queued_at": "2026-12-02T08:00:27.789071+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "1a15fe82564d041c",
+      "gmail_msg_id": "1883457720273230418",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "02/12/26",
+      "date_serial": 46358,
+      "amount": 1192806.0,
+      "raw_payer": "ORISSA METALIKS",
+      "customer": "Orissa Metaliks Private Limited",
+      "candidates": [
+        "Orissa Metaliks Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-02T10:00:30.332470+00:00",
+      "status": "matched"
+    },
+    {
+      "entry_id": "8c8becb2b313e394",
+      "gmail_msg_id": "1883458020313233297",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "02/12/26",
+      "date_serial": 46358,
+      "amount": 596398.0,
+      "raw_payer": "GRK LOGISTICS PVT LTD",
+      "customer": "Grk Logistics Private Limited",
+      "candidates": [
+        "Grk Logistics Private Limited"
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-02T10:00:30.333493+00:00",
+      "status": "matched"
     }
   ]
 }
