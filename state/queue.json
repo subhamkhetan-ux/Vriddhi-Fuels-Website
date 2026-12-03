@@ -10247,6 +10247,27 @@
       },
       "queued_at": "2026-12-03T08:17:03.462562+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "5463a306bc7acf1e",
+      "gmail_msg_id": "1883546522819704369",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "03/12/26",
+      "date_serial": 46359,
+      "amount": 1789202.0,
+      "raw_payer": "MAA KARNI EARTH MOVERS",
+      "customer": "Maa Karni Earthmover Private Limited",
+      "candidates": [
+        "Maa Karni Earthmover Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-03T09:30:25.150064+00:00",
+      "status": "matched"
     }
   ]
 }
