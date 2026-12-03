@@ -10268,6 +10268,48 @@
       },
       "queued_at": "2026-12-03T09:30:25.150064+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "4f3b9786034ab7fe",
+      "gmail_msg_id": "1883547135376814801",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "03/12/26",
+      "date_serial": 46359,
+      "amount": 596402.0,
+      "raw_payer": "BKD LOGISTICS PVT LTD",
+      "customer": "Bkd Logistics Private Limited",
+      "candidates": [
+        "Bkd Logistics Private Limited"
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-03T09:45:51.006285+00:00",
+      "status": "matched"
+    },
+    {
+      "entry_id": "b652770600aacf1b",
+      "gmail_msg_id": "1883547203434035154",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "03/12/26",
+      "date_serial": 46359,
+      "amount": 1192800.0,
+      "raw_payer": "BHASKAR EARTH MOVERS PVT LTD",
+      "customer": "Bhaskar Earthmover Private Limited",
+      "candidates": [
+        "Bhaskar Earthmover Private Limited"
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-03T09:45:51.007078+00:00",
+      "status": "matched"
     }
   ]
 }
