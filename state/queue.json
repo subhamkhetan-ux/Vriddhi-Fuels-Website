@@ -10204,7 +10204,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-03T02:45:37.610608+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-04T03:15:24.777080+00:00"
     },
     {
       "entry_id": "7cb19a9558e7e974",
@@ -10225,7 +10227,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-03T03:15:36.683815+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-04T03:15:24.777080+00:00"
     },
     {
       "entry_id": "5b79017fa78661c5",
@@ -10246,7 +10250,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-03T08:17:03.462562+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-04T03:15:24.777080+00:00"
     },
     {
       "entry_id": "5463a306bc7acf1e",
@@ -10267,7 +10273,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-03T09:30:25.150064+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-04T03:15:24.777080+00:00"
     },
     {
       "entry_id": "4f3b9786034ab7fe",
@@ -10288,7 +10296,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-03T09:45:51.006285+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-04T03:15:24.777080+00:00"
     },
     {
       "entry_id": "b652770600aacf1b",
@@ -10309,7 +10319,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-03T09:45:51.007078+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-04T03:15:24.777080+00:00"
     },
     {
       "entry_id": "dd5426cf7b8351c0",
@@ -10330,7 +10342,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-04T02:15:30.159265+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-04T03:15:24.777080+00:00"
     },
     {
       "entry_id": "4ed5e2db01f1d36a",
@@ -10351,7 +10365,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-04T03:04:05.742360+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-04T03:15:24.777080+00:00"
     }
   ]
 }
