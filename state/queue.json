@@ -10533,6 +10533,27 @@
       },
       "queued_at": "2026-12-05T10:00:28.185430+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "c67557140b146ace",
+      "gmail_msg_id": "1883732297567886701",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "05/12/26",
+      "date_serial": 46361,
+      "amount": 40000.0,
+      "raw_payer": "MINERAL CO",
+      "customer": "Mineral Co.",
+      "candidates": [
+        "Mineral Co."
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-05T10:45:23.117441+00:00",
+      "status": "matched"
     }
   ]
 }
