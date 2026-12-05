@@ -10458,6 +10458,37 @@
       },
       "queued_at": "2026-12-05T03:15:27.600607+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "425368e4607bff93",
+      "gmail_msg_id": "1883712436445155023",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "05/12/26",
+      "date_serial": 46361,
+      "amount": 10000.0,
+      "raw_payer": "mail. Please do not reply.\r",
+      "customer": null,
+      "candidates": [
+        "Swagat Sundar Mohanty",
+        "Pine Labs Nodal Account",
+        "A.K.V. Logistics",
+        "Aryan Ispat & Power Private Ltd.",
+        "Bkd Logistics Private Limited",
+        "Bhaskar Earthmover Private Limited",
+        "Vendor Account IOCL Freight",
+        "Sunil Kumar Khetan Transaction"
+      ],
+      "match_tier": "nomatch",
+      "flags": {
+        "outlier": false,
+        "amount_hint": "Swagat Sundar Mohanty"
+      },
+      "queued_at": "2026-12-05T05:30:27.092869+00:00",
+      "error": "could not extract: payer",
+      "raw_text": "ALERT\nDear Customer,\r\n\r\nGreetings from ICICI Bank.\r\n\r\nYour ICICI Bank Account XX716 has been credited with Rs. 10,000.00 on 05-Dec-26. Info: UPI*MANAS KUMA*XX5124@axl*Payment fr*State Bank*86.\r\n\r\nThe Available Balance in your account is Rs. 1,56,840.22.\r\n\r\nIn case you have not done this transaction, please call on 00914071403333  from your registered mobile number.\r\n\r\nNEVER SHARE your Card number, CVV, PIN, OTP, Internet Banking User ID, Password or URN with anyone, even if the caller claims to be a bank employee. Sharing these details can lead to unauthorised access to your account.\r\n\r\nLooking forward to more opportunities to be of service to you.\r\n\r\nSincerely,\r\n\r\nCustomer Service Team\r\nICICI Bank Limited\r\n\r\nThis is an auto generated e-mail. Please do not reply.\r\n\r\n",
+      "status": "review"
     }
   ]
 }
