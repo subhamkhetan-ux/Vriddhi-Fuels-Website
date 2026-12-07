@@ -10605,7 +10605,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-07T03:15:32.884100+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-07T04:15:26.667289+00:00"
     }
   ]
 }
