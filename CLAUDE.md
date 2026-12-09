@@ -361,5 +361,12 @@ Edit `tally/daybook.js` (export) and `tally/bridge.js` (voucher creation). Verif
    - Exact changes requested by the user
    - Visual findings and marked/affected UI elements from the screenshots
    - Relevant files, Supabase schemas/RPCs, and test commands
-2. Instruct the user to run `/clear`, switch to `/model nvidia/nemotron-3-ultra-550b-a55b`, and paste the **Coding Handoff Brief** to execute branching, code changes, tests, and PR creation cleanly without carrying image payloads into the 550B text model.
+2. Instruct the user to run `/clear` and paste the **Coding Handoff Brief** to execute branching, code changes, tests, and PR creation cleanly without carrying image payloads into the 550B text model.
 3. If the user asks to proceed directly without `/clear` after an image turn, stay on `nvidia/nemotron-3.5-super-vl-120b-a12b` so image history never triggers a `400` error on the 550B model.
+
+## Repo Architecture & Token-Saving Rule (Graphify)
+- Before searching or reading multiple source files to map structure, imports, or dependencies, ALWAYS read `graphify-out/GRAPH_REPORT.md` and query/inspect `graphify-out/graph.json` first instead of broad file-tree or grep scans.
+- Use the `.claude/skills/graphify` skill when updating or querying the graph, and include the exact affected files and dependency links in the **Coding Handoff Brief**.
+
+## UI & Interaction Polish Rule (Emil Kowalski Design Skills)
+- Whenever modifying UI components, tabs, buttons, layouts, or transitions, use the `emil-design-eng` and `ask-emil` skills from `~/.claude/skills/` to keep interactions crisp, accessible, and layout-shift-free.

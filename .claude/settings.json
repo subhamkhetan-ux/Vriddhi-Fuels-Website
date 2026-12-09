@@ -15,7 +15,9 @@
       "Bash(npm *)",
       "Bash(node *)",
       "Bash(pytest*)",
-      "Bash(python*)"
+      "Bash(python*)",
+      "Bash(graphify*)",
+      "Bash(python3*graphify*)"
     ],
     "deny": [
       "Bash(git push --force*)",
