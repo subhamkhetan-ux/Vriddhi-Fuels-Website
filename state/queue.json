@@ -10807,6 +10807,69 @@
       },
       "queued_at": "2026-12-09T04:15:35.995172+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "c0d2085e04163057",
+      "gmail_msg_id": "1884096317248133179",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "09/12/2026",
+      "date_serial": 46365,
+      "amount": 9833.0,
+      "raw_payer": "SIMAR INFRASTRUCTURES LTD",
+      "customer": "Simar Infrastructure LTD",
+      "candidates": [
+        "Simar Infrastructure LTD"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-09T11:15:26.047507+00:00",
+      "status": "matched"
+    },
+    {
+      "entry_id": "737fd3e5edb79130",
+      "gmail_msg_id": "1884096319708534944",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "09/12/2026",
+      "date_serial": 46365,
+      "amount": 9931.0,
+      "raw_payer": "SIMAR INFRASTRUCTURES LTD",
+      "customer": "Simar Infrastructure LTD",
+      "candidates": [
+        "Simar Infrastructure LTD"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-09T11:15:26.047802+00:00",
+      "status": "matched"
+    },
+    {
+      "entry_id": "60755542fb31b2e4",
+      "gmail_msg_id": "1884096456725085934",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "09/12/2026",
+      "date_serial": 46365,
+      "amount": 10423.0,
+      "raw_payer": "SIMAR INFRASTRUCTURES LTD",
+      "customer": "Simar Infrastructure LTD",
+      "candidates": [
+        "Simar Infrastructure LTD"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-09T11:15:26.048067+00:00",
+      "status": "matched"
     }
   ]
 }
