@@ -1716,6 +1716,7 @@ const DEFAULT_VEHICLES = [
   { plate:"OR15R1110", caps:[3985,3985,3985],       color:"#2d7d46" },
   { plate:"OR15R5510", caps:[3985,3985,3985],       color:"#8a5a1e" },
   { plate:"OR15R9360", caps:[4485,4485,4485,4485],  color:"#6a3d8c" },
+  { plate:"OD15AF5510", caps:[50],                  color:"#b3402f" },   // Bolero: one 50 L chamber (its own dispenser)
 ];
 const VCOLORS = ["#1f6f8b","#2d7d46","#8a5a1e","#6a3d8c","#b3402f","#2f6f6f","#5a4bd1","#946a00"];
 let VEHICLES = DEFAULT_VEHICLES.slice();
@@ -2622,9 +2623,11 @@ function endDay(){
 // The compact "loaded now" card: what is in each tanker and the total. A tanker
 // sent for sale in the last 6 hours is out on its trip — the Decanting app
 // counts it as not available to load until then (decant/js/core.js).
-// OD15AF5510 (the Bolero with its own dispenser) is left out of the card.
+// OD15AF5510 (the Bolero with its own dispenser) is a real tanker now — it has
+// its own 50 L chamber (caps:[50]) and loads are recorded normally, so it is
+// included in both the Loaded now card and the Previous Day card.
 const SALE_OFF_MS=6*3600*1000;
-const SUM_EXCLUDE=["OD15AF5510"];
+const SUM_EXCLUDE=[];
 function lastSaleTs(plate){
   let t=0; for(const e of LOG) if(e.plate===plate && e.kind==="dispatch" && e.ts>t) t=e.ts;
   return t;
@@ -2654,9 +2657,10 @@ function renderLoadSum(){
 }
 /* "Previous day": what the last closed business day (End Day, or the 7:30 AM
    auto close) loaded and sold — per tanker, with each sale. The records are
-   the History screen's (groupKey / bizDate); OD15AF5510 is left out as in the
-   Loaded now card. Shown to everyone; saving it as a picture / PDF is admin
-   only (as the Reports are). The litres sold are the litres sent for sale. */
+   the History screen's (groupKey / bizDate); all tankers including OD15AF5510
+   are shown (none are excluded from this card). Shown to everyone; saving it as
+   a picture / PDF is admin only (as the Reports are). The litres sold are the
+   litres sent for sale. */
 function prevDaySummary(){
   const day=lastCloseDate(); if(!day || !window.Slip) return null;
   const evs=LOG.filter(e=>!isOpen(e) && bizDate(e)===day);
@@ -2700,7 +2704,7 @@ function openDaySummary(){
   let tagsOk=true;
   openSlip({ head:"Day summary", sub:lab+" · loaded "+fmt(T.loaded)+" L · sold "+fmt(T.sold)+" L",
     note:()=>"By tanker: the litres loaded, and each sale with the customer it went to and the invoice no(s) tagged on it — “Invoice to follow” where none is tagged yet"
-      +(tagsOk ? "" : " (the invoice tags couldn't be read just now)")+". "+SUM_EXCLUDE.join(", ")+" is left out. For our own records — not for customers.",
+      +(tagsOk ? "" : " (the invoice tags couldn't be read just now)")+"."+(SUM_EXCLUDE.length ? " "+SUM_EXCLUDE.join(", ")+" is left out." : "")+" For our own records — not for customers.",
     name:"Day-summary-"+s.day.replace(/-/g,""),
     // the tagged bills (the invoice check's tags, no ledger needed) are read fresh each time the picture is made
     make:()=>Backend.loadTags().then(tg=>Array.isArray(tg) ? tg : (tagsOk=false, null), ()=>(tagsOk=false, null)).then(tags=>{
