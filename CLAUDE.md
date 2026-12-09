@@ -351,3 +351,15 @@ Edit `tally/daybook.js` (export) and `tally/bridge.js` (voucher creation). Verif
 - Each app's `README.md` — Complete setup, daily use, file map, test commands
 - `supabase/*.sql` — Authoritative schema + RPCs + RLS
 - `.github/workflows/*.yml` — Deployment + cron configuration
+## PR Creation Formatting Rule
+- When running `gh pr create`, NEVER pass backticks (`\``) or multi-line Markdown inside `--body "..."` on the command line (backticks trigger bash safety scanner prompts).
+- Always write the PR description to a temporary file (e.g., `/tmp/pr_body.md`) using the Write tool and run `gh pr create --title "..." --body-file /tmp/pr_body.md`.
+
+## Two-Model Vision-to-550B Rule (Screenshot + URL + Intent)
+1. When a prompt includes screenshots alongside the app URL and desired changes, use `nvidia/nemotron-3.5-super-vl-120b-a12b` first to inspect the screenshots, map the URL/route from the URL-to-App Routing Table, match visual details against the requested changes, and output a complete, self-contained **Coding Handoff Brief** containing:
+   - Target URL / route and app directory/entry files
+   - Exact changes requested by the user
+   - Visual findings and marked/affected UI elements from the screenshots
+   - Relevant files, Supabase schemas/RPCs, and test commands
+2. Instruct the user to run `/clear`, switch to `/model nvidia/nemotron-3-ultra-550b-a55b`, and paste the **Coding Handoff Brief** to execute branching, code changes, tests, and PR creation cleanly without carrying image payloads into the 550B text model.
+3. If the user asks to proceed directly without `/clear` after an image turn, stay on `nvidia/nemotron-3.5-super-vl-120b-a12b` so image history never triggers a `400` error on the 550B model.
