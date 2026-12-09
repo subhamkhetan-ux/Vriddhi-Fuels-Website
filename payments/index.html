@@ -406,6 +406,37 @@ a{color:var(--accent)}
 :where(.btn,.chip,.cta,.tab,.tabs a,.big,button.main,button.alt,button.primary){transition-property:transform,background-color,border-color,color,box-shadow,opacity;transition-duration:.14s}
 :where(.btn,.chip,.cta,.tab,.tabs a,.big,button.main,button.alt,button.primary):active:not(:disabled){transform:scale(.97)}
 @media (prefers-reduced-motion:reduce){.vf-ink.vf-go{transition:opacity .2s}.vf-rise>*{animation:none}}
+
+/* ---- Presets Modal (design pass: origin-aware, interruptible, reduced-motion safe) ---- */
+.presets-modal{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(10,7,6,.6);backdrop-filter:blur(8px) saturate(140%);-webkit-backdrop-filter:blur(8px) saturate(140%);opacity:0;pointer-events:none;transition:opacity 200ms var(--ease-out)}
+.presets-modal.open{opacity:1;pointer-events:auto}
+.presets-modal .box{width:100%;max-width:420px;margin:16px;background:var(--panel2);border:1px solid var(--glass-line);border-radius:16px;padding:0;box-shadow:0 24px 48px -24px rgba(0,0,0,.9),0 1px 0 rgba(255,255,255,.1) inset;transform:scale(.95);opacity:0;transition:transform 200ms var(--ease-out),opacity 150ms var(--ease-out);transform-origin:var(--preset-origin-x, center) var(--preset-origin-y, center)}
+.presets-modal.open .box{transform:scale(1);opacity:1}
+@media (prefers-reduced-motion:reduce){.presets-modal{transition:opacity 120ms ease}.presets-modal .box{transition:transform 120ms ease,opacity 120ms ease}.presets-modal.open .box{transform:scale(1)}}
+.presets-modal .head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--glass-line);background:var(--glass);border-radius:16px 16px 0 0;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur)}
+.presets-modal .head h3{margin:0;font-size:15px;font-weight:700;color:var(--ink);font-family:var(--display)}
+.presets-modal .close{background:transparent;border:none;color:var(--muted);font-size:20px;line-height:1;padding:4px 8px;border-radius:8px;cursor:pointer;transition:color .12s,background .12s}
+.presets-modal .close:hover{color:var(--ink);background:var(--glass-2)}
+.presets-modal .close:active{transform:scale(.95)}
+.presets-modal .body{padding:16px;max-height:60vh;overflow-y:auto}
+.presets-modal .list{display:flex;flex-direction:column;gap:8px}
+.presets-modal .item{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--glass);border:1px solid var(--glass-line);border-radius:10px;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur);transition:background .12s,border-color .12s}
+.presets-modal .item:hover{background:var(--glass-2);border-color:var(--glass-line-soft)}
+.presets-modal .item.dragging{opacity:.5;background:var(--accent-soft);border-color:var(--accent)}
+.presets-modal .drag{color:var(--faint);cursor:grab;font-size:16px;line-height:1;padding:4px;flex-shrink:0;user-select:none}
+.presets-modal .drag:active{cursor:grabbing}
+.presets-modal .item.dragging .drag{cursor:grabbing}
+.presets-modal .name{flex:1;min-width:0;font-size:14px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.presets-modal .remove{background:transparent;border:none;color:var(--faint);font-size:18px;line-height:1;padding:6px 8px;border-radius:8px;cursor:pointer;transition:color .12s,background .12s;flex-shrink:0}
+.presets-modal .remove:hover{color:#fff;background:var(--bad)}
+.presets-modal .remove:active{transform:scale(.95)}
+.presets-modal .add-row{display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--glass-line)}
+.presets-modal .add-row input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:9px;color:var(--ink);padding:10px 12px;font-size:14px}
+.presets-modal .add-row input:focus{outline:none;border-color:var(--accent)}
+.presets-modal .add-row .btn{flex-shrink:0}
+.presets-modal .foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 16px;border-top:1px solid var(--glass-line);background:var(--glass);border-radius:0 0 16px 16px;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur)}
+.presets-modal .hint{font-size:12px;color:var(--faint);margin:8px 0 0;line-height:1.4}
+.presets-modal .hint kbd{font-family:var(--mono);background:var(--glass-2);border:1px solid var(--glass-line);border-radius:4px;padding:1px 5px;font-size:11px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -466,7 +497,7 @@ a{color:var(--accent)}
     <div class="card">
       <div style="display:flex;align-items:center;gap:10px;justify-content:space-between">
         <div style="font-weight:700;margin-bottom:0">Customer list</div>
-        <button class="btn ghost sm" onclick="openModePresets()" title="Add / remove mode presets">⚙ Presets</button>
+        <button class="btn ghost sm vf-inked" id="presetsBtn" onclick="openModePresets(event)" title="Add / remove mode presets" data-vf-on>⚙ Presets</button>
       </div>
       <div style="font-size:13px;color:var(--muted);margin-bottom:12px">
         The canonical names used to match bank credits and for manual entry.
@@ -568,6 +599,27 @@ a{color:var(--accent)}
 </div>
 <div class="toast" id="toast"></div>
 <div id="pdfSheetWrap"></div>
+
+<!-- Presets Modal -->
+<div class="presets-modal" id="presetsModal" role="dialog" aria-modal="true" aria-labelledby="presetsTitle">
+  <div class="box">
+    <div class="head">
+      <h3 id="presetsTitle">Mode Presets</h3>
+      <button class="close" onclick="closePresetsModal()" aria-label="Close presets modal">✕</button>
+    </div>
+    <div class="body">
+      <div class="list" id="presetsList"></div>
+      <div class="hint">Drag <kbd>⋮⋮</kbd> to reorder. Press <kbd>Enter</kbd> in the field to add.</div>
+      <div class="add-row">
+        <input type="text" id="presetInput" placeholder="New preset (e.g. UPI, Cheque)" autocomplete="off">
+        <button class="btn" onclick="addPreset()">Add</button>
+      </div>
+    </div>
+    <div class="foot">
+      <button class="btn ghost" onclick="closePresetsModal()">Done</button>
+    </div>
+  </div>
+</div>
 
 <script>
 const CFG = window.VRIDDHI_PAYMENTS_CONFIG || {};
@@ -1123,23 +1175,118 @@ function setMode(m){
   const el = document.getElementById("mMode");
   if(el){ el.value = m; }
 }
-function openModePresets(){
-  const input = prompt(
-    "Manage mode presets (one per line).\n\nCurrent presets:\n" + MODE_PRESETS.join("\n") +
-    "\n\nEnter new list (empty lines ignored):",
-    MODE_PRESETS.join("\n")
-  );
-  if(input === null) return; // cancelled
-  const newPresets = input.split("\n").map(s=>s.trim()).filter(Boolean);
-  if(!newPresets.length){
+function openModePresets(ev){
+  const btn = ev && ev.currentTarget;
+  if(btn){
+    const r = btn.getBoundingClientRect();
+    const originX = ((r.left + r.width/2) / window.innerWidth * 100).toFixed(1);
+    const originY = ((r.top + r.height/2) / window.innerHeight * 100).toFixed(1);
+    document.documentElement.style.setProperty('--preset-origin-x', originX + '%');
+    document.documentElement.style.setProperty('--preset-origin-y', originY + '%');
+  }
+  renderPresetsList();
+  const modal = document.getElementById('presetsModal');
+  modal.classList.add('open');
+  document.body.style.overflow = 'hidden';
+  // Focus the input for quick adding
+  setTimeout(()=>{ const inp=document.getElementById('presetInput'); if(inp) inp.focus(); }, 150);
+}
+function closePresetsModal(){
+  const modal = document.getElementById('presetsModal');
+  modal.classList.remove('open');
+  document.body.style.overflow = '';
+}
+function renderPresetsList(){
+  const wrap = document.getElementById('presetsList');
+  if(!wrap) return;
+  wrap.innerHTML = MODE_PRESETS.map((m,i)=>`<div class="item" draggable="true" data-idx="${i}">
+    <span class="drag" aria-label="Drag to reorder">⋮⋮</span>
+    <span class="name">${esc(m)}</span>
+    <button class="remove" onclick="removePreset(${i})" aria-label="Remove ${escAttr(m)}">✕</button>
+  </div>`).join('');
+  attachDragHandlers();
+}
+function attachDragHandlers(){
+  const list = document.getElementById('presetsList');
+  if(!list) return;
+  let draggedIdx = null;
+  list.querySelectorAll('.item').forEach(item=>{
+    item.addEventListener('dragstart', e=>{
+      draggedIdx = Number(item.dataset.idx);
+      item.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(draggedIdx));
+    });
+    item.addEventListener('dragend', ()=>{
+      item.classList.remove('dragging');
+      draggedIdx = null;
+      list.querySelectorAll('.item').forEach(i=>i.classList.remove('dragging'));
+    });
+    item.addEventListener('dragover', e=>{
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const targetIdx = Number(item.dataset.idx);
+      if(draggedIdx !== null && draggedIdx !== targetIdx){
+        // Visual feedback for drop target
+        list.querySelectorAll('.item').forEach(i=>i.classList.remove('dragging'));
+        item.classList.add('dragging');
+      }
+    });
+    item.addEventListener('drop', e=>{
+      e.preventDefault();
+      const targetIdx = Number(item.dataset.idx);
+      if(draggedIdx !== null && draggedIdx !== targetIdx){
+        // Reorder array
+        const [moved] = MODE_PRESETS.splice(draggedIdx, 1);
+        MODE_PRESETS.splice(targetIdx, 0, moved);
+        saveModePresets();
+        renderPresetsList();
+        renderModeChips();
+      }
+      draggedIdx = null;
+    });
+  });
+}
+function addPreset(){
+  const inp = document.getElementById('presetInput');
+  const val = inp.value.trim();
+  if(!val) return;
+  if(MODE_PRESETS.some(m=>m.toLowerCase()===val.toLowerCase())){
+    toast("Preset already exists");
+    inp.value = '';
+    return;
+  }
+  MODE_PRESETS.push(val);
+  saveModePresets();
+  inp.value = '';
+  renderPresetsList();
+  renderModeChips();
+  inp.focus();
+}
+function removePreset(idx){
+  if(MODE_PRESETS.length <= 1){
     toast("At least one preset is required");
     return;
   }
-  MODE_PRESETS = newPresets;
+  MODE_PRESETS.splice(idx, 1);
   saveModePresets();
+  renderPresetsList();
   renderModeChips();
-  toast("Presets updated (" + MODE_PRESETS.length + ")");
 }
+// Close modal on Escape or backdrop click
+document.addEventListener('keydown', e=>{
+  if(e.key==='Escape'){
+    const modal = document.getElementById('presetsModal');
+    if(modal.classList.contains('open')) closePresetsModal();
+  }
+});
+document.getElementById('presetsModal').addEventListener('click', e=>{
+  if(e.target === document.getElementById('presetsModal')) closePresetsModal();
+});
+// Enter key in input adds preset
+document.getElementById('presetInput')?.addEventListener('keydown', e=>{
+  if(e.key==='Enter') addPreset();
+});
 
 function dupKey(r){ return `${r.date_serial}|${norm(r.customer||"")}|${r.amount}`; }
 
