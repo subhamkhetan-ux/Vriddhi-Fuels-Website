@@ -438,14 +438,9 @@ a{color:var(--accent)}
     <label style="display:block;margin-top:10px">Customer
       <input type="text" id="mCust" class="ac" autocomplete="off" placeholder="type a few letters…"></label>
     <label style="display:block;margin-top:10px">Mode / remarks
-      <input type="text" id="mMode" placeholder="Cash"></label>
-    <div class="cands" id="modeChips">
-      <button class="cand" onclick="setMode('Cash')">Cash</button>
-      <button class="cand" onclick="setMode('Cheque')">Cheque</button>
-      <button class="cand" onclick="setMode('UPI')">UPI</button>
-      <button class="cand" onclick="setMode('Bank Transfer')">Bank Transfer</button>
-      <button class="cand" onclick="setMode('XtraPower')">XtraPower</button>
-    </div>
+      <input type="text" id="mMode" placeholder="Cash">
+      <span style="margin-left:8px"><button class="btn ghost sm" id="editModePresets" onclick="openModePresets()" title="Add / remove mode presets">⚙ Presets</button></span></label>
+    <div class="cands" id="modeChips"></div>
     <div class="resolve" style="margin-top:12px">
       <button class="cta" style="flex:1" id="addSubmitBtn" onclick="submitManual()">Add to Ready</button>
       <button class="btn ghost" onclick="toggleAdd(false)">Cancel</button>
@@ -1093,6 +1088,54 @@ const SEEN_READY = new Set();   // ready ids we've defaulted-on once
 const PENDING_EXPORT = new Set(); // ids exported/dropped locally, write still confirming
                                   // — keeps a mid-flight pull from bouncing them back
 const PENDING_LOG = new Set();    // ids just sent to the agent (log_requested), same guard
+
+/* ---------- Mode Presets ---------- */
+const DEFAULT_MODE_PRESETS = ["Cash", "XtraPower", "ICICI BANK LTD", "HDFC 1010"];
+let MODE_PRESETS = [];
+
+function loadModePresets(){
+  try{
+    const stored = localStorage.getItem("vf_mode_presets");
+    if(stored){
+      const parsed = JSON.parse(stored);
+      if(Array.isArray(parsed) && parsed.length) MODE_PRESETS = parsed;
+      else MODE_PRESETS = DEFAULT_MODE_PRESETS.slice();
+    }else{
+      MODE_PRESETS = DEFAULT_MODE_PRESETS.slice();
+    }
+  }catch(_){
+    MODE_PRESETS = DEFAULT_MODE_PRESETS.slice();
+  }
+}
+function saveModePresets(){
+  try{ localStorage.setItem("vf_mode_presets", JSON.stringify(MODE_PRESETS)); }catch(_){}
+}
+function renderModeChips(){
+  const wrap = document.getElementById("modeChips");
+  if(!wrap) return;
+  wrap.innerHTML = MODE_PRESETS.map(m=>`<button class="cand" onclick="setMode('${escAttr(m)}')">${esc(m)}</button>`).join("");
+}
+function setMode(m){
+  const el = document.getElementById("mMode");
+  if(el){ el.value = m; }
+}
+function openModePresets(){
+  const input = prompt(
+    "Manage mode presets (one per line).\n\nCurrent presets:\n" + MODE_PRESETS.join("\n") +
+    "\n\nEnter new list (empty lines ignored):",
+    MODE_PRESETS.join("\n")
+  );
+  if(input === null) return; // cancelled
+  const newPresets = input.split("\n").map(s=>s.trim()).filter(Boolean);
+  if(!newPresets.length){
+    toast("At least one preset is required");
+    return;
+  }
+  MODE_PRESETS = newPresets;
+  saveModePresets();
+  renderModeChips();
+  toast("Presets updated (" + MODE_PRESETS.length + ")");
+}
 
 function dupKey(r){ return `${r.date_serial}|${norm(r.customer||"")}|${r.amount}`; }
 
@@ -2894,7 +2937,6 @@ function editManual(id){
   window.scrollTo(0,0);
   document.getElementById("mCust").focus();     // customer is the usual thing to fix
 }
-function setMode(m){ document.getElementById("mMode").value=m; }
 function submitManual(){
   const serial=isoToSerial(document.getElementById("mDate").value);
   const amount=parseFloat(document.getElementById("mAmount").value);
@@ -3097,6 +3139,8 @@ window.addEventListener("pageshow", (e)=>{ if(e.persisted) refreshLive(); });   
 /* ---------- boot ---------- */
 if("serviceWorker" in navigator){ window.addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{})); }
 try{ const v=localStorage.getItem("vf_view"); if(["notes","pay","customers","credit"].includes(v)) showView(v); }catch(_){}
+loadModePresets();
+renderModeChips();
 loadCustomers();
 Cloud.init();
 </script>
