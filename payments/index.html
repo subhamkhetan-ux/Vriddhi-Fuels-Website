@@ -438,8 +438,7 @@ a{color:var(--accent)}
     <label style="display:block;margin-top:10px">Customer
       <input type="text" id="mCust" class="ac" autocomplete="off" placeholder="type a few letters…"></label>
     <label style="display:block;margin-top:10px">Mode / remarks
-      <input type="text" id="mMode" placeholder="Cash">
-      <span style="margin-left:8px"><button class="btn ghost sm" id="editModePresets" onclick="openModePresets()" title="Add / remove mode presets">⚙ Presets</button></span></label>
+      <input type="text" id="mMode" placeholder="Cash"></label>
     <div class="cands" id="modeChips"></div>
     <div class="resolve" style="margin-top:12px">
       <button class="cta" style="flex:1" id="addSubmitBtn" onclick="submitManual()">Add to Ready</button>
@@ -465,11 +464,16 @@ a{color:var(--accent)}
 
   <div id="viewCustomers" style="display:none">
     <div class="card">
-      <div style="font-weight:700;margin-bottom:6px">Customer list</div>
+      <div style="display:flex;align-items:center;gap:10px;justify-content:space-between">
+        <div style="font-weight:700;margin-bottom:0">Customer list</div>
+        <button class="btn ghost sm" onclick="openModePresets()" title="Add / remove mode presets">⚙ Presets</button>
+      </div>
       <div style="font-size:13px;color:var(--muted);margin-bottom:12px">
         The canonical names used to match bank credits and for manual entry.
         Update the whole list by uploading your Tally <b>Master.xml</b> — only the
-        <b>Sundry Debtors</b> are imported.
+        <b>Sundry Debtors</b> are imported. Mode presets (Cash, XtraPower, …) are
+        remembered in localStorage and apply to manual payment entry on the
+        Payments tab.</div>
       </div>
       <div class="cust-count" id="custCount">—</div>
       <label class="cust-upload">
