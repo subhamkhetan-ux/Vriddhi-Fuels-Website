@@ -11081,6 +11081,34 @@
       },
       "queued_at": "2026-12-10T10:45:27.912117+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "c6a5b92fce0929d4",
+      "gmail_msg_id": "1884194758074975798",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "10/12/2026",
+      "date_serial": 46366,
+      "amount": 50000.0,
+      "raw_payer": "M S YASH LOGISTICS",
+      "customer": null,
+      "candidates": [
+        "Pine Labs Nodal Account",
+        "A.K.V. Logistics",
+        "Bkd Logistics Private Limited",
+        "Jay Hanuman Transport and Multipurpose Co-Operative Society Ltd",
+        "Ekdant Logistic",
+        "700 Acres Shivaay Logistics",
+        "Babylon Logistics Private Limited",
+        "Ganga Logistics"
+      ],
+      "match_tier": "nomatch",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-10T13:15:38.281730+00:00",
+      "status": "review"
     }
   ]
 }
