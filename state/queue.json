@@ -11260,6 +11260,34 @@
       },
       "queued_at": "2026-12-12T03:15:39.103188+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "19cabf0485af1115",
+      "gmail_msg_id": "1884383024512052584",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "12/12/26",
+      "date_serial": 46368,
+      "amount": 151110.0,
+      "raw_payer": "QALITORS ENGINEERING PRIVATE",
+      "customer": null,
+      "candidates": [
+        "Pine Labs Nodal Account",
+        "A.K.V. Logistics",
+        "Aryan Ispat & Power Private Ltd.",
+        "Bkd Logistics Private Limited",
+        "Bhaskar Earthmover Private Limited",
+        "Pioneer Pultru Tech Engineering Private Limited",
+        "Sai Prashanth Engineering & Infrastructure PVT LTD",
+        "Babylon Logistics Private Limited"
+      ],
+      "match_tier": "nomatch",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-12T15:15:26.995272+00:00",
+      "status": "review"
     }
   ]
 }
