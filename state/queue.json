@@ -11259,7 +11259,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-12T03:15:39.103188+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-13T04:00:24.287313+00:00"
     },
     {
       "entry_id": "19cabf0485af1115",
@@ -11310,7 +11312,9 @@
       "queued_at": "2026-12-13T01:30:23.019950+00:00",
       "status": "review",
       "error": "could not extract: amount, date, payer",
-      "raw_text": "Amount reloaded on your ICICI Bank Travel Card.\n Please add prepaidcards@icici.bank.in to white list/safe sender list. Otherwise, your mailbox filter or ISP may stop you from receiving your e-mail alerts. December , 13 2026 Dear Customer, Your ICICI Bank Forex Prepaid Card XX0311 has been credited with an amount of THB 10,000.00. The available balance on your Forex Prepaid Card is THB 10,000.00 . For any clarification or more information regarding this matter, please call our Customer Care or visit your nearest Forex Branch . You may also call our international toll-free numbers listed below for further details. Sincerely, Team ICICI Bank T&Cs Disclaimer "
+      "raw_text": "Amount reloaded on your ICICI Bank Travel Card.\n Please add prepaidcards@icici.bank.in to white list/safe sender list. Otherwise, your mailbox filter or ISP may stop you from receiving your e-mail alerts. December , 13 2026 Dear Customer, Your ICICI Bank Forex Prepaid Card XX0311 has been credited with an amount of THB 10,000.00. The available balance on your Forex Prepaid Card is THB 10,000.00 . For any clarification or more information regarding this matter, please call our Customer Care or visit your nearest Forex Branch . You may also call our international toll-free numbers listed below for further details. Sincerely, Team ICICI Bank T&Cs Disclaimer ",
+      "materialized": true,
+      "materialized_at": "2026-12-13T04:00:24.287313+00:00"
     },
     {
       "entry_id": "1aa914864a63ce42",
@@ -11331,7 +11335,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-13T02:45:32.937028+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-13T04:00:24.287313+00:00"
     }
   ]
 }
