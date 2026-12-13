@@ -11338,6 +11338,27 @@
       "status": "matched",
       "materialized": true,
       "materialized_at": "2026-12-13T04:00:24.287313+00:00"
+    },
+    {
+      "entry_id": "1ebfeb5debf06619",
+      "gmail_msg_id": "1884475434041942244",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "13/12/26",
+      "date_serial": 46369,
+      "amount": 43058.0,
+      "raw_payer": "EKDANT LOGIS",
+      "customer": "Ekdant Logistic",
+      "candidates": [
+        "Ekdant Logistic"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-13T15:30:27.203342+00:00",
+      "status": "matched"
     }
   ]
 }
