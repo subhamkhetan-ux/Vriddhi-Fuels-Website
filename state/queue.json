@@ -11443,6 +11443,48 @@
       },
       "queued_at": "2026-12-14T06:15:31.307077+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "59cc58f1af183881",
+      "gmail_msg_id": "1884539827435490293",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "14/12/26",
+      "date_serial": 46370,
+      "amount": 50000.0,
+      "raw_payer": "MINERAL CO",
+      "customer": "Mineral Co.",
+      "candidates": [
+        "Mineral Co."
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-14T08:45:27.416432+00:00",
+      "status": "matched"
+    },
+    {
+      "entry_id": "d7a9be9c52b7b25f",
+      "gmail_msg_id": "1884540253993925486",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "14/12/26",
+      "date_serial": 46370,
+      "amount": 1192806.0,
+      "raw_payer": "SMC POWER GENERATION L",
+      "customer": "M/s Smc Power Generation Ltd.",
+      "candidates": [
+        "M/s Smc Power Generation Ltd."
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-14T08:45:27.417311+00:00",
+      "status": "matched"
     }
   ]
 }
