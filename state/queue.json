@@ -11422,6 +11422,27 @@
       },
       "queued_at": "2026-12-14T04:45:27.288145+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "ade04c2af292b4a4",
+      "gmail_msg_id": "1884530470078074424",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "14/12/26",
+      "date_serial": 46370,
+      "amount": 27401.28,
+      "raw_payer": "GANDHAR CONCRETE POLE",
+      "customer": "Gandhar Concrete Pole",
+      "candidates": [
+        "Gandhar Concrete Pole"
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-14T06:15:31.307077+00:00",
+      "status": "matched"
     }
   ]
 }
