@@ -11838,6 +11838,27 @@
       },
       "queued_at": "2026-12-16T09:30:28.739456+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "8271814e516ad8c5",
+      "gmail_msg_id": "1884726782825578769",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "16/12/26",
+      "date_serial": 46372,
+      "amount": 600954.0,
+      "raw_payer": "ARYAN ISPAT AND POWER",
+      "customer": "Aryan Ispat & Power Private Ltd.",
+      "candidates": [
+        "Aryan Ispat & Power Private Ltd."
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-16T10:15:27.906494+00:00",
+      "status": "matched"
     }
   ]
 }
