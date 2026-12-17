@@ -11932,6 +11932,34 @@
       },
       "queued_at": "2026-12-17T13:15:23.754151+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "1de9746381f471aa",
+      "gmail_msg_id": "1884834447369948123",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "17/12/26",
+      "date_serial": 46373,
+      "amount": 950419.0,
+      "raw_payer": "JAY MAA MANGALA CONSTR",
+      "customer": null,
+      "candidates": [
+        "Pine Labs Nodal Account",
+        "A.K.V. Logistics",
+        "Aryan Ispat & Power Private Ltd.",
+        "Maa Karni Earthmover Private Limited",
+        "Bkd Logistics Private Limited",
+        "Jay Hanuman Transport and Multipurpose Co-Operative Society Ltd",
+        "Maa Medhapat Firm",
+        "Bhaskar Earthmover Private Limited"
+      ],
+      "match_tier": "nomatch",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-17T14:45:39.462376+00:00",
+      "status": "review"
     }
   ]
 }
