@@ -11910,7 +11910,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-17T06:45:24.884257+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-18T03:15:28.924878+00:00"
     },
     {
       "entry_id": "b74596a5c1c2e9c2",
@@ -11931,7 +11933,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-17T13:15:23.754151+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-18T03:15:28.924878+00:00"
     },
     {
       "entry_id": "1de9746381f471aa",
@@ -11959,7 +11963,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-17T14:45:39.462376+00:00",
-      "status": "review"
+      "status": "review",
+      "materialized": true,
+      "materialized_at": "2026-12-18T03:15:28.924878+00:00"
     },
     {
       "entry_id": "8432200d46493631",
@@ -11980,6 +11986,29 @@
         "outlier": false
       },
       "queued_at": "2026-12-18T02:15:22.412922+00:00",
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-18T03:15:28.924878+00:00"
+    },
+    {
+      "entry_id": "5a6066106e0163b1",
+      "gmail_msg_id": "1884881423885274042",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "18/12/2026",
+      "date_serial": 46374,
+      "amount": 29073.8,
+      "raw_payer": "PINE LABS PRIVATE LIMITED",
+      "customer": "Pine Labs Nodal Account",
+      "candidates": [
+        "Pine Labs Nodal Account"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-18T03:15:30.213461+00:00",
       "status": "matched"
     }
   ]
