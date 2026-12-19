@@ -12134,6 +12134,34 @@
       },
       "queued_at": "2026-12-19T08:00:34.496368+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "71b01dcf434cefd9",
+      "gmail_msg_id": "1884994665989809492",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "19/12/26",
+      "date_serial": 46375,
+      "amount": 50000.0,
+      "raw_payer": "BHATIA ENERGY AND MINERALSSUNDAR",
+      "customer": null,
+      "candidates": [
+        "Pine Labs Nodal Account",
+        "A.K.V. Logistics",
+        "Aryan Ispat & Power Private Ltd.",
+        "Bkd Logistics Private Limited",
+        "Jay Hanuman Transport and Multipurpose Co-Operative Society Ltd",
+        "Bhaskar Earthmover Private Limited",
+        "SAPNA BUILDERS AND SUPPLIERS",
+        "Bhatia Energy and Minerals (Sundargarh) Private Limited"
+      ],
+      "match_tier": "nomatch",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-19T09:15:31.458370+00:00",
+      "status": "review"
     }
   ]
 }
