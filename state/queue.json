@@ -12162,6 +12162,27 @@
       },
       "queued_at": "2026-12-19T09:15:31.458370+00:00",
       "status": "review"
+    },
+    {
+      "entry_id": "b8bbf587b3ad33d1",
+      "gmail_msg_id": "1885000417796238951",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "19/12/26",
+      "date_serial": 46375,
+      "amount": 1789209.0,
+      "raw_payer": "SMC POWER GENERATION L",
+      "customer": "M/s Smc Power Generation Ltd.",
+      "candidates": [
+        "M/s Smc Power Generation Ltd."
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-19T10:45:25.405739+00:00",
+      "status": "matched"
     }
   ]
 }
