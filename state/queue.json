@@ -12340,6 +12340,27 @@
       },
       "queued_at": "2026-12-21T08:00:32.255050+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "1951dad26a751ea6",
+      "gmail_msg_id": "1885174514015632867",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "21/12/26",
+      "date_serial": 46377,
+      "amount": 4000000.0,
+      "raw_payer": "DBL SIARMAL COAL MINES",
+      "customer": "Dbl-Siarmal Coal Mines Private Limited",
+      "candidates": [
+        "Dbl-Siarmal Coal Mines Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-21T08:45:30.544659+00:00",
+      "status": "matched"
     }
   ]
 }
