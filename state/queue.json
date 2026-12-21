@@ -12298,6 +12298,27 @@
       },
       "queued_at": "2026-12-21T04:15:28.869499+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "afd366b351835f62",
+      "gmail_msg_id": "1885167810319229080",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "21/12/26",
+      "date_serial": 46377,
+      "amount": 894600.0,
+      "raw_payer": "MAA MEDHAPAT FIRM",
+      "customer": "Maa Medhapat Firm",
+      "candidates": [
+        "Maa Medhapat Firm"
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-21T07:00:33.175761+00:00",
+      "status": "matched"
     }
   ]
 }
