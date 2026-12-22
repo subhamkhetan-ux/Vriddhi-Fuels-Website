@@ -67,9 +67,12 @@ def _note_from_invoice(msg_id: str, fields: invoice_mod.InvoiceFields, sap_no: s
 def run(seen: dict) -> tuple[int, list[str]]:
     """Scan for new IOCL invoices and claim consignment notes for our own TT.
 
-    Returns ``(created, errors)``. Advances the high-water mark past every mail
-    handled (ours or not) so we never re-scan it. Best-effort: import/auth/parse
-    problems are returned as error strings, not raised."""
+    Returns ``(created, errors)``. Advances the high-water mark only past
+    mails handled without error: a mail that fails (including an invoice
+    whose truck cannot be read, so we cannot tell if it is ours) is alerted
+    once via ``errors`` and retried next run, never silently skipped. Later
+    mails still process; their ids are remembered. Best-effort: problems are
+    returned as error strings, not raised."""
     import os
 
     from . import supabase_sync
@@ -106,15 +109,20 @@ def run(seen: dict) -> tuple[int, list[str]]:
     except Exception as exc:
         return 0, [f"consignment: fetch failed: {exc}"]
 
+    blocked = False                      # an earlier mail errored: hold the cursor before it
     for mail in mails:  # oldest first
         try:
             handled = _handle_mail(mail, own_tt, pdf_to_text, supabase_sync,
                                    min_invoice_no)
             created += handled
         except Exception as exc:
-            errors.append(f"consignment: {mail.msg_id} failed: {exc}")
-        # advance the mark past this mail regardless (we've handled it)
-        acc_state["high_water"] = max(acc_state.get("high_water", 0), mail.internal_ms)
+            invoice_mod.alert_once(
+                acc_state, f"consignment:{mail.msg_id}",
+                f"consignment: invoice mail {mail.msg_id} failed: {exc}", errors)
+            blocked = True               # retry this mail next run
+            continue
+        if not blocked:
+            acc_state["high_water"] = max(acc_state.get("high_water", 0), mail.internal_ms)
         if mail.msg_id not in acc_state["ids"]:
             acc_state["ids"].append(mail.msg_id)
 
@@ -127,11 +135,18 @@ def _handle_mail(mail, own_tt: str, pdf_to_text, supabase_sync,
     """Extract the first usable own-TT invoice from a mail's PDFs and claim a
     note. Returns 1 if a note was claimed, else 0."""
     names = getattr(mail, "pdf_names", None) or []
+    if not mail.pdfs:
+        raise ValueError(f"invoice mail {mail.msg_id} has no PDF attachment")
     for idx, pdf in enumerate(mail.pdfs):
         text = pdf_to_text(pdf)
         fields = invoice_mod.extract_fields(text)
+        if not fields.tt_no:
+            # Cannot tell whose truck this is - it might be ours. Surface it
+            # (alerted once, retried) instead of silently skipping.
+            label = invoice_mod.mail_label(mail, idx, fields)
+            raise ValueError(f"invoice {label} unusable - truck number not parsed")
         # Only our own truck; ignore invoices for other trucks / customers.
-        if not fields.tt_no or fields.tt_no.upper() != own_tt:
+        if fields.tt_no.upper() != own_tt:
             continue
         # The SAP entry number (PDF filename) is the invoice's authoritative key —
         # it drives both the anchor check and the note id, so a resend is a no-op.

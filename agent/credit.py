@@ -51,9 +51,13 @@ def _invoice_row(msg_id: str, fields: invoice_mod.InvoiceFields) -> dict:
 def run(seen: dict, *, on_detected=None) -> tuple[int, list[str]]:
     """Scan for IOCL invoice mail and upsert every invoice's total to Supabase.
 
-    Returns ``(upserted, errors)``. Advances the high-water mark past every mail
-    handled so we never re-scan it; the DB primary key on ``invoice_no`` makes a
-    re-processed invoice a no-op anyway. ``on_detected`` signals new usable
+    Returns ``(upserted, errors)``. Advances the high-water mark only past
+    mails handled without error: a mail that fails to parse, or whose invoice
+    is unusable, is alerted once (via ``errors`` -> Telegram) and retried next
+    run, never silently skipped. Later mails still process; their ids are
+    remembered so they are not re-done while an earlier mail is stuck. The DB
+    primary key on ``invoice_no`` makes a re-processed invoice a no-op anyway.
+    ``on_detected`` signals new usable
     invoice mail before the database write, so a write error cannot lose the
     request to check the current PAD balance."""
     import os
@@ -89,31 +93,50 @@ def run(seen: dict, *, on_detected=None) -> tuple[int, list[str]]:
 
     rows: list[dict] = []
     prices: dict = {}                    # col_key -> {price, as_of, invoice_no} (newest date wins)
+    blocked = False                      # an earlier mail errored: hold the cursor before it
     for mail in mails:  # oldest first
+        problems: list[tuple[str, str]] = []
         try:
-            inv_rows, obs = _rows_from_mail(mail, pdf_to_text)
+            inv_rows, obs, problems = _rows_from_mail(mail, pdf_to_text)
             rows.extend(inv_rows)
             for o in obs:
                 cur = prices.get(o["col_key"])
                 if (cur is None) or (o["as_of"] > cur["as_of"]):
                     prices[o["col_key"]] = o
         except Exception as exc:
-            errors.append(f"credit: {mail.msg_id} failed: {exc}")
-        acc_state["high_water"] = max(acc_state.get("high_water", 0), mail.internal_ms)
+            problems = [(f"credit:{mail.msg_id}",
+                         f"credit: invoice mail {mail.msg_id} failed: {exc}")]
+        for key, msg in problems:
+            invoice_mod.alert_once(acc_state, key, msg, errors)
+        if problems:
+            blocked = True               # retry this mail next run
+            continue
+        if not blocked:
+            acc_state["high_water"] = max(acc_state.get("high_water", 0), mail.internal_ms)
         if mail.msg_id not in acc_state["ids"]:
             acc_state["ids"].append(mail.msg_id)
 
     acc_state["ids"] = acc_state["ids"][-500:]
 
     upserted = 0
-    if rows:
-        if on_detected:
-            on_detected()
-        upserted = supabase_sync.upsert_fuel_invoices(rows)
-    if prices:
-        supabase_sync.upsert_fuel_prices(
-            {k: {"price": v["price"], "as_of": v["as_of"], "invoice_no": v["invoice_no"]}
-             for k, v in prices.items()})
+    try:
+        if rows:
+            if on_detected:
+                on_detected()
+            upserted = supabase_sync.upsert_fuel_invoices(rows)
+        if prices:
+            supabase_sync.upsert_fuel_prices(
+                {k: {"price": v["price"], "as_of": v["as_of"], "invoice_no": v["invoice_no"]}
+                 for k, v in prices.items()})
+    except Exception as exc:
+        # The write failed: un-mark this run's mails so they are retried.
+        # (Upserts are idempotent, so re-processing is a no-op in the DB.)
+        done = {m.msg_id for m in mails}
+        acc_state["ids"] = [i for i in acc_state["ids"] if i not in done]
+        if mails:
+            acc_state["high_water"] = min(acc_state.get("high_water", 0),
+                                          min(m.internal_ms for m in mails) - 1)
+        errors.append(f"credit: supabase write failed, will retry: {exc}")
     return upserted, errors
 
 
@@ -122,18 +145,34 @@ def _rows_from_mail(mail, pdf_to_text):
     total, plus a per-product price observation (after-VAT ₹/KL). Rows are keyed
     on the SAP entry number (the PDF filename), so a resent invoice is deduped —
     within this mail here, and across mails by the ``invoice_no`` primary key.
-    Returns ``(invoice_rows, price_observations)``."""
+    Returns ``(invoice_rows, price_observations, problems)`` where problems
+    are ``(alert_key, message)`` for every PDF that could not be used - an
+    invoice mail must never be skipped silently, whatever the truck."""
     inv_rows: list[dict] = []
     obs: list[dict] = []
+    problems: list[tuple[str, str]] = []
     seen_nos: set[str] = set()
     names = getattr(mail, "pdf_names", None) or []
+    if not mail.pdfs:
+        problems.append((f"credit:{mail.msg_id}:nopdf",
+                         f"credit: invoice mail {mail.msg_id} has no PDF attachment"))
     for idx, pdf in enumerate(mail.pdfs):
         text = pdf_to_text(pdf)
         fields = invoice_mod.extract_fields(text)
+        label = invoice_mod.mail_label(mail, idx, fields)
         if not (fields.invoice_date and fields.value):
+            missing = [n for n, v in (("date", fields.invoice_date),
+                                      ("total value", fields.value)) if not v]
+            problems.append((f"credit:{mail.msg_id}:{label}",
+                             f"credit: invoice {label} unusable - missing "
+                             f"{' and '.join(missing)} (tt={fields.tt_no})"))
             continue
         key = invoice_mod.sap_entry_no(names[idx] if idx < len(names) else "", fields.invoice_no)
-        if not key or key in seen_nos:                 # missing key, or the same invoice again
+        if not key:
+            problems.append((f"credit:{mail.msg_id}:{label}",
+                             f"credit: invoice {label} unusable - no invoice number"))
+            continue
+        if key in seen_nos:                            # the same invoice again in this mail
             continue
         seen_nos.add(key)
         row = _invoice_row(mail.msg_id, fields)
@@ -145,4 +184,4 @@ def _rows_from_mail(mail, pdf_to_text):
             if ppk and as_of:
                 obs.append({"col_key": line.column_key, "price": ppk,
                             "as_of": as_of, "invoice_no": key})
-    return inv_rows, obs
+    return inv_rows, obs, problems

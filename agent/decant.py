@@ -154,32 +154,49 @@ def invoice_row(msg_id: str, fields: invoice_mod.InvoiceFields, key: str) -> dic
     }
 
 
-def rows_from_mail(mail, pdf_to_text) -> list[dict]:
+def rows_from_mail(mail, pdf_to_text):
     """One row per usable invoice PDF in a mail (any truck), deduped on the SAP
-    entry number (the PDF filename) so a resent invoice collapses."""
+    entry number (the PDF filename) so a resent invoice collapses. Returns
+    ``(rows, problems)``; problems are ``(alert_key, message)`` for PDFs that
+    could not be used - never skipped silently, whatever the truck."""
     rows: list[dict] = []
+    problems: list[tuple[str, str]] = []
     seen_nos: set[str] = set()
     names = getattr(mail, "pdf_names", None) or []
+    if not mail.pdfs:
+        problems.append((f"decant:{mail.msg_id}:nopdf",
+                         f"decant: invoice mail {mail.msg_id} has no PDF attachment"))
     for idx, pdf in enumerate(mail.pdfs):
         fields = invoice_mod.extract_fields(pdf_to_text(pdf))
+        label = invoice_mod.mail_label(mail, idx, fields)
         # Nothing to decant without a truck and at least one product line.
         if not (fields.tt_no and fields.lines):
+            missing = [n for n, v in (("truck number", fields.tt_no),
+                                      ("product lines", fields.lines)) if not v]
+            problems.append((f"decant:{mail.msg_id}:{label}",
+                             f"decant: invoice {label} unusable - missing "
+                             f"{' and '.join(missing)}"))
             continue
         key = invoice_mod.sap_entry_no(names[idx] if idx < len(names) else "",
                                        fields.invoice_no)
-        if not key or key in seen_nos:
+        if not key:
+            problems.append((f"decant:{mail.msg_id}:{label}",
+                             f"decant: invoice {label} unusable - no invoice number"))
+            continue
+        if key in seen_nos:
             continue
         seen_nos.add(key)
         rows.append(invoice_row(mail.msg_id, fields, key))
-    return rows
+    return rows, problems
 
 
 def run(seen: dict) -> tuple[int, list[str]]:
     """Scan for new IOCL invoice mail and insert each invoice for /decant.
 
-    Returns ``(sent, errors)``. Advances the high-water mark past every mail
-    handled so it's never re-scanned; the ``invoice_no`` primary key makes a
-    re-processed invoice a no-op anyway."""
+    Returns ``(sent, errors)``. Advances the high-water mark only past mails
+    handled without error: an unusable invoice is alerted once via ``errors``
+    and retried next run. The ``invoice_no`` primary key makes a re-processed
+    invoice a no-op anyway."""
     errors: list[str] = []
     cfg, why = project()
     if not cfg:
@@ -220,12 +237,21 @@ def run(seen: dict) -> tuple[int, list[str]]:
 
     rows: list[dict] = []
     handled = []
+    blocked = False                      # an earlier mail errored: hold the cursor before it
     for mail in mails:  # oldest first
+        problems: list[tuple[str, str]] = []
         try:
-            rows.extend(rows_from_mail(mail, pdf_to_text))
+            mail_rows, problems = rows_from_mail(mail, pdf_to_text)
+            rows.extend(mail_rows)
         except Exception as exc:
-            errors.append(f"decant: {mail.msg_id} failed: {exc}")
-        handled.append(mail)
+            problems = [(f"decant:{mail.msg_id}",
+                         f"decant: invoice mail {mail.msg_id} failed: {exc}")]
+        for key, msg in problems:
+            invoice_mod.alert_once(acc_state, key, msg, errors)
+        if problems:
+            blocked = True               # retry this mail next run
+            continue
+        handled.append((mail, blocked))
 
     sent = store(cfg, rows) if rows else 0
     if rows and not sent:
@@ -233,8 +259,9 @@ def run(seen: dict) -> tuple[int, list[str]]:
         # fetched again next run (the insert is idempotent).
         return 0, errors + [f"decant: couldn't store {len(rows)} invoice(s) in the decanting project"]
 
-    for mail in handled:
-        acc_state["high_water"] = max(acc_state.get("high_water", 0), mail.internal_ms)
+    for mail, was_blocked in handled:
+        if not was_blocked:
+            acc_state["high_water"] = max(acc_state.get("high_water", 0), mail.internal_ms)
         if mail.msg_id not in acc_state["ids"]:
             acc_state["ids"].append(mail.msg_id)
     acc_state["ids"] = acc_state["ids"][-500:]
