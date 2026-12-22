@@ -12466,6 +12466,27 @@
       },
       "queued_at": "2026-12-22T02:15:31.179239+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "28ca8390617020fb",
+      "gmail_msg_id": "1885243732068229625",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "22/12/2026",
+      "date_serial": 46378,
+      "amount": 13990.2,
+      "raw_payer": "PINE LABS PRIVATE LIMITED",
+      "customer": "Pine Labs Nodal Account",
+      "candidates": [
+        "Pine Labs Nodal Account"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-22T03:15:35.005679+00:00",
+      "status": "matched"
     }
   ]
 }
