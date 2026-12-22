@@ -12553,6 +12553,27 @@
       "status": "review",
       "error": "could not extract: amount, date, payer",
       "raw_text": "Amount reloaded on your ICICI Bank Travel Card.\n Please add prepaidcards@icici.bank.in to white list/safe sender list. Otherwise, your mailbox filter or ISP may stop you from receiving your e-mail alerts. December , 22 2026 Dear Customer, Your ICICI Bank Forex Prepaid Card XX0311 has been credited with an amount of THB 2,800.00. The available balance on your Forex Prepaid Card is THB 3,105.11 . For any clarification or more information regarding this matter, please call our Customer Care or visit your nearest Forex Branch . You may also call our international toll-free numbers listed below for further details. Sincerely, Team ICICI Bank T&Cs Disclaimer "
+    },
+    {
+      "entry_id": "bdcc178a8d44ac74",
+      "gmail_msg_id": "1885288188576831695",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": null,
+      "date_serial": null,
+      "amount": null,
+      "raw_payer": null,
+      "customer": null,
+      "candidates": [],
+      "match_tier": "parse_error",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-22T15:00:33.930293+00:00",
+      "status": "review",
+      "error": "could not extract: amount, date, payer",
+      "raw_text": "Amount reloaded on your ICICI Bank Travel Card.\n Please add prepaidcards@icici.bank.in to white list/safe sender list. Otherwise, your mailbox filter or ISP may stop you from receiving your e-mail alerts. December , 22 2026 Dear Customer, Your ICICI Bank Forex Prepaid Card XX0311 has been credited with an amount of THB 2,000.00. The available balance on your Forex Prepaid Card is THB 2,312.11 . For any clarification or more information regarding this matter, please call our Customer Care or visit your nearest Forex Branch . You may also call our international toll-free numbers listed below for further details. Sincerely, Team ICICI Bank T&Cs Disclaimer "
     }
   ]
 }
