@@ -354,3 +354,25 @@ def extract_fields(text: str) -> InvoiceFields:
 def is_complete(f: InvoiceFields) -> bool:
     """True when every field the consignment note needs was found."""
     return all([f.invoice_no, f.invoice_date, f.tt_no, f.product, f.qty, f.value])
+
+
+def alert_once(acc_state: dict, key: str, message: str, errors: list[str]) -> None:
+    """Append ``message`` to ``errors`` (which the orchestrator Telegram-alerts)
+    only the first time ``key`` is seen. The key is remembered in the
+    consumer's seen-state, so a mail that keeps failing - and is therefore
+    retried every run - alerts once, not every ~20 minutes."""
+    alerted = acc_state.setdefault("alerted", [])
+    if key in alerted:
+        return
+    alerted.append(key)
+    acc_state["alerted"] = alerted[-500:]
+    errors.append(message)
+
+
+def mail_label(mail, idx: int, fields: "InvoiceFields | None") -> str:
+    """Best invoice identifier for an alert: SAP number from the PDF filename,
+    else the parsed invoice number, else the filename / mail id."""
+    names = getattr(mail, "pdf_names", None) or []
+    name = names[idx] if idx < len(names) else ""
+    key = sap_entry_no(name, fields.invoice_no if fields else None)
+    return key or name or f"mail {mail.msg_id} pdf {idx + 1}"
