@@ -12626,6 +12626,48 @@
       "status": "matched",
       "materialized": true,
       "materialized_at": "2026-12-23T05:00:34.991680+00:00"
+    },
+    {
+      "entry_id": "ecc281f788f65a7e",
+      "gmail_msg_id": "1885374136640513962",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "23/12/26",
+      "date_serial": 46379,
+      "amount": 100000.0,
+      "raw_payer": "MINERAL CO",
+      "customer": "Mineral Co.",
+      "candidates": [
+        "Mineral Co."
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-23T13:45:35.083357+00:00",
+      "status": "matched"
+    },
+    {
+      "entry_id": "ad9a0e80958fe96d",
+      "gmail_msg_id": "1885374459218134854",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "23/12/26",
+      "date_serial": 46379,
+      "amount": 120888.0,
+      "raw_payer": "ANIMESH BUILDERS",
+      "customer": "Animesh Builders",
+      "candidates": [
+        "Animesh Builders"
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-23T13:45:35.084203+00:00",
+      "status": "matched"
     }
   ]
 }
