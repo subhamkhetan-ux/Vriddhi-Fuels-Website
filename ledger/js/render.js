@@ -181,20 +181,75 @@ export async function toDataUrl(url) {
   return dataUrlCache.get(url);
 }
 
+// An SVG drawn through an <img> is its own document: its embedded
+// @font-face fonts load asynchronously AFTER img.decode() resolves, and
+// nothing in the page can await them directly. Drawing too early bakes in
+// a fallback font (seen in cloud/headless Chromium as dotless-i bold text,
+// e.g. "Log\u0131st\u0131cs Pr\u0131vate L\u0131m\u0131ted", on every export, warm or cold).
+// So: (1) register the same embedded fonts in this document via FontFace
+// and await their load, which primes the browser's font cache with the
+// exact files; (2) draw, then keep redrawing until the pixels stop
+// changing, which is when the SVG's own font swap has finished.
+const svgFontCache = new Map();
+async function ensureSvgFonts(svg) {
+  if (!svg.includes('@font-face') || typeof FontFace === 'undefined' || !document.fonts) return;
+  const jobs = [];
+  for (const block of svg.matchAll(/@font-face\s*{([^}]*)}/g)) {
+    const css = block[1];
+    const family = (css.match(/font-family:\s*['"]?([^;'"]+)['"]?\s*;/) || [])[1];
+    const src = (css.match(/url\((data:[^)]+)\)/) || [])[1];
+    if (!family || !src) continue;
+    const weight = (css.match(/font-weight:\s*([^;]+);/) || [])[1]?.trim() || '400';
+    const style = (css.match(/font-style:\s*([^;]+);/) || [])[1]?.trim() || 'normal';
+    const key = `${family}|${weight}|${style}|${src.length}|${src.slice(-64)}`;
+    if (!svgFontCache.has(key)) {
+      svgFontCache.set(key, (async () => {
+        const face = new FontFace(family.trim(), `url(${src})`, { weight, style });
+        document.fonts.add(face);
+        // sample text with dotted i's, so the latin subset actually loads
+        await face.load();
+        await document.fonts.load(`${style} ${weight} 21px "${family.trim()}"`, 'Private Limited').catch(() => null);
+      })().catch(() => null));
+    }
+    jobs.push(svgFontCache.get(key));
+  }
+  await Promise.all(jobs);
+}
+
 async function svgToJpeg(svg, size, scale) {
+  await ensureSvgFonts(svg);
   const img = new Image();
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   await img.decode();
-  // an embedded font can finish loading just after decode(): give it a
-  // moment, or the first picture can come out without its text
-  if (svg.includes('@font-face')) await new Promise((r) => setTimeout(r, 150));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(size.width * scale);
   canvas.height = Math.round(size.height * scale);
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const draw = () => {
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  };
+  draw();
+  if (svg.includes('@font-face')) {
+    // Wait out the SVG document's own font loading: redraw until two
+    // consecutive frames are pixel-identical (sampled), max ~3 s. The old
+    // fixed 150 ms wait lost this race in slower/headless browsers.
+    const sampleHash = () => {
+      const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let h = 0;
+      for (let i = 0; i < d.length; i += 997) h = ((h * 31) + d[i]) >>> 0;
+      return h;
+    };
+    let prev = sampleHash();
+    for (let waited = 0; waited < 3000; waited += 200) {
+      await new Promise((r) => setTimeout(r, 200));
+      draw();
+      const now = sampleHash();
+      if (now === prev) break;
+      prev = now;
+    }
+  }
   return canvas.toDataURL('image/jpeg', 0.92);
 }
 
@@ -351,6 +406,16 @@ export const pdfFromElement = (el, opts) => pdfFromElements([el], opts);
 // several pages, one element each (the month's DSR of every product, say)
 export async function pdfFromElements(els, { scale = 2 } = {}) {
   const [html2canvas, { jsPDF }] = await Promise.all([loadScript(HTML2CANVAS, () => window.html2canvas), loadScript(JSPDF, () => window.jspdf)]);
+  // html2canvas rasterises with whatever fonts are ready: wait for the
+  // paper fonts (Kalam month name even in Printed look) before drawing,
+  // or a cold/headless browser bakes in fallback letterforms.
+  if (document.fonts) {
+    await Promise.all([
+      document.fonts.load('400 17px Kalam'), document.fonts.load('700 17px Kalam'),
+      document.fonts.load('400 12px Arial'), document.fonts.load('700 12px Arial'),
+    ]).catch(() => {});
+    await document.fonts.ready.catch(() => {});
+  }
   const pdf = new jsPDF({ unit: 'pt', format: 'a4', orientation: 'landscape', compress: true });
   const W = pdf.internal.pageSize.getWidth();
   const H = pdf.internal.pageSize.getHeight();

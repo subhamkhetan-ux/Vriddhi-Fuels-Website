@@ -535,8 +535,10 @@ async function registerAll(force = false) {
 // look 'hand': the Monthly PDFs' "Handwritten on paper" option (handwrite.js)
 // totals false: the TOTAL / G.TOTAL line left blank (its boxes drawn, not filled in)
 async function papersPdf(pages, { look = 'print', totals = true } = {}) {
-  if (look === 'hand' && document.fonts) {
+  if (document.fonts) {
+    // Kalam is used for the month name in Printed look too, not only Handwritten
     await Promise.all([document.fonts.load('400 17px Kalam'), document.fonts.load('700 17px Kalam')]).catch(() => {});
+    await document.fonts.ready.catch(() => {});
   }
   const holder = document.createElement('div');
   holder.style.cssText = 'position:fixed;left:-30000px;top:0;';
