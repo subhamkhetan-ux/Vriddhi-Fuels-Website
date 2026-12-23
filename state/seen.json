@@ -1363,6 +1363,9 @@
       "1885282779016405424",
       "1885338492029580315",
       "1885350471703209485"
+    ],
+    "alerted": [
+      "consignment:1885352732659351047"
     ]
   },
   "credit_invoices": {
@@ -1723,6 +1726,9 @@
       "1885282779016405424",
       "1885338492029580315",
       "1885350471703209485"
+    ],
+    "alerted": [
+      "credit:1885352732659351047:PDF ATTCHMNT"
     ]
   },
   "decant_invoices": {
@@ -2066,6 +2072,9 @@
       "1885338492029580315",
       "1885350471703209485"
     ],
-    "project": "https://rqxzbenyztapjrswveqv.supabase.co"
+    "project": "https://rqxzbenyztapjrswveqv.supabase.co",
+    "alerted": [
+      "decant:1885352732659351047:PDF ATTCHMNT"
+    ]
   }
 }
