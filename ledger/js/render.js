@@ -241,7 +241,7 @@ function pinSvgLanguage(svg) {
   return out;
 }
 
-async function svgToJpeg(svgIn, size, scale) {
+async function svgToJpegViaImg(svgIn, size, scale) {
   const svg = pinSvgLanguage(svgIn);
   await ensureSvgFonts(svg);
   const img = new Image();
@@ -281,6 +281,81 @@ async function svgToJpeg(svgIn, size, scale) {
     }
   }
   return canvas.toDataURL('image/jpeg', 0.92);
+}
+
+
+// Inline-DOM rendering (the robust path). PR #480/#481 pinned lang="en"
+// and "locl" off on the SVG-as-<img> document, yet exports from the cloud
+// Chromium still showed dotless ı in bold company names (370,936-byte
+// exports, zoom-verified) — an SVG loaded as an image is an isolated
+// document and that browser evidently does not honour the language pins
+// for text shaping there. Rendering the same SVG inline in THIS document
+// shapes text exactly like the on-screen preview (page lang="en", Sora
+// loaded in the document), and html2canvas — already a dependency for
+// the Register PDFs — rasterises it. Any failure falls back to the
+// SVG-as-img path above, so export never breaks outright.
+async function svgToJpegInline(svgIn, size, scale) {
+  const svg = pinSvgLanguage(svgIn);
+  await ensureSvgFonts(svg);            // register embedded faces in-document
+  if (document.fonts) {
+    await Promise.all([400, 600, 700, 800].map((w) =>
+      document.fonts.load(`${w} 21px Sora`, 'Private Limited').catch(() => null)));
+    await document.fonts.ready.catch(() => {});
+  }
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+  if (doc.querySelector('parsererror')) throw new Error('inline SVG parse failed');
+  const node = document.importNode(doc.documentElement, true);
+  node.setAttribute('lang', 'en');
+  node.setAttribute('width', String(size.width));
+  node.setAttribute('height', String(size.height));
+  const host = document.createElement('div');
+  host.lang = 'en';
+  host.setAttribute('aria-hidden', 'true');
+  host.style.cssText = `position:fixed;left:-10000px;top:0;width:${size.width}px;`
+    + `height:${size.height}px;overflow:hidden;pointer-events:none;`
+    + 'font-feature-settings:"locl" 0;font-language-override:"ENG";';
+  host.append(node);
+  document.body.append(host);
+  try {
+    // Let layout + font swap settle in the live document before capture.
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    if (document.fonts) await document.fonts.ready.catch(() => {});
+    const html2canvas = await loadScript(HTML2CANVAS, () => window.html2canvas);
+    const shot = await Promise.race([
+      html2canvas(host, {
+        scale, width: size.width, height: size.height,
+        windowWidth: size.width, windowHeight: size.height,
+        backgroundColor: '#ffffff', logging: false, useCORS: true,
+      }),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('inline render timed out')), 20000)),
+    ]);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(size.width * scale);
+    canvas.height = Math.round(size.height * scale);
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(shot, 0, 0, canvas.width, canvas.height);
+    // Reject a blank capture (html2canvas occasionally yields one for
+    // off-screen nodes) so the caller falls back instead of sharing it.
+    const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let varied = 0;
+    for (let i = 0; i < d.length; i += 4004) {
+      if (d[i] < 240 || d[i + 1] < 240 || d[i + 2] < 240) varied++;
+    }
+    if (!varied) throw new Error('inline render came out blank');
+    return canvas.toDataURL('image/jpeg', 0.92);
+  } finally {
+    host.remove();
+  }
+}
+
+async function svgToJpeg(svg, size, scale) {
+  try {
+    return await svgToJpegInline(svg, size, scale);
+  } catch {
+    return svgToJpegViaImg(svg, size, scale);
+  }
 }
 
 // one page as a JPEG Blob, `size` in pixels (for sharing as an image)
