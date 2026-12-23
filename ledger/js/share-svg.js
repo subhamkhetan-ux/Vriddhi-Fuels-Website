@@ -81,7 +81,7 @@ const R = (x, y, w, h, { rx = 0, fill = '#fff', opacity, stroke, strokeOpacity, 
 
 function defs(fontCss = '') {
   return `<defs>
-<style>${fontCss || ''} text { font-family: ${SANS.replaceAll('&quot;', '"')}; font-variant-numeric: tabular-nums; }</style>
+<style>${fontCss || ''} text { font-family: ${SANS.replaceAll('&quot;', '"')}; font-variant-numeric: tabular-nums; font-feature-settings: "locl" 0; font-language-override: "ENG"; }</style>
 <linearGradient id="brand" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f4511e"/><stop offset=".55" stop-color="#ff7a1a"/><stop offset="1" stop-color="#ff9e42"/></linearGradient>
 <radialGradient id="g1" cx=".85" cy="0" r=".65"><stop offset="0" stop-color="#f4511e" stop-opacity=".34"/><stop offset="1" stop-color="#f4511e" stop-opacity="0"/></radialGradient>
 <radialGradient id="g2" cx="0" cy=".06" r=".55"><stop offset="0" stop-color="#ff9e42" stop-opacity=".15"/><stop offset="1" stop-color="#ff9e42" stop-opacity="0"/></radialGradient>
@@ -463,7 +463,7 @@ export function ledgerPagesSvg(st, { asOn = '', images = {}, fontCss = '', title
     const foot = `${R(pad, h - 78, w - 2 * pad, 1.5, { opacity: 0.1 })}
 ${T(pad, h - 40, 'Vriddhi Fuels  ·  computer-generated statement  ·  balances: Dr = due from you, Cr = advance', { size: 15, fill: C.faint, max: w - 2 * pad - 180 })}
 ${T(w - pad, h - 40, `Page ${i + 1} of ${pages}`, { size: 15, weight: 700, fill: C.faint, anchor: 'end' })}`;
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${head.svg}${body}${foot}</svg>`;
+    return `<svg lang="en" xml:lang="en" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${head.svg}${body}${foot}</svg>`;
   });
 }
 
@@ -576,7 +576,7 @@ export function outstandingCardSvg(card, { images = {}, fontCss = '' } = {}) {
   y += 16;
   out += `${R(pad, y, w - 2 * pad, 1.5, { opacity: 0.1 })}${T(pad, y + 40, 'Vriddhi Fuels  ·  thank you for your business', { size: 16, fill: C.faint })}${T(w - pad, y + 40, 'Dr = due  ·  Cr = advance', { size: 16, fill: C.faint, anchor: 'end' })}`;
   const h = y + 72;
-  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${out}</svg>`, size: { width: w, height: h } };
+  return { svg: `<svg lang="en" xml:lang="en" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${out}</svg>`, size: { width: w, height: h } };
 }
 
 // ---- a bulk customer's litres by billing price ------------------------------------------
@@ -623,7 +623,7 @@ ${T(w - pad - 28, yy + 43, qtyText(r.qty), { size: 26, weight: 700, anchor: 'end
   y += 8;
   out += `${R(pad, y, w - 2 * pad, 1.5, { opacity: 0.1 })}${T(pad, y + 40, 'Vriddhi Fuels  ·  litres billed at each price', { size: 16, fill: C.faint })}`;
   const h = y + 72;
-  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${out}</svg>`, size: { width: w, height: h } };
+  return { svg: `<svg lang="en" xml:lang="en" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${out}</svg>`, size: { width: w, height: h } };
 }
 
 // ---- everyone's outstanding ------------------------------------------------------------
@@ -654,7 +654,7 @@ ${T(w - pad - 20, y + 42, rupees(o.balance), { size: 22, weight: 800, anchor: 'e
   y += 24;
   out += `${R(pad, y, w - 2 * pad, 1.5, { opacity: 0.1 })}${T(pad, y + 40, 'Vriddhi Fuels  ·  ledger customers as on their sheet, bulk groups as on their Bulk sheet', { size: 15, fill: C.faint, max: w - 2 * pad })}`;
   const h = y + 72;
-  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${out}</svg>`, size: { width: w, height: h } };
+  return { svg: `<svg lang="en" xml:lang="en" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${out}</svg>`, size: { width: w, height: h } };
 }
 
 // ---- everyone's lifting pace (Home → Lifting pace → Share) -----------------------------------
@@ -703,7 +703,7 @@ ${T(w - pad - 20, y + 75, c.text, { size: 15, weight: 800, anchor: 'end', fill: 
   y += 24;
   out += `${R(pad, y, w - 2 * pad, 1.5, { opacity: 0.1 })}${T(pad, y + 40, 'Vriddhi Fuels  ·  HSD, MS and XtraGreen billed  ·  orange this month, grey last month', { size: 15, fill: C.faint, max: w - 2 * pad })}`;
   const h = y + 72;
-  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${out}</svg>`, size: { width: w, height: h } };
+  return { svg: `<svg lang="en" xml:lang="en" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${defs(fontCss)}${backdrop(w, h)}${out}</svg>`, size: { width: w, height: h } };
 }
 
 // a statement cut to one month: that month's entries, its opening and closing

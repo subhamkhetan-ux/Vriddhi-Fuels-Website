@@ -36,7 +36,7 @@ export function tankerBillSvg(bill, company, images = {}) {
   const pay = (company && company.payment) || [];
   const po = String(bill.po || '').trim();
   const t = (x, y, text, attrs = '') => (text ? `<text x="${x}" y="${y}" ${attrs}>${esc(text)}</text>` : '');
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${A4.width} ${A4.height}" width="${A4.width}" height="${A4.height}" font-family="${FONT}">
+  return `<svg lang="en" xml:lang="en" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${A4.width} ${A4.height}" width="${A4.width}" height="${A4.height}" font-family="${FONT}">
 <rect x="0" y="0" width="${A4.width}" height="${A4.height}" fill="#fff"/>
 ${images.letterhead ? `<image href="${esc(images.letterhead)}" x="34.2" y="41.3" width="529.3" height="159.4" preserveAspectRatio="none"/>` : ''}
 ${images.stamp ? `<image href="${esc(images.stamp)}" x="52.7" y="746.2" width="150.8" height="57.1" preserveAspectRatio="none"/>` : ''}
@@ -146,7 +146,7 @@ export function slipSvg(bill, header = {}, stamp = '') {
   t(21.6, 497.2, 13.7, "Customer's Sign.", { bold: true });
   t(396.5, 497.2, 13.7, 'Sign.of Salesman', { bold: true, anchor: 'end' });
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+  return `<svg lang="en" xml:lang="en" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
 <defs><clipPath id="edge"><rect x="0" y="0" width="398.8" height="${H}"/></clipPath><clipPath id="col1"><rect x="0" y="0" width="166.6" height="${H}"/></clipPath></defs>
 <rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>
 ${out.join('\n')}
@@ -181,15 +181,24 @@ export async function toDataUrl(url) {
   return dataUrlCache.get(url);
 }
 
-// An SVG drawn through an <img> is its own document: its embedded
-// @font-face fonts load asynchronously AFTER img.decode() resolves, and
-// nothing in the page can await them directly. Drawing too early bakes in
-// a fallback font (seen in cloud/headless Chromium as dotless-i bold text,
-// e.g. "Log\u0131st\u0131cs Pr\u0131vate L\u0131m\u0131ted", on every export, warm or cold).
-// So: (1) register the same embedded fonts in this document via FontFace
-// and await their load, which primes the browser's font cache with the
-// exact files; (2) draw, then keep redrawing until the pixels stop
-// changing, which is when the SVG's own font swap has finished.
+// An SVG drawn through an <img> is its own document: it inherits neither
+// the page's fonts nor its language, and its embedded @font-face fonts
+// load asynchronously AFTER img.decode() resolves. Two failure modes:
+// (1) Language: with no lang on the SVG root, text shaping uses the
+// browser/OS locale. Sora carries a Turkish "locl" substitution
+// (i -> i.loclTRK, a tall stem whose dot merges into it at card sizes),
+// so exports from a browser whose locale resolves that way showed
+// "Log\u0131st\u0131cs Pr\u0131vate L\u0131m\u0131ted" in bold company names while every
+// other letter was true Sora and the phone export was correct. The page
+// is lang="en" but the SVG-as-img never saw it. Fix: pin lang="en" on
+// the root (share-svg.js / bill SVGs, and again here for any caller) and
+// switch "locl" off for text.
+// (2) Font timing: drawing too early bakes in a fallback font. So
+// register the same embedded fonts in this document via FontFace and
+// await their load (primes the font cache with the exact files), then
+// redraw until the pixels stop changing \u2014 with a minimum wait, because
+// two identical fallback frames 200 ms apart do not prove the SVG's own
+// font swap has happened yet.
 const svgFontCache = new Map();
 async function ensureSvgFonts(svg) {
   if (!svg.includes('@font-face') || typeof FontFace === 'undefined' || !document.fonts) return;
@@ -201,10 +210,14 @@ async function ensureSvgFonts(svg) {
     if (!family || !src) continue;
     const weight = (css.match(/font-weight:\s*([^;]+);/) || [])[1]?.trim() || '400';
     const style = (css.match(/font-style:\s*([^;]+);/) || [])[1]?.trim() || 'normal';
-    const key = `${family}|${weight}|${style}|${src.length}|${src.slice(-64)}`;
+    // Keep the subset's unicode-range: registering latin and latin-ext
+    // faces of one weight without it makes them indistinguishable, and
+    // the sample-text load below can prime the wrong subset file.
+    const unicodeRange = (css.match(/unicode-range:\s*([^;]+);/) || [])[1]?.trim();
+    const key = `${family}|${weight}|${style}|${unicodeRange || ''}|${src.length}|${src.slice(-64)}`;
     if (!svgFontCache.has(key)) {
       svgFontCache.set(key, (async () => {
-        const face = new FontFace(family.trim(), `url(${src})`, { weight, style });
+        const face = new FontFace(family.trim(), `url(${src})`, { weight, style, ...(unicodeRange ? { unicodeRange } : {}) });
         document.fonts.add(face);
         // sample text with dotted i's, so the latin subset actually loads
         await face.load();
@@ -216,7 +229,20 @@ async function ensureSvgFonts(svg) {
   await Promise.all(jobs);
 }
 
-async function svgToJpeg(svg, size, scale) {
+// Pin the shaping language to English whatever the exporting browser's
+// locale is (see the locl note above): lang on the root, plus "locl" off
+// for text, for SVGs whose builder did not already do both.
+function pinSvgLanguage(svg) {
+  let out = svg;
+  if (!/<svg[^>]*\blang=/.test(out)) out = out.replace(/<svg\b/, '<svg lang="en" xml:lang="en"');
+  if (!out.includes('"locl"')) {
+    out = out.replace(/(<svg[^>]*>)/, '$1<style>text { font-feature-settings: "locl" 0; font-language-override: "ENG"; }</style>');
+  }
+  return out;
+}
+
+async function svgToJpeg(svgIn, size, scale) {
+  const svg = pinSvgLanguage(svgIn);
   await ensureSvgFonts(svg);
   const img = new Image();
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
@@ -232,9 +258,11 @@ async function svgToJpeg(svg, size, scale) {
   };
   draw();
   if (svg.includes('@font-face')) {
-    // Wait out the SVG document's own font loading: redraw until two
-    // consecutive frames are pixel-identical (sampled), max ~3 s. The old
-    // fixed 150 ms wait lost this race in slower/headless browsers.
+    // Wait out the SVG document's own font loading: redraw until the
+    // pixels stop changing (sampled hash). Minimum ~1.2 s before
+    // stability counts \u2014 identical fallback frames early on only mean
+    // the swap has not happened yet \u2014 then two stable frames in a row,
+    // max ~5 s.
     const sampleHash = () => {
       const d = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
       let h = 0;
@@ -242,12 +270,14 @@ async function svgToJpeg(svg, size, scale) {
       return h;
     };
     let prev = sampleHash();
-    for (let waited = 0; waited < 3000; waited += 200) {
+    let stable = 0;
+    for (let waited = 0; waited < 5000; waited += 200) {
       await new Promise((r) => setTimeout(r, 200));
       draw();
       const now = sampleHash();
-      if (now === prev) break;
+      stable = now === prev ? stable + 1 : 0;
       prev = now;
+      if (waited >= 1200 && stable >= 2) break;
     }
   }
   return canvas.toDataURL('image/jpeg', 0.92);
