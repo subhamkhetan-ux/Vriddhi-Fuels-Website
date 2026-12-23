@@ -221,7 +221,7 @@ async function ensureSvgFonts(svg) {
         document.fonts.add(face);
         // sample text with dotted i's, so the latin subset actually loads
         await face.load();
-        await document.fonts.load(`${style} ${weight} 21px "${family.trim()}"`, 'Private Limited').catch(() => null);
+        await document.fonts.load(`${style} ${String(weight).split(' ')[0]} 21px "${family.trim()}"`, 'Private Limited').catch(() => null);
       })().catch(() => null));
     }
     jobs.push(svgFontCache.get(key));
@@ -353,7 +353,10 @@ async function svgToJpegInline(svgIn, size, scale) {
 async function svgToJpeg(svg, size, scale) {
   try {
     return await svgToJpegInline(svg, size, scale);
-  } catch {
+  } catch (e) {
+    // Visible in devtools: if exports ever look wrong again, this says
+    // whether the inline path ran or silently fell back to SVG-as-img.
+    console.warn('ledger export: inline render failed, using SVG-as-img', e);
     return svgToJpegViaImg(svg, size, scale);
   }
 }
@@ -408,6 +411,23 @@ let brandFontPromise = null;
 export function brandFontCss() {
   if (!brandFontPromise) {
     brandFontPromise = (async () => {
+      try {
+        // Embedded Sora with the GSUB "locl" feature stripped (sora-font.js):
+        // the definitive dotless-i fix. lang/font-feature pins (PR #481) and
+        // inline-DOM rendering (#482) still exported dotless ı from the cloud
+        // Chromium, because html2canvas serialises inline SVG back into an
+        // image document and that browser's shaping there selected Sora's
+        // Turkish locl substitution regardless. A font with no locl feature
+        // cannot apply it on any path or locale. Variable font, weight range.
+        const { SORA_LATIN_WOFF2_B64, SORA_LATIN_EXT_WOFF2_B64 } = await import('./sora-font.js');
+        const face = (b64, range) => `@font-face { font-family: 'Sora'; font-style: normal;`
+          + ` font-weight: 400 800; font-display: block;`
+          + ` src: url(data:font/woff2;base64,${b64}) format('woff2'); unicode-range: ${range}; }`;
+        return [
+          face(SORA_LATIN_EXT_WOFF2_B64, 'U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF'),
+          face(SORA_LATIN_WOFF2_B64, 'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD'),
+        ].join('\n');
+      } catch { /* fall through to the Google Fonts fetch below */ }
       try {
         const css = await (await fetch(SORA_CSS)).text();
         const blocks = css.split('/*').filter((b) => /^\s*latin(-ext)?\s*\*\//.test(b)).map((b) => b.slice(b.indexOf('*/') + 2));
