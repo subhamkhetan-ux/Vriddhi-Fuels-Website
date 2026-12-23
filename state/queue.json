@@ -12578,6 +12578,27 @@
       "raw_text": "Amount reloaded on your ICICI Bank Travel Card.\n Please add prepaidcards@icici.bank.in to white list/safe sender list. Otherwise, your mailbox filter or ISP may stop you from receiving your e-mail alerts. December , 22 2026 Dear Customer, Your ICICI Bank Forex Prepaid Card XX0311 has been credited with an amount of THB 2,000.00. The available balance on your Forex Prepaid Card is THB 2,312.11 . For any clarification or more information regarding this matter, please call our Customer Care or visit your nearest Forex Branch . You may also call our international toll-free numbers listed below for further details. Sincerely, Team ICICI Bank T&Cs Disclaimer ",
       "materialized": true,
       "materialized_at": "2026-12-22T23:00:28.965940+00:00"
+    },
+    {
+      "entry_id": "82829c26c9fd6ad8",
+      "gmail_msg_id": "1885332413421528453",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "23/12/2026",
+      "date_serial": 46379,
+      "amount": 6242.9,
+      "raw_payer": "PINE LABS PRIVATE LIMITED",
+      "customer": "Pine Labs Nodal Account",
+      "candidates": [
+        "Pine Labs Nodal Account"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-23T02:45:39.252715+00:00",
+      "status": "matched"
     }
   ]
 }
