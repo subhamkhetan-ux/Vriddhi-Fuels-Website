@@ -12531,7 +12531,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-22T13:00:32.312794+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-23T06:15:30.305481+00:00"
     },
     {
       "entry_id": "ac5b3d3dd4f64ced",
@@ -12598,7 +12600,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-23T02:45:39.252715+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-23T06:15:30.305481+00:00"
     },
     {
       "entry_id": "c0c93db13515a800",
