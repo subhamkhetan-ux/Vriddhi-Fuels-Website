@@ -1371,7 +1371,8 @@
     ],
     "alerted": [
       "consignment:1885352732659351047",
-      "consignment:1885383837897950601"
+      "consignment:1885383837897950601",
+      "consignment:1885384677392168422"
     ]
   },
   "credit_invoices": {
@@ -1736,7 +1737,8 @@
     ],
     "alerted": [
       "credit:1885352732659351047:PDF ATTCHMNT",
-      "credit:1885383837897950601:PDF ATTCHMNT"
+      "credit:1885383837897950601:PDF ATTCHMNT",
+      "credit:1885384677392168422:PDF ATTCHMNT"
     ]
   },
   "decant_invoices": {
@@ -2084,7 +2086,8 @@
     "project": "https://rqxzbenyztapjrswveqv.supabase.co",
     "alerted": [
       "decant:1885352732659351047:PDF ATTCHMNT",
-      "decant:1885383837897950601:PDF ATTCHMNT"
+      "decant:1885383837897950601:PDF ATTCHMNT",
+      "decant:1885384677392168422:PDF ATTCHMNT"
     ]
   }
 }
