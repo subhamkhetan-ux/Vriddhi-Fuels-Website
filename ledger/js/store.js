@@ -328,8 +328,12 @@ export function memoryStore(seed = {}, { email = 'demo@example.com' } = {}) {
           if (snap(cur) !== before) salesUpd += 1;   // only bills the workbook changed count
         }
       }
-      // 4) payments from Master Paid are replaced
-      db.payments = db.payments.filter((x) => x.source !== 'master_ledger');
+      // 4) payments from Master Paid are replaced, for the financial years
+      //    this workbook covers (its fy_from + its payments' years): a new
+      //    year's workbook leaves last year's payments alone
+      const years = new Set((p.payments || []).filter((x) => x.pay_date).map((x) => fyOf(x.pay_date)));
+      if (/^\d{4}-\d{2}-\d{2}$/.test(p.fy_from || '')) years.add(fyOf(p.fy_from));
+      db.payments = db.payments.filter((x) => x.source !== 'master_ledger' || !years.has(fyOf(x.pay_date)));
       let pays = 0;
       for (const x of p.payments || []) {
         if (!x.pay_date || x.amount == null || !trim(x.customer)) continue;
