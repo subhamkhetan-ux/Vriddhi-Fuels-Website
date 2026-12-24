@@ -15,6 +15,7 @@ import { MIN_PASSWORD, passwordError, passwordProblem } from './password.js';
 import { BANK_DEFAULT, BANK_FIELDS, bankBoardSvg, bankProblems, cleanBank } from './bank-board.js';
 import { dmy as dmyLetter, LETTER_PAGE, LETTER_PRODUCTS, letterDocx, letterSvg, letterText, price2, priceRanges } from './price-letter.js';
 import { extractMaster, readWorkbook } from './master.js';
+import { roomDue, roomFix, roomName } from './room.js';
 import { poKey, poListChanges } from './po.js';
 import {
   A4, A5, brandFontCss, download, inkBox, jpegFromSvg, loadJSZip, narrowFontCss, pdfFromElements, pdfFromSvgs, pdfText, slipSvg, statementFontCss, tankerBillSvg, toDataUrl,
@@ -103,7 +104,14 @@ function toast(message, kind = 'ok') {
 const main = () => document.getElementById('main');
 const setMain = (html) => { main().innerHTML = html; };
 const loadingHtml = (text = 'Loading…') => `<div class="loading"><span class="spinner"></span>${esc(text)}</div>`;
-const errorHtml = (err) => `<div class="card bad-card"><b>Something went wrong.</b><p>${esc(err && err.message ? err.message : err)}</p></div>`;
+const errorHtml = (err) => {
+  const msg = String(err && err.message ? err.message : err);
+  // the server's time limit (8 s on Supabase): say what it means, not just the code
+  const more = /statement timeout/i.test(msg)
+    ? '<p class="small">The server stopped because the job took longer than its time limit. Nothing was half-saved: each upload is all or nothing. Try again; if it keeps happening the data has outgrown the limit, so raise it in Supabase (SQL Editor: <code>alter role authenticated set statement_timeout = \'30s\';</code>) — see the README, “Growing tables”.</p>'
+    : '';
+  return `<div class="card bad-card"><b>Something went wrong.</b><p>${esc(msg)}</p>${more}</div>`;
+};
 const paint = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
 const SHARE_ICON = '<svg class="ic" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -458,6 +466,18 @@ async function viewHome() {
     if (g.toPick) todo.push(`<a class="todo warn" href="${href}"><b>${name}:</b> ${plural(g.toPick, 'bill')} to pick a PO for — more than one PO has room (Excel: “Select PO ▼”)</a>`);
     if (g.noPo) todo.push(`<a class="todo warn" href="${href}"><b>${name}:</b> ${plural(g.noPo, 'bill')} without a PO — add a new PO</a>`);
     if (g.needsUnit) todo.push(`<a class="todo warn" href="${href}"><b>${name}:</b> ${plural(g.needsUnit, 'bill')} need a unit</a>`);
+  }
+  // Excel's formula ranges running out (measured at the last Master Ledger
+  // upload, counted down since at each table's pace)
+  const mi = sum.last_master_import;
+  const since = mi && mi.created_at ? Math.max(0, Math.floor((Date.now() - new Date(mi.created_at).getTime()) / 864e5)) : 0;
+  for (const r of roomDue(mi && mi.counts && mi.counts.room, since)) {
+    const n = (x) => x.toLocaleString('en-IN');
+    const what = r.level === 'over'
+      ? (r.estimated ? `probably full by now (${n(r.last)} rows at the last upload, ~${r.perDay} a day)` : `full — rows past ${n(r.end)} are missing from Excel's totals`)
+      : `about ${r.daysLeft != null ? `${plural(r.daysLeft, 'day')} (~${r.perDay} rows a day)` : `${plural(r.left, 'row')}`} left`;
+    todo.push(`<div class="todo warn"><b>${esc(roomName(r))}:</b> Excel's formulas read it only to row ${n(r.end)} — ${esc(what)}.
+      <small class="muted block">${esc(roomFix(r))} Then upload the Master Ledger again.</small></div>`);
   }
   // Loans & EMI: EMIs marked not paid
   for (const x of loans.length ? loansSummary(loans, localToday()).loans.filter((y) => y.overdueN) : []) {
@@ -2305,7 +2325,7 @@ function importRow(i) {
     ? `${byProduct(c.inserted) || 'no new bills'}${byProduct(c.updated) ? ` · ${byProduct(c.updated)} updated` : ''}${c.unchanged ? ` · ${c.unchanged} unchanged` : ''}${c.removed ? ` · ${c.removed} removed` : ''}${c.duplicates ? ` · ${c.duplicates} already there` : ''}`
     : i.kind === 'payments_app' ? `${c.payments ?? 0} payments added`
       : i.kind === 'tanker_billing' ? `${c.customers ?? 0} customers · ${c.pi_new ?? 0} new PIs${c.pi_updated ? ` · ${c.pi_updated} refreshed` : ''}${c.pi_differ || c.pi_not_in_excel ? ` · PI Log doesn't match Excel (${[c.pi_differ ? `${c.pi_differ} differ` : '', c.pi_not_in_excel ? `${c.pi_not_in_excel} not in Excel` : ''].filter(Boolean).join(', ')})` : ''}`
-      : `${c.sales_new ?? 0} new bills · ${c.sales_updated ?? 0} refreshed · ${c.payments ?? 0} payments · ${c.pos_new ?? 0} new POs${c.pos_updated ? ` · ${c.pos_updated} POs changed` : ''}${c.pos_removed ? ` · ${c.pos_removed} POs removed` : ''}`;
+      : `${c.sales_new ?? 0} new bills · ${c.sales_updated ?? 0} changed · ${c.payments ?? 0} payments · ${c.pos_new ?? 0} new POs${c.pos_updated ? ` · ${c.pos_updated} POs changed` : ''}${c.pos_removed ? ` · ${c.pos_removed} POs removed` : ''}`;
   const what = { daybook: 'DayBook', payments_app: 'Payments app', master_ledger: 'Master Ledger', tanker_billing: 'Tanker Billing' }[i.kind] || i.kind;
   return `<tr><td>${esc(new Date(i.created_at).toLocaleString('en-IN'))}</td><td>${what}</td><td>${esc(i.file_name)}</td><td>${esc(result)}</td></tr>`;
 }
@@ -2427,6 +2447,22 @@ function poChangesHtml(changes) {
     </tbody></table></div></div>`;
 }
 
+// The upload preview's "Room in Excel's tables": every table Excel's
+// formulas read through a fixed range, how far its rows reach and how long
+// the rest lasts. Open when a table is tight.
+function roomHtml(room) {
+  if (!room || !room.length) return '';
+  const n = (x) => x.toLocaleString('en-IN');
+  const tight = room.filter((r) => r.level !== 'ok').length;
+  const status = (r) => (r.level === 'over' ? '<span class="warn-text">full</span>'
+    : r.level === 'soon' ? '<span class="warn-text">soon full</span>' : '<span class="muted">✓</span>');
+  return `<details${tight ? ' open' : ''}><summary${tight ? ' class="warn-text"' : ''}>Room in Excel's tables${tight ? ` — ${plural(tight, 'table')} nearly full` : ' — all fine'}</summary>
+    <p class="small muted">Excel's formulas read each table only down to a fixed row; rows past it are silently left out of its totals. The app itself reads every row.</p>
+    <div class="table-wrap"><table class="compact"><thead><tr><th>Table</th><th class="r">Rows used to</th><th class="r">Formulas read to</th><th class="r">Left</th><th class="r">Pace</th><th></th></tr></thead>
+    <tbody>${room.map((r) => `<tr><td>${esc(roomName(r))}</td><td class="r">${n(r.last)}</td><td class="r">${n(r.end)}</td><td class="r">${n(Math.max(0, r.left))}${r.daysLeft != null ? ` <span class="muted">(~${plural(r.daysLeft, 'day')})</span>` : ''}</td><td class="r">${r.perDay ? `${r.perDay}/day` : r.perDay === 0 ? '&lt;0.1/day' : '<span class="muted">—</span>'}</td><td>${status(r)}</td></tr>`).join('')}</tbody></table></div>
+  </details>`;
+}
+
 async function masterChosen(file, input) {
   const out = document.getElementById('master-out');
   out.innerHTML = loadingHtml(`Reading ${file.name} — a big workbook can take a few seconds…`);
@@ -2488,6 +2524,7 @@ async function masterChosen(file, input) {
           <tbody>${preview.groups.map((g) => `<tr><td>${esc(g.code)}${g.units.length ? ` <span class="muted">(${g.units.map(esc).join(' / ')})</span>` : ''}</td><td>${g.members.map(esc).join(', ')}</td><td class="r">${g.kind === 'group' ? '—' : g.pos}</td><td class="r">${g.bills}</td><td>${g.kind === 'group' ? '<span class="muted">group ledger, no POs</span>' : checkLine(g.check)}</td><td>${totalsLine(g.totals)}</td></tr>`).join('')}</tbody>
         </table></div>
         ${goneHtml}
+        ${roomHtml(preview.room)}
         ${warnings.length ? `<details open><summary class="warn-text">${plural(warnings.length, 'note')}</summary><ul>${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
         ${poChangesHtml(poChanges)}
         <details><summary>What an upload changes</summary>
@@ -2507,7 +2544,7 @@ async function masterChosen(file, input) {
       const res = await state.store.importMaster(file.name, payload);
       input.value = '';
       if (file.upload) await markUploadSeen(file.upload);
-      out.innerHTML = `<div class="card good-card"><b>Done.</b> ${plural(res.sales_new, 'new bill')}, ${res.sales_updated} refreshed, ${plural(res.payments, 'payment')}, ${plural(res.customers_new, 'new customer')}, ${plural(res.pos_new, 'new PO')}${res.pos_updated ? `, ${res.pos_updated} PO${res.pos_updated === 1 ? '' : 's'} changed` : ''}${res.pos_removed ? `, ${plural(res.pos_removed, 'PO')} removed` : ''}, ${plural(res.opening, 'opening balance')}, ${plural(res.groups, 'bulk ledger')}.
+      out.innerHTML = `<div class="card good-card"><b>Done.</b> ${plural(res.sales_new, 'new bill')}, ${res.sales_updated} changed, ${plural(res.payments, 'payment')}, ${plural(res.customers_new, 'new customer')}, ${plural(res.pos_new, 'new PO')}${res.pos_updated ? `, ${res.pos_updated} PO${res.pos_updated === 1 ? '' : 's'} changed` : ''}${res.pos_removed ? `, ${plural(res.pos_removed, 'PO')} removed` : ''}, ${plural(res.opening, 'opening balance')}, ${plural(res.groups, 'bulk ledger')}.
         ${res.app_payments_in_excel || res.app_payments_open ? `<p>Payments app: ${plural(res.app_payments_in_excel || 0, 'payment')} now in Master Paid (the app's copy was dropped)${res.app_payments_open ? `, ${res.app_payments_open} still waiting for Excel` : ''}.</p>` : ''}
         <p><a href="#/">Home →</a> · <a href="#/pos">PO lists →</a></p></div>`;
       toast('Master Ledger copied.');

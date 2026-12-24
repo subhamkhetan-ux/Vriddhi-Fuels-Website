@@ -45,7 +45,7 @@ test('memory store follows the SQL rules', async () => {
   const s = memoryStore();
   let res = await s.importMaster('Master Ledger.xlsm', payload());
   assert.deepEqual(res, {
-    groups: 3, customers_new: 5, sales_new: 6, sales_updated: 0, payments: 2, pos_new: 3, pos_updated: 0, pos_removed: 0, opening: 1, tanker: 0, app_payments_in_excel: 0, app_payments_open: 0, sales_until: '2026-04-06', import_id: 1,
+    groups: 3, customers_new: 5, sales_new: 6, sales_updated: 0, payments: 2, pos_new: 3, pos_updated: 0, pos_removed: 0, opening: 1, tanker: 0, app_payments_in_excel: 0, app_payments_open: 0, room: [], sales_until: '2026-04-06', import_id: 1,
   });
   assert.equal((await s.summary()).master_until, '2026-04-06');      // Home: "Master File is updated until"
   let custs = Object.fromEntries((await s.customers()).map((c) => [c.name, c]));
@@ -75,7 +75,7 @@ test('memory store follows the SQL rules', async () => {
   p.opening[0].amount = 2600;
   res = await s.importMaster('Master Ledger v2.xlsm', p);
   assert.equal(res.sales_new, 0);
-  assert.equal(res.sales_updated, 6);
+  assert.equal(res.sales_updated, 2);                       // only the two bills Excel changed are written
   assert.equal(res.payments, 1);
   assert.deepEqual([res.pos_new, res.pos_updated, res.pos_removed], [1, 1, 1]);   // PO-C; PO-A's litres; APP-NEW
   const data = await s.poData('Demo_Bulk');

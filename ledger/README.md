@@ -660,6 +660,38 @@ in. Until then every SMC payment counts as "no unit" (oldest bill first).
   upload — later uploads only fill in blanks. Payments copied from Master Paid are replaced by the
   workbook's list.
 
+### Growing tables
+
+Sales, payments, bulk ledgers, PO lists and customer lists all grow; the app
+is built so that only Excel ever runs out of room:
+
+- **The app reads every row.** Each sheet is read to its real last row
+  (blank rows are skipped), and the database has no row limits.
+- **Excel doesn't.** Its formulas read each table through a fixed range
+  (`'HSD Sale'!$A$2:$A$11001`, a bulk sheet's `$A$6:$A$354`, a PO list's
+  `$T$5:$T$54` …). Rows past the end are silently left out of Excel's totals.
+  Every Master Ledger upload therefore checks **Room in Excel's tables**: for
+  each table, how far its rows reach, where the formulas stop reading, the
+  rows left and — from the last 30 days' pace — the days left. A table with
+  under 45 days left (or full) becomes a note in the preview and an item in
+  Home's *Needs your attention*, counted down at its pace until the next
+  upload, with the exact fix: Ctrl+H, *Find* `$11001`, *Replace with*
+  `$26000`, *Within: Workbook*, *Look in: Formulas*, *Replace All* (a year
+  more at today's pace). The app only offers a *Find* text when every place
+  it appears in a formula is the end of a range — never a single cell or a
+  range's start; otherwise it names each column (`$A$54`) or says to edit
+  by hand. It also says when other tables' ranges end on the same row (the
+  bulk sheets' PO lists all end at row 54), as one *Replace All* lengthens
+  them too.
+- **Uploads stay fast as the year fills up.** An upload carries the whole
+  year, but the server compares it with what it has in one pass and writes
+  only new or changed bills (the result says how many *changed*). Measured
+  on a local copy: today's 7,900 bills re-upload in 0.6 s; eight times as
+  many (63,000) in 3.2 s, well inside Supabase's 8-second limit. If a year
+  ever outgrows it, the upload fails whole (nothing half-saved) and the
+  error says so; raise the limit once in the SQL Editor with
+  `alter role authenticated set statement_timeout = '30s';`.
+
 ## Files
 
 | File | What |
@@ -669,6 +701,7 @@ in. Until then every SMC payment counts as "no unit" (oldest bill first).
 | `js/app.js` | The screens |
 | `js/daybook.js` | Reads a Tally DayBook like `ImportDayBook` |
 | `js/master.js` | Reads the Master Ledger (sale sheets, Master Paid, Outstanding, Customer GST, every `*_Bulk` sheet) |
+| `js/room.js` | Room in Excel's tables: each table's last row against the fixed formula ranges that read it, days left, the safe Find & Replace |
 | `js/po.js` | The PO rule of the Bulk sheets |
 | `js/register.js` | Register: reads the E-DSR, Stock Register and DIP Chart; each morning's dip stock and dips; a product's month (the DSR book and the Stock Register) |
 | `js/register-view.js` | Register: the DSR book's and the Stock Register's tables, *This morning* |

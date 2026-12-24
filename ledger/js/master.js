@@ -14,6 +14,7 @@
 // answer with the POs Excel shows, so a mismatch is caught before import.
 
 import { allocate, billOrder, poKey } from './po.js';
+import { tableRoom, roomNote } from './room.js';
 import {
   addr, billKey, cellDate, cellNumber, cellText, colIndex, normKey, sheetBounds,
 } from './util.js';
@@ -745,6 +746,12 @@ export function extractMaster(wb) {
     return [b.group.code, { app, excel: b.summary, differs, ledger_check: b.ledgerCheck }];
   }));
 
+  // Room left in Excel's formula ranges for each table (sales, payments,
+  // bulk ledgers, PO lists, customers …). Never blocks an upload.
+  let room = [];
+  try { room = tableRoom(wb); } catch { room = []; }
+  room.filter((r) => r.level !== 'ok').forEach((r) => warn(roomNote(r)));
+
   const payload = {
     groups: bulk.map((b) => b.group),
     customers: [...customers.values()],
@@ -762,6 +769,7 @@ export function extractMaster(wb) {
     opening,
     tanker,
     settings,
+    room,          // kept with the upload, so Home can count the days down
   };
 
   const span = (list, field) => {
@@ -786,6 +794,7 @@ export function extractMaster(wb) {
     })),
     // ledger sheet names, to spot ledgers in the app whose sheet is gone
     ledgerSheetNames: ledgers.map((l) => l.ledger).filter(Boolean),
+    room,
   };
   return { payload, preview, warnings };
 }
