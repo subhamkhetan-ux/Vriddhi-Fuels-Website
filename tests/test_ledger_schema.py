@@ -655,6 +655,43 @@ def test_payments_from_the_payments_app(pg):
         assert "member" in pg.fails(fn, user=STRANGER, email="stranger@example.com").lower()
 
 
+def test_new_year_workbook_keeps_last_years_payments(pg):
+    """A new financial year's workbook starts with an empty Master Paid: its
+    upload replaces that year's payments only, last year's stay."""
+    as_owner = {"user": OWNER, "email": "owner@example.com"}
+
+    def paid(fy=None):
+        where = "source = 'master_ledger'" + (f" and ledger_fy(pay_date) = '{fy}'" if fy else "")
+        return pg.ok(f"select count(*) || '/' || coalesce(sum(amount), 0) from ledger_payments where {where};", **as_owner)
+
+    pg.owner(call("ledger_import_master", "Master Ledger FY 2026-27.xlsm", payload(fy_from="2026-04-01")))
+    assert paid("2026-27") == "2/50300"
+
+    # the new year's file: no payments yet, then its first one
+    pg.owner(call("ledger_import_master", "Master Ledger FY 2027-28.xlsm", payload(fy_from="2027-04-01", payments=[])))
+    assert paid("2026-27") == "2/50300" and paid("2027-28") == "0/0"
+    nxt = [{"pay_date": "2027-04-02", "customer": "Demo Power Ltd", "amount": 700, "seq": 1}]
+    pg.owner(call("ledger_import_master", "Master Ledger FY 2027-28.xlsm", payload(fy_from="2027-04-01", payments=nxt)))
+    assert paid("2026-27") == "2/50300" and paid("2027-28") == "1/700"
+
+    # a correction uploaded from last year's file replaces only last year's
+    old = payload(fy_from="2026-04-01")
+    old["payments"] = old["payments"][:1]
+    pg.owner(call("ledger_import_master", "Master Ledger FY 2026-27.xlsm", old))
+    assert paid("2026-27") == "1/50000" and paid("2027-28") == "1/700"
+
+    # an upload that says nothing about its year and has no payments removes none
+    pg.owner(call("ledger_import_master", "Old app.xlsm", payload(payments=[])))
+    assert paid() == "2/50700"
+
+    # the new year's file with its payment gone empties only that year (and
+    # leaves the database as the other tests expect it)
+    pg.owner(call("ledger_import_master", "Master Ledger FY 2027-28.xlsm", payload(fy_from="2027-04-01", payments=[])))
+    assert paid("2027-28") == "0/0"
+    pg.owner(call("ledger_import_master", "Master Ledger FY 2026-27.xlsm", payload(fy_from="2026-04-01")))
+    assert paid() == "2/50300"
+
+
 def test_discard_and_dashboard(pg):
     as_owner = {"user": OWNER, "email": "owner@example.com"}
     pg.owner(call("ledger_import_master", "Master Ledger v10.xlsm", payload()))

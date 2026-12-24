@@ -243,7 +243,8 @@ function readOutstanding(ws, date1904, warn) {
   } else {
     warn('Outstanding: couldn\'t find the monthly opening-balance table.');
   }
-  return { ledgers, opening };
+  // the workbook's financial year starts with the table's first month
+  return { ledgers, opening, fyFrom: head ? head.run[0].iso : null };
 }
 
 function readCustomerGst(ws) {
@@ -582,7 +583,7 @@ export function extractMaster(wb) {
   const payments = readPayments(findSheet(wb, 'Master Paid'), date1904, warn);
 
   const out = findSheet(wb, 'Outstanding');
-  const { ledgers, opening } = out ? readOutstanding(out, date1904, warn) : { ledgers: [], opening: [] };
+  const { ledgers, opening, fyFrom } = out ? readOutstanding(out, date1904, warn) : { ledgers: [], opening: [], fyFrom: null };
   if (!out) warn('No "Outstanding" sheet, so ledger names and opening balances weren\'t copied.');
   const tankerWs = findSheet(wb, 'Tanker Master');
   const tanker = tankerWs ? readTankerMaster(tankerWs, warn) : [];
@@ -760,6 +761,9 @@ export function extractMaster(wb) {
     })),
     pos: bulk.flatMap((b) => b.pos),
     opening,
+    // which financial year this workbook is: its Master Paid replaces that
+    // year's payments only (earlier years' stay)
+    ...(fyFrom ? { fy_from: fyFrom } : {}),
     tanker,
     settings,
   };

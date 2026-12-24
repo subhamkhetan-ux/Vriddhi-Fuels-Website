@@ -179,3 +179,20 @@ test('the Mac\'s uploads: listed, fetched; which ones were imported is a setting
   assert.deepEqual(await s.setting('mac_uploads'), { 'master-ledger.xlsm': '2026-11-12T05:00:00Z' });
   assert.deepEqual(await mk().macUploads(), []);                               // the demo has none
 });
+
+test('a new financial year workbook keeps last year\'s Master Paid payments', async () => {
+  const s = memoryStore();
+  const paid = async () => (await s.paymentsRange('2026-04-01', '2028-03-31'))
+    .filter((p) => p.source === 'master_ledger').map((p) => `${p.pay_date} ${p.amount}`).sort();
+  await s.importMaster('Master Ledger FY 2026-27.xlsm', { ...payload(), fy_from: '2026-04-01' });
+  assert.deepEqual(await paid(), ['2026-04-05 50000', '2026-04-06 300']);
+  // the new year's workbook: empty Master Paid, then its first payment
+  await s.importMaster('Master Ledger FY 2027-28.xlsm', { ...payload(), fy_from: '2027-04-01', payments: [] });
+  assert.deepEqual(await paid(), ['2026-04-05 50000', '2026-04-06 300']);
+  const nxt = [{ pay_date: '2027-04-02', customer: 'Demo Power Ltd', amount: 700, seq: 1 }];
+  await s.importMaster('Master Ledger FY 2027-28.xlsm', { ...payload(), fy_from: '2027-04-01', payments: nxt });
+  assert.deepEqual(await paid(), ['2026-04-05 50000', '2026-04-06 300', '2027-04-02 700']);
+  // a correction from last year's file replaces only last year's
+  await s.importMaster('Master Ledger FY 2026-27.xlsm', { ...payload(), fy_from: '2026-04-01', payments: payload().payments.slice(0, 1) });
+  assert.deepEqual(await paid(), ['2026-04-05 50000', '2027-04-02 700']);
+});

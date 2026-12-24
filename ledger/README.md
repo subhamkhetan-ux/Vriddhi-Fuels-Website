@@ -658,7 +658,12 @@ in. Until then every SMC payment counts as "no unit" (oldest bill first).
   app; a PO you picked in the app stays while the sheet's cell still has its
   formula. Ledger names and a bill's Unit belong to the app after the first
   upload — later uploads only fill in blanks. Payments copied from Master Paid are replaced by the
-  workbook's list.
+  workbook's list — for the financial year the workbook is (the first month of
+  the Outstanding sheet's opening table) and the years of its payments only.
+  A new year's workbook (made by the `StartNewFinancialYear` macro) starts with
+  an empty Master Paid, and uploading it leaves last year's payments as the old
+  workbook left them; a correction uploaded from last year's file changes only
+  last year's.
 
 ## Files
 

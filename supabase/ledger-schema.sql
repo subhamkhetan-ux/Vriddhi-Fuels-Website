@@ -771,8 +771,21 @@ begin
   select count(*) filter (where inserted), count(*) filter (where not inserted)
   into v_sales_new, v_sales_upd from up;
 
-  -- 4) Payments copied from Master Paid are replaced as a whole.
-  delete from ledger_payments where source = 'master_ledger';
+  -- 4) Payments copied from Master Paid are replaced, one financial year at
+  --    a time: the years this workbook covers (its "fy_from", the first
+  --    month of the Outstanding sheet's opening table) and the years of the
+  --    payments it holds. A new year's workbook starts with an empty Master
+  --    Paid, and uploading it must not erase last year's payments: those
+  --    stay as the previous workbook left them.
+  delete from ledger_payments
+  where source = 'master_ledger'
+    and ledger_fy(pay_date) in (
+      select ledger_fy(x.pay_date)
+      from jsonb_to_recordset(coalesce(p_payload -> 'payments', '[]'::jsonb)) as x(pay_date date)
+      where x.pay_date is not null
+      union
+      select ledger_fy((p_payload ->> 'fy_from')::date)
+      where coalesce(p_payload ->> 'fy_from', '') ~ '^\d{4}-\d{2}-\d{2}$');
   insert into ledger_payments (pay_date, customer, customer_key, amount, mode, source, seq,
                                tds, shortage, remarks, unit, import_id)
   select x.pay_date, btrim(x.customer), ledger_norm(x.customer), x.amount, btrim(coalesce(x.mode, '')),
