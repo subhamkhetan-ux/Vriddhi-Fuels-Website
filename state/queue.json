@@ -12646,7 +12646,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-23T13:45:35.083357+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-24T04:30:34.348148+00:00"
     },
     {
       "entry_id": "ad9a0e80958fe96d",
@@ -12667,7 +12669,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-23T13:45:35.084203+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-24T04:30:34.348148+00:00"
     },
     {
       "entry_id": "98f1b7d80d0f96ee",
@@ -12688,7 +12692,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-24T02:45:27.745766+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-24T04:30:34.348148+00:00"
     },
     {
       "entry_id": "5692af6552db88f1",
@@ -12709,7 +12715,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-24T03:15:48.945808+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-24T04:30:34.348148+00:00"
     }
   ]
 }
