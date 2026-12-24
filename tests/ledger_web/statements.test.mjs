@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  billRows, buildStatements, dailySummary, defaultMonth, firstWord, general, indAuto, ledgerRows, monthEnd,
-  fullNames, monthLabel, rupeeAuto, shortNames,
+  billRows, buildStatements, cleanNames, dailySummary, defaultMonth, general, indAuto, ledgerRows, monthEnd,
+  fullNames, monthLabel, rupeeAuto,
 } from '../../ledger/js/statements.js';
 import { billStatementSvgs, dailySummarySvg, ledgerSvg } from '../../ledger/js/statement-svg.js';
 
@@ -27,11 +27,10 @@ test('numbers and names', () => {
   assert.equal(general(122468.61), '122468.61');
   assert.equal(general(0.1 + 0.2), '0.3');
   assert.equal(general(1791000), '1791000');
-  assert.equal(firstWord('M/s Shree Balajee Enterprises'), 'M-s');
-  assert.equal(firstWord('Steels and Carriers Private Limited'), 'Steels');
-  assert.deepEqual(shortNames(['Keshav Minerals', 'Steels and Carriers', 'Steels Mart', 'Radhe']),
-    ['Keshav', 'Steels and', 'Steels Mart', 'Radhe']);
-  assert.deepEqual(shortNames(['Same Co', 'Same Co']), ['Same Co', 'Same Co (2)']);
+  // Module1 CleanFileName + UniqueFilePath (Master Ledger, December 2026)
+  assert.deepEqual(cleanNames(['M/s Shree Balajee Enterprises', ' Steels  and Carriers ', 'A:B*C?', '']),
+    ['M-s Shree Balajee Enterprises', 'Steels and Carriers', 'A-B-C-', 'Customer']);
+  assert.deepEqual(cleanNames(['Same Co', 'Same Co', 'same co']), ['Same Co', 'Same Co (2)', 'same co (3)']);
   assert.equal(monthLabel('2026-09-05'), 'September-2026');
   assert.equal(monthEnd('2026-02-10'), '2026-02-28');
   assert.equal(defaultMonth('2026-10-01'), '2026-09-01');       // on the 1st: last month
@@ -111,7 +110,7 @@ const DATA = () => {
 test('daily: anyone who bought that day (Other too), ledger month to date, that day\'s bills', () => {
   const res = buildStatements({ kind: 'daily', date: '2026-09-25', data: DATA() });
   assert.deepEqual(res.customers.map((c) => [c.ledgerFile, c.billFile]), [
-    ['Keshav Ledger 25-09-2026', 'Keshav Bill 25-09-2026'], ['Lube Ledger 25-09-2026', 'Lube Bill 25-09-2026']]);
+    ['Keshav Minerals Ledger 25-09-2026', 'Keshav Minerals Bill 25-09-2026'], ['Lube Buyer Ledger 25-09-2026', 'Lube Buyer Bill 25-09-2026']]);
   const k = res.customers[0];
   assert.equal(k.ledger.title, 'Keshav Minerals');
   assert.equal(k.ledger.period, 'for The Month of  September-2026');

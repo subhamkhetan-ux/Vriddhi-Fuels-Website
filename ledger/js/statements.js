@@ -76,32 +76,18 @@ export function general(n) {
 
 // ---- file names ------------------------------------------------------------------
 
-// Module1 FirstWord(): the first word of the name, with characters a file
-// name can't hold turned into "-" ("M/s Shree ..." -> "M-s").
-export function firstWord(name, n = 1) {
-  const words = String(name ?? '').trim().split(/\s+/).filter(Boolean).slice(0, n);
-  const w = words.join(' ').replace(/[/\\:*?"<>|]/g, '-');
-  return w || 'Customer';
-}
-
-// Short names for a list of customers; two customers with the same first
-// word get more words until they differ (the workbook would overwrite one).
-export function shortNames(names) {
-  const out = names.map((nm) => firstWord(nm));
-  for (let n = 2; n < 8; n++) {
-    const count = new Map();
-    for (const s of out) count.set(s.toLowerCase(), (count.get(s.toLowerCase()) || 0) + 1);
-    let clash = false;
-    out.forEach((s, i) => {
-      if (count.get(s.toLowerCase()) > 1) { out[i] = firstWord(names[i], n); clash = true; }
-    });
-    if (!clash) break;
-  }
+// Module1 CleanFileName() + UniqueFilePath() (the daily snapshot): the full
+// name as on the sheet (an "M/s" stays, as "M-s"), characters a file name
+// can't hold turned into "-", runs of spaces made one; a name already used
+// in the run gets " (2)", " (3)" … so one picture never overwrites another.
+//   "M/s Shree Balajee Enterprises" -> "M-s Shree Balajee Enterprises"
+export function cleanNames(names) {
   const seen = new Map();
-  return out.map((s) => {
-    const k = s.toLowerCase();
+  return names.map((name) => {
+    const nm = String(name ?? '').trim().replace(/[/\\:*?"<>|]/g, '-').replace(/ {2,}/g, ' ') || 'Customer';
+    const k = nm.toLowerCase();
     seen.set(k, (seen.get(k) || 0) + 1);
-    return seen.get(k) > 1 ? `${s} (${seen.get(k)})` : s;
+    return seen.get(k) > 1 ? `${nm} (${seen.get(k)})` : nm;
   });
 }
 
@@ -266,9 +252,9 @@ export function buildStatements({ kind, date, from, to, data, filter = '' }) {
     if (!qualifies) return false;
     return !f || String(c.name).toLowerCase().includes(f) || String(c.ledger || '').toLowerCase().includes(f);
   });
-  // the daily snapshot keeps Module1's first word; the monthly statements
-  // (and any period) Module2's full name
-  const short = kind === 'daily' ? shortNames(chosen.map((c) => c.name)) : fullNames(chosen.map((c) => c.name), chosen.map((c) => c.ledger));
+  // file names: the daily snapshot as Module1 names them, the monthly
+  // statements (and any period) as Module2 does
+  const short = kind === 'daily' ? cleanNames(chosen.map((c) => c.name)) : fullNames(chosen.map((c) => c.name), chosen.map((c) => c.ledger));
   const label = kind === 'daily' ? ddmmyyyy(date, '-')
     : kind === 'monthly' ? monthLabel(from)
       : from === to ? ddmmyyyy(from, '-') : `${ddmmyyyy(from, '-')} to ${ddmmyyyy(to, '-')}`;

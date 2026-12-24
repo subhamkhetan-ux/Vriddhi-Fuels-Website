@@ -302,6 +302,7 @@ function findLabel(ws, want, maxRow, maxCol) {
 
 const ROW_HEADERS = ['date', 'bill no', 'billing name', 'volume', 'price', 'amount', 'paid', 'tds',
   'shortage', 'balance', 'unit', 'product', 'po no', 'remarks'];
+const SUMMARY_LABELS = { billed: 'total billed', paid: 'total paid', tds: 'total tds', shortage: 'total shortage', outstanding: 'outstanding' };
 
 function readBulk(ws, code, gst, date1904, warn) {
   const { rows, cols } = sheetBounds(ws);
@@ -331,6 +332,20 @@ function readBulk(ws, code, gst, date1904, warn) {
     const pf = findLabel(ws, 'period from', 6, Math.min(width, 40));
     if (pf) periodFrom = cellDate(ws[addr(pf.r, pf.c + 1)], date1904);
   }
+
+  // The sheet's own Summary ("Total Billed" … "Outstanding", the figure to
+  // the right; SMC's whole-sheet figures come before its per-unit ones) and
+  // the group sheets' "Ledger check" (OK / ⚠ SORT FAILED / ⚠ DATES OUT OF
+  // ORDER / ⚠ TDS ON WRONG ROW) — what the import is checked against.
+  const summary = {};
+  for (const [k, l] of Object.entries(SUMMARY_LABELS)) {
+    const at = findLabel(ws, l, 20, Math.min(width, 40));
+    const v = at ? cellNumber(ws[addr(at.r, at.c + 1)]) : null;
+    if (v != null) summary[k] = v;
+  }
+  const checkAt = findLabel(ws, 'ledger check', 20, Math.min(width, 40));
+  const ledgerCheck = checkAt ? text(ws, checkAt.r, checkAt.c + 1) : '';
+  if (ledgerCheck && label(ledgerCheck) !== 'ok') warn(`${code}: Excel's Ledger check says “${ledgerCheck}” — fix the sheet in Excel and upload again.`);
 
   // PO lists you type into: a "PO No." / "Allotted (L)" pair in row 4 whose
   // cells below are values, not formulas (the "live status" copy is formulas).
@@ -450,6 +465,7 @@ function readBulk(ws, code, gst, date1904, warn) {
   const payments = [];
   const others = [];
   let otherWithTds = 0;
+  const tdsOffPayment = [];                 // Excel's ⚠ TDS ON WRONG ROW: sheet rows
   for (let r = 5; r < rows; r++) {
     const date = cellDate(ws[addr(r, hdr.date)], date1904);
     if (!date) continue;
@@ -461,6 +477,7 @@ function readBulk(ws, code, gst, date1904, warn) {
       shortage: hdr.shortage != null ? cellNumber(ws[addr(r, hdr.shortage)]) : null,
       remarks: hdr.remarks != null ? text(ws, r, hdr.remarks) : '',
     };
+    if (prod !== 'PAYMENT' && extras.tds) tdsOffPayment.push(r + 1);
     if (prod === 'PAYMENT') {
       // SMC-style sheets: the unit the payment was for (blank = not said)
       const unit = hdr.unit != null ? poKey(text(ws, r, hdr.unit)) : '';
@@ -508,6 +525,12 @@ function readBulk(ws, code, gst, date1904, warn) {
     bills.push(row);
   }
   if (otherWithTds) warn(`${code}: TDS / shortage on ${otherWithTds} non-fuel row(s) wasn't copied.`);
+  // The rows are sorted by formula but TDS is typed beside them, so a
+  // back-dated entry can shift a TDS onto the wrong line — it belongs on a
+  // Payment row (the workbook's Ledger check says the same).
+  if (tdsOffPayment.length) {
+    warn(`${code}: TDS typed on ${tdsOffPayment.length === 1 ? 'a row that isn\'t a payment' : `${tdsOffPayment.length} rows that aren't payments`} (row ${tdsOffPayment.slice(0, 6).join(', ')}${tdsOffPayment.length > 6 ? ' …' : ''}) — TDS goes on the Payment row; check the rows didn't shift.`);
+  }
 
   return {
     group: {
@@ -518,6 +541,8 @@ function readBulk(ws, code, gst, date1904, warn) {
     members: [...members.values()],
     pos: registers.flatMap((g) => g.pos),
     bills,
+    summary,
+    ledgerCheck,
     payments,
     others,
   };
@@ -703,6 +728,23 @@ export function extractMaster(wb) {
     return { code: b.group.code, compared, matched: compared - mismatches.length, mismatches, rule: b.group.po_rule };
   });
 
+  // Totals check: what the app will hold for each bulk ledger (its members'
+  // bills and Master Paid payments from the sheet's Period From, with the
+  // TDS / shortage just copied) against the sheet's own Summary.
+  const totals = new Map(bulk.map((b) => {
+    const mine = new Set(b.members.map(normKey));
+    const from = b.group.period_from || '';
+    const S = sales.filter((s) => mine.has(normKey(s.customer)) && s.sale_date >= from);
+    const P = payments.filter((p) => mine.has(normKey(p.customer)) && p.pay_date >= from);
+    const sum = (list, k) => list.reduce((t, x) => t + (Number(x[k]) || 0), 0);
+    const app = { billed: sum(S, 'amount'), paid: sum(P, 'amount'), tds: sum(S, 'tds') + sum(P, 'tds'), shortage: sum(S, 'shortage') + sum(P, 'shortage') };
+    app.outstanding = (Number(b.group.opening) || 0) + app.billed - app.paid - app.tds - app.shortage;
+    for (const k of Object.keys(app)) app[k] = Math.round(app[k] * 100) / 100;
+    const differs = Object.keys(b.summary).filter((k) => Math.abs(app[k] - b.summary[k]) >= 1);
+    differs.forEach((k) => warn(`${b.group.code}: ${SUMMARY_LABELS[k]} in the app ₹${app[k].toLocaleString('en-IN')}, on the sheet ₹${b.summary[k].toLocaleString('en-IN')}.`));
+    return [b.group.code, { app, excel: b.summary, differs, ledger_check: b.ledgerCheck }];
+  }));
+
   const payload = {
     groups: bulk.map((b) => b.group),
     customers: [...customers.values()],
@@ -740,7 +782,10 @@ export function extractMaster(wb) {
       period_from: b.group.period_from, members: b.members, pos: b.pos.length,
       bills: b.bills.length,
       check: checks.find((c) => c.code === b.group.code) || null,
+      totals: totals.get(b.group.code),
     })),
+    // ledger sheet names, to spot ledgers in the app whose sheet is gone
+    ledgerSheetNames: ledgers.map((l) => l.ledger).filter(Boolean),
   };
   return { payload, preview, warnings };
 }
