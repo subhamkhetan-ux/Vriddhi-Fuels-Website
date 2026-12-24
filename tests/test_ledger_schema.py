@@ -321,6 +321,14 @@ def test_reupload_policies(pg):
     assert (twin["po_mode"], twin["po_fixed"], twin["po_user_set"]) == ("fixed", "NEW-XL", False)   # picked in Excel: it wins
     assert twin["unit"] == "UNIT 1"                                  # unit only fills blanks
     assert float(twin["tds"]) == 15 and twin["remarks"] == "short by 2 L"
+    # the TDS moved off the bill row in Excel (onto its Payment row): it leaves
+    # the bill too — TDS / shortage on a bill follow the workbook, blanks included
+    p["sales"][1]["tds"] = None
+    pg.owner(call("ledger_import_master", "Master Ledger v2b.xlsm", p))
+    twin = pg.owner("select to_jsonb(s) from ledger_sales s where product = 'HSD' and bill_no = '2';")
+    assert twin["tds"] is None and twin["remarks"] == "short by 2 L"   # a remark stays
+    p["sales"][1]["tds"] = 15
+    pg.owner(call("ledger_import_master", "Master Ledger v2.xlsm", p))
     assert pg.owner("select to_jsonb(ledger) from ledger_customers where name = 'Walk In Cash';") == "Cash"
     assert pg.ok("select count(*) from ledger_payments;") == "1"
     pos = pg.owner(call("ledger_po_data", "Demo_Bulk"))["pos"]
@@ -681,7 +689,7 @@ def test_discard_and_dashboard(pg):
     # Demo_Bulk: opening 1000 + member sales since 01-04 − payments (+TDS/shortage)
     # (the sheet's period starts 2026-04-01; nothing after today)
     today = "(now() at time zone 'Asia/Kolkata')::date"
-    expect = float(pg.ok("select 1000 + (select coalesce(sum(amount),0) from ledger_sales where customer_key = 'demo power ltd'"
+    expect = float(pg.ok("select 1000 + (select coalesce(sum(amount - coalesce(tds,0) - coalesce(shortage,0)),0) from ledger_sales where customer_key = 'demo power ltd'"
                          f" and sale_date between '2026-04-01' and {today})"
                          " - (select coalesce(sum(amount + coalesce(tds,0) + coalesce(shortage,0)),0) from ledger_payments"
                          f" where customer_key = 'demo power ltd' and pay_date between '2026-04-01' and {today});", **as_owner))
