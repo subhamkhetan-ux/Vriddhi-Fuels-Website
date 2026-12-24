@@ -12823,6 +12823,27 @@
       },
       "queued_at": "2026-12-24T11:45:51.563772+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "4dae73ac8267d0f3",
+      "gmail_msg_id": "1885458323703283947",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "24/12/26",
+      "date_serial": 46380,
+      "amount": 1785722.5,
+      "raw_payer": "SAMARPAN LOGISTICS PRI",
+      "customer": "SAMARPAN LOGISTICS PVT LTD",
+      "candidates": [
+        "SAMARPAN LOGISTICS PVT LTD"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-24T12:00:31.107800+00:00",
+      "status": "matched"
     }
   ]
 }
