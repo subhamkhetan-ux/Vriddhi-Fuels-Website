@@ -121,7 +121,10 @@ test('reads sales, payments, customers, bulk ledgers and PO lists', () => {
     lines: ['DEMO FUELS (2026-27)', 'AT- SAMPLE', 'DIST- DEMO', 'E-Mail : demo@example.com'] } });
   assert.equal(preview.tanker, 2);
 
-  assert.equal(warnings.length, 3, warnings.join('\n'));
+  assert.equal(warnings.length, 4, warnings.join('\n'));
+  // the fixture's group sheet has its TDS on a bill row: Excel's Ledger check
+  // calls that "TDS ON WRONG ROW" (the TDS still reaches the bill)
+  assert.match(warnings.join('\n'), /Crew_Bulk: TDS typed on a row that isn't a payment \(row 6\)/);
   assert.match(warnings.join('\n'), /HSD Sale: 1 row\(s\) with a bill number but no date/);
   assert.match(warnings.join('\n'), /1 bill number\(s\) appear twice.*HSD bill 3/);
   assert.match(warnings.join('\n'), /Master Paid: 1 row\(s\) missing/);

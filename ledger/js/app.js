@@ -2441,6 +2441,26 @@ async function masterChosen(file, input) {
     const s = preview.sales;
     const span = (x) => (x.count ? `${x.count.toLocaleString('en-IN')} <span class="muted">(${fmtDate(x.from)} – ${fmtDate(x.to)})</span>` : '0');
     const ruleLine = (r) => `<br><span class="muted small">${r === 'pick' ? 'Rule: the one PO with room, else “Select PO ▼”' : 'Rule: the first PO with room'}</span>`;
+    // the app's totals for a bulk ledger against the sheet's Summary, and
+    // the group sheets' own Ledger check
+    const totalsLine = (t) => {
+      if (!t) return '';
+      const excelSays = t.ledger_check && t.ledger_check.toUpperCase() !== 'OK'
+        ? `<br><span class="warn-text small">Excel's Ledger check: ${esc(t.ledger_check)}</span>` : '';
+      const shown = Object.keys(t.excel);
+      if (!shown.length) return `<span class="muted">no Summary on the sheet</span>${excelSays}`;
+      if (!t.differs.length) {
+        return `<span class="good-text">✓ match</span> <span class="muted small">· outstanding ${fmtMoney(t.app.outstanding)}${t.app.tds ? ` · TDS ${fmtMoney(t.app.tds)}` : ''}${t.app.shortage ? ` · shortage ${fmtMoney(t.app.shortage)}` : ''}</span>${excelSays}`;
+      }
+      const name = { billed: 'billed', paid: 'paid', tds: 'TDS', shortage: 'shortage', outstanding: 'outstanding' };
+      return `<span class="warn-text">differ</span><ul class="small">${t.differs.map((k) => `<li>${name[k]}: app ${fmtMoney(t.app[k])}, sheet ${fmtMoney(t.excel[k])}</li>`).join('')}</ul>${excelSays}`;
+    };
+    // ledger names in the app with no sheet in this workbook (a sheet was
+    // removed — RSA, AKV Logistics …): statements still go to them
+    const sheetNames = new Set((preview.ledgerSheetNames || []).map((n) => n.trim().toLowerCase()));
+    const appCustomers = sheetNames.size ? await state.store.customers().catch(() => []) : [];
+    const gone = (appCustomers || []).filter((c) => c.ledger && !c.bulk_group && !c.archived && !sheetNames.has(String(c.ledger).trim().toLowerCase()));
+    const goneHtml = gone.length ? `<p class="small muted">No sheet in this workbook for ${plural(gone.length, 'ledger')} in the app: ${gone.slice(0, 12).map((c) => `<b>${esc(c.ledger)}</b>`).join(', ')}${gone.length > 12 ? ' …' : ''}. They keep their statements; <a href="#/customers">archive</a> any that are closed.</p>` : '';
     const checkLine = (c) => {
       if (!c) return '';
       if (!c.compared) return `<span class="muted">no bill shows the formula's own PO — the POs are picked / typed on the sheet, and come in as they are</span>${ruleLine(c.rule)}`;
@@ -2464,9 +2484,10 @@ async function masterChosen(file, input) {
           </tbody></table></div>
         <h3>Bulk ledgers</h3>
         <div class="table-wrap"><table class="compact">
-          <thead><tr><th>Sheet</th><th>Customer</th><th class="r">POs</th><th class="r">Diesel bills</th><th>PO check</th></tr></thead>
-          <tbody>${preview.groups.map((g) => `<tr><td>${esc(g.code)}${g.units.length ? ` <span class="muted">(${g.units.map(esc).join(' / ')})</span>` : ''}</td><td>${g.members.map(esc).join(', ')}</td><td class="r">${g.kind === 'group' ? '—' : g.pos}</td><td class="r">${g.bills}</td><td>${g.kind === 'group' ? '<span class="muted">group ledger, no POs</span>' : checkLine(g.check)}</td></tr>`).join('')}</tbody>
+          <thead><tr><th>Sheet</th><th>Customer</th><th class="r">POs</th><th class="r">Diesel bills</th><th>PO check</th><th>Sheet totals</th></tr></thead>
+          <tbody>${preview.groups.map((g) => `<tr><td>${esc(g.code)}${g.units.length ? ` <span class="muted">(${g.units.map(esc).join(' / ')})</span>` : ''}</td><td>${g.members.map(esc).join(', ')}</td><td class="r">${g.kind === 'group' ? '—' : g.pos}</td><td class="r">${g.bills}</td><td>${g.kind === 'group' ? '<span class="muted">group ledger, no POs</span>' : checkLine(g.check)}</td><td>${totalsLine(g.totals)}</td></tr>`).join('')}</tbody>
         </table></div>
+        ${goneHtml}
         ${warnings.length ? `<details open><summary class="warn-text">${plural(warnings.length, 'note')}</summary><ul>${warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></details>` : ''}
         ${poChangesHtml(poChanges)}
         <details><summary>What an upload changes</summary>
