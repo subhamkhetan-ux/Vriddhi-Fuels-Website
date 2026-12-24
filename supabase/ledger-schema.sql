@@ -652,7 +652,12 @@ end $$;
 --     bill's Unit / PO belong to the app after the first upload: later
 --     uploads only fill in blanks and add POs the app doesn't have yet.
 create or replace function public.ledger_import_master(p_file_name text, p_payload jsonb)
-returns jsonb language plpgsql set search_path = public as $$
+returns jsonb language plpgsql set search_path = public
+-- The upload's rows come from jsonb, which the planner guesses as 100 rows,
+-- and ledger_sales may just have been filled (no statistics yet): that once
+-- chose a loop scanning every bill per row — minutes for a big year. Hash
+-- joins stay linear whatever the sizes.
+set enable_nestloop = off as $$
 declare
   v_import    bigint;
   v_counts    jsonb;
@@ -727,8 +732,11 @@ begin
   )
   select count(*) filter (where inserted) into v_cust_new from up;
 
-  -- 3) Sales
-  with src as (
+  -- 3) Sales. Each upload carries the whole year, so the bills are first
+  --    compared with what the app has (one join) and only new or changed
+  --    ones are written: a re-upload of tens of thousands of bills then
+  --    costs about as much as reading them.
+  with raw as (
     select distinct on (x.product, ledger_fy(x.sale_date), btrim(x.bill_no)) x.*
     from jsonb_to_recordset(coalesce(p_payload -> 'sales', '[]'::jsonb)) as x(
            product text, bill_no text, sale_date date, vehicle text, qty numeric, rate numeric,
@@ -737,16 +745,33 @@ begin
     where x.sale_date is not null and btrim(coalesce(x.bill_no, '')) <> ''
       and x.product in ('HSD', 'MS', 'XG', 'OTHER') and btrim(coalesce(x.customer, '')) <> ''
     order by x.product, ledger_fy(x.sale_date), btrim(x.bill_no), x.seq
+  ), src as (
+    select product, ledger_fy(sale_date) as fy, btrim(bill_no) as bill_no, sale_date,
+           btrim(coalesce(vehicle, '')) as vehicle, qty, rate, amount, btrim(customer) as customer,
+           coalesce(item, '') as item, coalesce(seq, 0) as seq, upper(btrim(coalesce(unit, ''))) as unit,
+           case when po_mode = 'fixed' then 'fixed' else 'auto' end as po_mode,
+           btrim(coalesce(po_fixed, '')) as po_fixed, tds, shortage, coalesce(remarks, '') as remarks
+    from raw
+  ), todo as (
+    -- new bills, and bills where the update below would change something
+    select n.* from src n
+    left join ledger_sales s on s.product = n.product and s.fy = n.fy and s.bill_no = n.bill_no
+    where s.id is null
+       or (s.sale_date, s.vehicle, s.qty, s.rate, s.amount, s.customer, s.item, s.seq, s.tds, s.shortage)
+            is distinct from (n.sale_date, n.vehicle, n.qty, n.rate, n.amount, n.customer, n.item, n.seq, n.tds, n.shortage)
+       or (s.unit = '' and n.unit <> '')
+       or (n.remarks <> '' and n.remarks <> s.remarks)
+       or (n.po_mode = 'fixed' and n.po_fixed <> ''
+           and (s.po_mode, s.po_fixed, s.po_user_set) is distinct from ('fixed', n.po_fixed, false))
+       or (not (n.po_mode = 'fixed' and n.po_fixed <> '') and not s.po_user_set
+           and (s.po_mode, s.po_fixed) is distinct from (n.po_mode, n.po_fixed))
   ), up as (
     insert into ledger_sales as s (product, fy, bill_no, sale_date, vehicle, qty, rate, amount,
                                    customer, customer_key, item, seq, unit, po_mode, po_fixed,
                                    tds, shortage, remarks, source, import_id)
-    select product, ledger_fy(sale_date), btrim(bill_no), sale_date, btrim(coalesce(vehicle, '')),
-           qty, rate, amount, btrim(customer), ledger_norm(customer), coalesce(item, ''),
-           coalesce(seq, 0), upper(btrim(coalesce(unit, ''))),
-           case when po_mode = 'fixed' then 'fixed' else 'auto' end,
-           btrim(coalesce(po_fixed, '')), tds, shortage, coalesce(remarks, ''), 'master_ledger', v_import
-    from src
+    select product, fy, bill_no, sale_date, vehicle, qty, rate, amount, customer, ledger_norm(customer),
+           item, seq, unit, po_mode, po_fixed, tds, shortage, remarks, 'master_ledger', v_import
+    from todo
     on conflict (product, fy, bill_no) do update set
       sale_date = excluded.sale_date, vehicle = excluded.vehicle, qty = excluded.qty,
       rate = excluded.rate, amount = excluded.amount, customer = excluded.customer,
@@ -877,6 +902,9 @@ begin
     'sales_updated', v_sales_upd, 'payments', v_pay, 'pos_new', v_po_new, 'pos_updated', v_po_upd,
     'pos_removed', v_po_del, 'opening', v_open,
     'tanker', v_tanker, 'app_payments_in_excel', v_app_done, 'app_payments_open', v_app_open,
+    -- room left in Excel's formula ranges per table, as the upload found it
+    -- (Home counts it down until the next upload)
+    'room', case when jsonb_typeof(p_payload -> 'room') = 'array' then p_payload -> 'room' else '[]'::jsonb end,
     'sales_until', (select max(x.sale_date) from jsonb_to_recordset(coalesce(p_payload -> 'sales', '[]'::jsonb))
                     as x(sale_date date)));
   update ledger_imports set counts = v_counts where id = v_import;

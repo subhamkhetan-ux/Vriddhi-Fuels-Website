@@ -296,8 +296,12 @@ export function memoryStore(seed = {}, { email = 'demo@example.com' } = {}) {
       }
       let salesNew = 0;
       let salesUpd = 0;
+      const byKey = new Map(db.sales.map((x) => [saleKey(x), x]));
+      const FIELDS = ['sale_date', 'vehicle', 'qty', 'rate', 'amount', 'customer', 'item', 'seq', 'unit',
+        'po_mode', 'po_fixed', 'po_user_set', 'tds', 'shortage', 'remarks'];
+      const snap = (x) => JSON.stringify(FIELDS.map((f) => x[f] ?? null));
       for (const [k, s] of firstOf) {
-        const cur = db.sales.find((x) => saleKey(x) === k);
+        const cur = byKey.get(k);
         const figures = {
           sale_date: s.sale_date, vehicle: trim(s.vehicle), qty: s.qty ?? null, rate: s.rate ?? null,
           amount: s.amount ?? null, customer: trim(s.customer), customer_key: normKey(s.customer),
@@ -313,6 +317,7 @@ export function memoryStore(seed = {}, { email = 'demo@example.com' } = {}) {
           });
           salesNew += 1;
         } else {
+          const before = snap(cur);
           Object.assign(cur, figures);
           if (!cur.unit) cur.unit = poKey(s.unit);
           // a bill's PO: one typed / picked in Excel wins; else the app's pick stays; else Excel's
@@ -320,7 +325,7 @@ export function memoryStore(seed = {}, { email = 'demo@example.com' } = {}) {
           cur.tds = s.tds ?? null;              // the workbook's, blanks included
           cur.shortage = s.shortage ?? null;
           if (s.remarks) cur.remarks = s.remarks;
-          salesUpd += 1;
+          if (snap(cur) !== before) salesUpd += 1;   // only bills the workbook changed count
         }
       }
       // 4) payments from Master Paid are replaced
@@ -418,6 +423,7 @@ export function memoryStore(seed = {}, { email = 'demo@example.com' } = {}) {
         groups, customers_new: customersNew, sales_new: salesNew, sales_updated: salesUpd, payments: pays,
         pos_new: posNew, pos_updated: posUpdated, pos_removed: posRemoved, opening, tanker,
         app_payments_in_excel: appDone, app_payments_open: db.payments.filter((x) => x.source === 'payments_app').length,
+        room: Array.isArray(p.room) ? clone(p.room) : [],
         sales_until: (p.sales || []).reduce((m, x) => (x.sale_date && (!m || x.sale_date > m) ? x.sale_date : m), null),
       };
       return { ...clone(imp.counts), import_id: imp.id };

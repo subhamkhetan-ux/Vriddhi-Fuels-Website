@@ -286,6 +286,7 @@ def test_master_import(pg):
     assert summary["sales"]["HSD"]["bills"] == 3
     assert summary["needs_ledger"] == 1                               # Walk In Cash
     assert summary["last_master_import"]["file_name"] == "Master Ledger.xlsm"
+    assert summary["last_master_import"]["counts"]["room"] == []      # an upload without the room check
 
 
 def test_reupload_policies(pg):
@@ -309,8 +310,16 @@ def test_reupload_policies(pg):
     p["pos"][0]["allotted"] = 9999                                  # already in the app
     p["pos"].append({"group_code": "Demo_Bulk", "unit": "", "po_no": "PO-C", "allotted": 700, "seq": 3, "use_from": "2026-11-21"})
     p["opening"][0]["amount"] = 2600
+    # room left in Excel's formula ranges, as the browser measured it
+    p["room"] = [{"sheet": "HSD Sale", "last": 900, "end": 1000, "left": 100, "perDay": 10, "daysLeft": 10,
+                  "level": "soon", "find": ["$1000"], "replace": ["$5000"], "shared": []}]
     res = pg.owner(call("ledger_import_master", "Master Ledger v2.xlsm", p))
-    assert res["sales_new"] == 0 and res["sales_updated"] == 6
+    assert res["sales_new"] == 0 and res["sales_updated"] == 2   # only the two bills Excel changed are written
+    assert res["room"][0]["sheet"] == "HSD Sale"
+    kept = pg.owner(call("ledger_summary"))["last_master_import"]["counts"]["room"]
+    assert kept[0]["left"] == 100 and kept[0]["perDay"] == 10    # Home counts it down from here
+    again = pg.owner(call("ledger_import_master", "Master Ledger v2.xlsm", p))   # the same file again
+    assert (again["sales_new"], again["sales_updated"]) == (0, 0)  # nothing rewritten
     assert res["payments"] == 1 and res["pos_new"] == 1
     assert res["pos_updated"] == 1 and res["pos_removed"] == 1        # PO-A's litres; APP-NEW
 
