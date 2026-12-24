@@ -12802,6 +12802,27 @@
       },
       "queued_at": "2026-12-24T11:00:26.785477+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "3d6cde944d69503b",
+      "gmail_msg_id": "1885457076956730095",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "24/12/26",
+      "date_serial": 46380,
+      "amount": 894600.0,
+      "raw_payer": "GRK LOGISTICS PVT LTD",
+      "customer": "Grk Logistics Private Limited",
+      "candidates": [
+        "Grk Logistics Private Limited"
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-24T11:45:51.563772+00:00",
+      "status": "matched"
     }
   ]
 }
