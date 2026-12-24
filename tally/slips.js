@@ -121,7 +121,7 @@ function slipSvg(bill, header, stamp){
   t(21.6, 497.2, 13.7, "Customer's Sign.", { bold: true });
   t(396.5, 497.2, 13.7, "Sign.of Salesman", { bold: true, anchor: "end" });
 
-  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '">\n'
+  return '<svg lang="en" xml:lang="en" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '">\n'
     + '<defs><clipPath id="edge"><rect x="0" y="0" width="398.8" height="' + H + '"/></clipPath><clipPath id="col1"><rect x="0" y="0" width="166.6" height="' + H + '"/></clipPath></defs>\n'
     + '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#fff"/>\n'
     + out.join("\n") + "\n</svg>";

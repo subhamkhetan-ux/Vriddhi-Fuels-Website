@@ -317,8 +317,8 @@ export function memoryStore(seed = {}, { email = 'demo@example.com' } = {}) {
           if (!cur.unit) cur.unit = poKey(s.unit);
           // a bill's PO: one typed / picked in Excel wins; else the app's pick stays; else Excel's
           if (mode === 'fixed' && trim(s.po_fixed)) { cur.po_mode = 'fixed'; cur.po_fixed = trim(s.po_fixed); cur.po_user_set = false; } else if (!cur.po_user_set) { cur.po_mode = mode; cur.po_fixed = trim(s.po_fixed); }
-          if (s.tds != null) cur.tds = s.tds;
-          if (s.shortage != null) cur.shortage = s.shortage;
+          cur.tds = s.tds ?? null;              // the workbook's, blanks included
+          cur.shortage = s.shortage ?? null;
           if (s.remarks) cur.remarks = s.remarks;
           salesUpd += 1;
         }
@@ -690,7 +690,7 @@ export function memoryStore(seed = {}, { email = 'demo@example.com' } = {}) {
           const members = new Set(db.customers.filter((c) => c.bulk_group === g.code).map((c) => c.customer_key));
           const since = g.period_from || '1900-01-01';
           const sales = db.sales.filter((s) => members.has(s.customer_key) && s.sale_date >= since && s.sale_date <= today)
-            .reduce((a, s) => a + (Number(s.amount) || 0), 0);
+            .reduce((a, s) => a + (Number(s.amount) || 0) - (Number(s.tds) || 0) - (Number(s.shortage) || 0), 0);
           const paid = db.payments.filter((p) => members.has(p.customer_key) && p.pay_date >= since && p.pay_date <= today)
             .reduce((a, p) => a + (Number(p.amount) || 0) + (Number(p.tds) || 0) + (Number(p.shortage) || 0), 0);
           return ['g', g.code, round((Number(g.opening) || 0) + sales - paid)];

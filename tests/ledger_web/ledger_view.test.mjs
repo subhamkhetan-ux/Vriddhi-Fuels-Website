@@ -187,7 +187,7 @@ test('ledger pictures: A4-shaped pages, every entry once, the group split on pag
   const pages = ledgerPagesSvg(st, { asOn: '2026-10-08', images: { logo: 'data:image/png;base64,AAAA' } });
   assert.ok(pages.length >= 2);
   for (const p of pages) {
-    assert.match(p, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" viewBox="0 0 1280 1810"/);
+    assert.match(p, /^<svg (?:lang="en" xml:lang="en" )?xmlns="http:\/\/www.w3.org\/2000\/svg" viewBox="0 0 1280 1810"/);
     assert.ok(!p.includes('Crew <Group>'), 'names are escaped');
   }
   const all = pages.join('');

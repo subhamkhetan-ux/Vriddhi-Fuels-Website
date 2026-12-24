@@ -646,7 +646,10 @@ in. Until then every SMC payment counts as "no unit" (oldest bill first).
   bill, the bill waits for you to choose (Excel shows *Select PO ▼*): Home
   and the customer's PO page count them, and the bill shows a button per PO.
 - **Re-uploading the Master Ledger** brings the app in line with Excel for
-  sales, payments, opening balances, TDS / shortage / remarks and **the PO
+  sales, payments, opening balances, TDS / shortage / remarks (a TDS or
+  shortage taken off a bill row in Excel — moved to its Payment row — leaves
+  the bill in the app too; Home's bulk outstanding counts TDS / shortage on
+  bill rows as well as payments, as the sheet's Summary does) and **the PO
   lists**: the Master Ledger is their source of truth, so each bulk ledger in
   the upload gets exactly its *_Bulk sheet's POs, litres and order — a PO
   added in the app but not on the sheet is removed (the preview names each

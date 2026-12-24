@@ -70,18 +70,24 @@ test('periods: this month, last month, FY (April start)', () => {
 
 test('demo store dashboard: same shape as the SQL, bulk groups owe opening + sales − paid − TDS − shortage', async () => {
   const store = memoryStore({});
-  await store.importMaster('ML.xlsm', {
+  const ml = (billShortage) => ({
     groups: [{ code: 'Big_Bulk', title: 'Big — Bulk', kind: 'group', period_from: '2026-04-01', opening: 1000 }],
     customers: [{ name: 'Big One', bulk_group: 'Big_Bulk' }, { name: 'Alpha', ledger: 'Alpha' }],
-    sales: [{ product: 'HSD', bill_no: '1', sale_date: '2026-04-02', qty: 10, rate: 90, amount: 900, customer: 'Big One', seq: 2 },
+    // a shortage typed on the bill's own row (OMPL, SMC sheets) counts too
+    sales: [{ product: 'HSD', bill_no: '1', sale_date: '2026-04-02', qty: 10, rate: 90, amount: 900, customer: 'Big One', seq: 2, shortage: billShortage },
       { product: 'HSD', bill_no: '2', sale_date: '2026-04-02', qty: 1, rate: 91, amount: 91, customer: 'Alpha', seq: 3 }],
     payments: [{ pay_date: '2026-04-03', customer: 'Big One', amount: 500, tds: 5, shortage: 10, seq: 2 }],
   });
+  await store.importMaster('ML.xlsm', ml(7));
   const d = await store.dashboard('2026-04-01', '2026-04-30');
   assert.deepEqual(d.sales.map((x) => x.slice(0, 5)), [['2026-04-02', 'HSD', 'big one', 10, 900], ['2026-04-02', 'HSD', 'alpha', 1, 91]]);
   assert.deepEqual(d.rsp, [['2026-04-02', 'HSD', 91]]);
-  assert.deepEqual(d.outstanding.find((o) => o[0] === 'g'), ['g', 'Big_Bulk', 1000 + 900 - 515]);
+  assert.deepEqual(d.outstanding.find((o) => o[0] === 'g'), ['g', 'Big_Bulk', 1000 + 900 - 515 - 7]);
   assert.deepEqual(d.outstanding.find((o) => o[1] === 'alpha'), ['c', 'alpha', 91]);
+  // the shortage taken off the bill row in Excel leaves the app too
+  await store.importMaster('ML v2.xlsm', ml(null));
+  const again = await store.dashboard('2026-04-01', '2026-04-30');
+  assert.deepEqual(again.outstanding.find((o) => o[0] === 'g'), ['g', 'Big_Bulk', 1000 + 900 - 515]);
 });
 
 test('quantities: exact litres, kilolitres (exact to the litre) from 10,000 L', async () => {

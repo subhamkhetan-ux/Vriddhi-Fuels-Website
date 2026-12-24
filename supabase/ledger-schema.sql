@@ -759,8 +759,11 @@ begin
       po_fixed = case when excluded.po_mode = 'fixed' and excluded.po_fixed <> '' then excluded.po_fixed
                       when s.po_user_set then s.po_fixed else excluded.po_fixed end,
       po_user_set = case when excluded.po_mode = 'fixed' and excluded.po_fixed <> '' then false else s.po_user_set end,
-      tds = coalesce(excluded.tds, s.tds),
-      shortage = coalesce(excluded.shortage, s.shortage),
+      -- TDS / shortage on a bill come only from the workbook (the app has no
+      -- way to type them), so they follow it exactly, blanks included: a TDS
+      -- moved from a bill row to its Payment row must leave the bill
+      tds = excluded.tds,
+      shortage = excluded.shortage,
       remarks = case when excluded.remarks <> '' then excluded.remarks else s.remarks end,
       updated_at = now()
     returning (xmax = 0) as inserted
@@ -1344,7 +1347,10 @@ begin
         union all
         select jsonb_build_array('g', g.code,
                  coalesce(g.opening, 0)
-                 + coalesce((select sum(s.amount) from ledger_sales s join ledger_customers c on c.customer_key = s.customer_key
+                 -- bills less any TDS / shortage typed on a bill row (as the sheet's
+                 -- Summary sums its whole TDS and Shortage columns)
+                 + coalesce((select sum(s.amount - coalesce(s.tds, 0) - coalesce(s.shortage, 0))
+                             from ledger_sales s join ledger_customers c on c.customer_key = s.customer_key
                              where c.bulk_group = g.code and s.sale_date >= coalesce(g.period_from, '1900-01-01'::date)
                                and s.sale_date <= v_today), 0)
                  - coalesce((select sum(p.amount + coalesce(p.tds, 0) + coalesce(p.shortage, 0))
