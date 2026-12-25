@@ -410,19 +410,24 @@
     return { rows: rows, sales: sales, totals: { loadings: sum("loadings"), loaded: r2(sum("loaded")), trips: sum("trips"), sold: r2(sum("sold")) } };
   }
 
-  /* The day summary, on A4 pages: the business day, tiles of what was loaded
-     and sold, then one table by tanker: litres loaded, and each sale of the
-     tanker with its litres, who it was sold to and the invoice no(s) tagged
-     on it ("Invoice to follow" when none is tagged yet). d = { dark,
-     dayLabel, ref, ended (text), rows, totals } from dayTotals, each sale
-     with `invoices`: [bill no, …] ([] = none tagged yet; null = the tags
-     couldn't be read, shown as "—"). These are our own figures: the litres
-     sold are the litres sent for sale. */
+  /* The day summary, on A4 pages, BY TANKER-LOAD: a row for each load of diesel
+     that was loaded on the day (or sold on it), followed to the sale it went
+     out in — through any shift between tankers — with the invoice(s) tagged
+     on that sale: TANKER (the tanker it was sold from or still sits in; diesel
+     shifted in is noted under it), LOADED (litres loaded on the day, and the
+     litres of that load loaded on other days), INVOICE ("Invoice to follow"
+     where none is tagged yet, "—" if the tags couldn't be read), SOLD TO and
+     SOLD (L). Then the day's shifts between tankers, when there were any.
+     d = { dark, dayLabel, ref, ended, totals: {loaded, sold}, loads, shifts }
+       loads: [{ plate, loaded, earlier, later, shiftedFrom: [{origin, litres}],
+                 soldOnDay, sale: {ts, litres, customer} | null, invoices: [no] | null }]
+       shifts: [{ ts, from, to, litres, remark }]
+     These are our own figures: the litres sold are the litres sent for sale. */
   function daySummary(d){
     return ready().then(im => {
       C = d.dark ? DARK : LIGHT;
-      const W = 1240, H = 1754, X = 64, ROW = 62, bottom = H - 170;
-      const rows = d.rows || [], T = d.totals || { loadings: 0, loaded: 0, trips: 0, sold: 0 };
+      const W = 1240, H = 1754, X = 64, bottom = H - 170;
+      const loads = d.loads || [], shifts = d.shifts || [], T = d.totals || { loaded: 0, sold: 0 };
       const pages = [];
       let ctx, y;
       const newPage = first => {
@@ -430,92 +435,111 @@
         y = header(ctx, W, "Day summary", im, d.ref) + 76;
         if (!first) { txt(ctx, (d.dayLabel || "") + " · day summary, continued", X, y, "700 28px " + SANS, C.muted, "left", W - 2 * X); y += 56; }
       };
-      const hf = "700 22px " + SANS, num = v => v ? nf(v) : "—";
-      // columns: tanker · loaded · sold · sold to · invoice
-      const tc = [X + 22, X + 360, X + 520, X + 560, X + 800];
-      const head = () => {
+      const hf = "700 22px " + SANS;
+      // a cell is a few lines: {t, f (font), c (colour), sub}; a row is as tall as its tallest cell
+      const LH = l => l.sub ? 26 : 34;
+      const cellH = ls => ls.reduce((a, l) => a + LH(l), 0);
+      const rowH = cells => Math.max(64, 22 + Math.max.apply(null, cells.map(c => cellH(c.lines))));
+      const drawRow = (x0, cells, h, shade) => {
+        if (shade) { ctx.fillStyle = C.soft; ctx.fillRect(X, y, W - 2 * X, h); }
+        cells.forEach(c => {
+          let cy = y + (h - cellH(c.lines)) / 2;
+          c.lines.forEach(l => { txt(ctx, l.t, c.x, cy + (l.sub ? 20 : 26), l.f, l.c, c.align, c.w); cy += LH(l); });
+        });
+        y += h;
+      };
+      const M = (t, c, mono) => ({ t: t, f: (mono ? "600 26px " + MONO : "700 28px " + DISPLAY), c: c || C.ink });
+      const S = (t, c) => ({ t: t, f: "500 20px " + SANS, c: c || C.muted, sub: true });
+      const wrapTo = (str, font, maxW, maxLines) => {         // words over lines: never cut
+        ctx.font = font; const w = String(str).split(/\s+/), out = [];
+        let cur = "";
+        w.forEach(x => { const t = cur ? cur + " " + x : x; if (cur && ctx.measureText(t).width > maxW) { out.push(cur); cur = x; } else cur = t; });
+        if (cur) out.push(cur);
+        return out.slice(0, Math.max(maxLines, 1));
+      };
+      const head = (cols) => {
         rr(ctx, X, y, W - 2 * X, 56, 16); ctx.fillStyle = C.thead; ctx.fill();
-        txt(ctx, "TANKER", tc[0], y + 37, hf, "#fff"); txt(ctx, "LOADED (L)", tc[1], y + 37, hf, "#fff", "right");
-        txt(ctx, "SOLD (L)", tc[2], y + 37, hf, "#fff", "right"); txt(ctx, "SOLD TO", tc[3], y + 37, hf, "#fff");
-        txt(ctx, "INVOICE", tc[4], y + 37, hf, "#fff");
+        cols.forEach(c => txt(ctx, c[0], c[1], y + 37, hf, "#fff", c[2] || "left"));
         y += 56;
       };
+
       newPage(true);
       txt(ctx, "BUSINESS DAY", X, y, "700 24px " + SANS, C.muted); y += 62;
       txt(ctx, d.dayLabel || "—", X, y, "800 56px " + DISPLAY, C.ink, "left", W - 2 * X); y += 46;
       if (d.ended) { txt(ctx, d.ended + "  ·  Product: " + PRODUCT, X, y, "600 26px " + SANS, C.muted, "left", W - 2 * X); y += 24; }
       y += 28;
-      // what was loaded, what was sold
-      const tw = (W - 2 * X - 24) / 2;
-      [["LOADED", nf(T.loaded) + " L", T.loadings + " loading" + (T.loadings === 1 ? "" : "s"), C.good],
-       ["SOLD", nf(T.sold) + " L", T.trips + " trip" + (T.trips === 1 ? "" : "s") + " sent for sale", C.orange]].forEach((t, k) => {
+      // what was loaded, what was sold (and what was shifted)
+      const tiles = [["LOADED", nf(T.loaded) + " L", loads.length + " load" + (loads.length === 1 ? "" : "s") + " followed", C.good],
+                     ["SOLD", nf(T.sold) + " L", loads.filter(l => l.soldOnDay).length + " sent for sale", C.orange]];
+      if (shifts.length) tiles.push(["SHIFTED", nf(shifts.reduce((a, s) => a + s.litres, 0)) + " L", shifts.length + " shift" + (shifts.length === 1 ? "" : "s") + " between tankers", d.dark ? "#8fb0ff" : C.navy]);
+      const tw = (W - 2 * X - 24 * (tiles.length - 1)) / tiles.length;
+      tiles.forEach((t, k) => {
         const tx = X + k * (tw + 24);
         rr(ctx, tx, y, tw, 168, 24); ctx.fillStyle = C.soft; ctx.fill();
-        txt(ctx, t[0], tx + 32, y + 48, "700 22px " + SANS, C.muted);
-        txt(ctx, t[1], tx + 32, y + 112, "800 56px " + DISPLAY, t[3], "left", tw - 64);
-        txt(ctx, t[2], tx + 32, y + 148, "600 24px " + SANS, C.muted, "left", tw - 64);
+        txt(ctx, t[0], tx + 30, y + 48, "700 22px " + SANS, C.muted);
+        txt(ctx, t[1], tx + 30, y + 112, "800 " + (tiles.length > 2 ? 46 : 56) + "px " + DISPLAY, t[3], "left", tw - 60);
+        txt(ctx, t[2], tx + 30, y + 148, "600 22px " + SANS, C.muted, "left", tw - 60);
       });
       y += 168 + 52;
 
-      // by tanker: a line per sale (a tanker with none: one line); the loaded litres
-      // on its first line, the lines of one tanker on one background
-      txt(ctx, "BY TANKER", X, y, "700 24px " + SANS, C.muted); y += 22;
-      head();
-      const lines = [];
-      rows.forEach((r, g) => {
-        if (!r.sales || !r.sales.length) lines.push({ g: g, plate: r.plate, loaded: r.loaded, first: true });
-        else r.sales.forEach((sale, k) => lines.push({ g: g, plate: r.plate, loaded: r.loaded, first: k === 0, sale: sale }));
+      // by tanker-load
+      const cx = { tanker: X + 22, loaded: X + 22 + 250 + 135, inv: X + 22 + 250 + 135 + 34, to: X + 22 + 250 + 135 + 34 + 195 + 14, sold: W - X - 22 };
+      const w = { tanker: 250, loaded: 135, inv: 195, to: 316 };
+      txt(ctx, "BY TANKER-LOAD", X, y, "700 24px " + SANS, C.muted); y += 22;
+      const loadHead = () => head([["TANKER", cx.tanker], ["LOADED (L)", cx.loaded, "right"], ["INVOICE", cx.inv], ["SOLD TO", cx.to], ["SOLD (L)", cx.sold, "right"]]);
+      loadHead();
+      if (!loads.length) { y += 8; txt(ctx, "No loadings or sales were recorded on this day.", X, y + 40, "500 26px " + SANS, C.muted); y += 80; }
+      loads.forEach((l, k) => {
+        const tanker = [M(l.plate, C.ink, true)];
+        (l.shiftedFrom || []).forEach(f => { tanker.push(S("⇄ " + nf(f.litres) + " L shifted in", d.dark ? "#8fb0ff" : C.navy)); tanker.push(S("from " + f.origin, d.dark ? "#8fb0ff" : C.navy)); });
+        const loaded = [{ t: l.loaded > 0 ? nf(l.loaded) : "—", f: "700 28px " + DISPLAY, c: l.loaded > 0 ? C.ink : C.faint }];
+        if (l.earlier > 0) loaded.push(S("+ " + nf(l.earlier) + " earlier"));
+        if (l.later > 0) loaded.push(S("+ " + nf(l.later) + " later"));
+        let inv;
+        if (!l.sale || !(l.invoices && l.invoices.length)) {
+          inv = l.sale && l.invoices == null ? [{ t: "—", f: "600 25px " + SANS, c: C.faint }] : [{ t: "Invoice to follow", f: "italic 500 23px " + SANS, c: C.warn }];
+        } else inv = wrapTo(l.invoices.map(n => "#" + n).join(", "), "600 25px " + SANS, w.inv, 3).map(t => ({ t: t, f: "600 25px " + SANS, c: C.ink }));
+        let to;
+        if (l.sale) {
+          to = wrapTo(l.sale.customer || "—", "600 25px " + SANS, w.to, 2).map(t => ({ t: t, f: "600 25px " + SANS, c: l.sale.customer ? C.ink : C.faint }));
+          if (!l.soldOnDay) to.push(S("sent " + new Date(l.sale.ts).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) + ", " + time(l.sale.ts)));
+        } else to = [{ t: "not sent yet", f: "italic 500 24px " + SANS, c: C.faint }];
+        const sold = l.sale ? [{ t: nf(l.sale.litres), f: "700 28px " + DISPLAY, c: l.soldOnDay ? C.ink : C.faint }].concat(l.soldOnDay ? [] : [S("next day")]) : [{ t: "—", f: "700 28px " + DISPLAY, c: C.faint }];
+        const cells = [{ x: cx.tanker, w: w.tanker, align: "left", lines: tanker }, { x: cx.loaded, w: w.loaded, align: "right", lines: loaded },
+                       { x: cx.inv, w: w.inv, align: "left", lines: inv }, { x: cx.to, w: w.to, align: "left", lines: to }, { x: cx.sold, w: 130, align: "right", lines: sold }];
+        const h = rowH(cells);
+        if (y + h > bottom) { newPage(false); loadHead(); }
+        drawRow(0, cells, h, k % 2);
       });
-      lines.forEach(l => {
-        if (y + ROW > bottom) { newPage(false); head(); }
-        if (l.g % 2) { ctx.fillStyle = C.soft; ctx.fillRect(X, y, W - 2 * X, ROW); }
-        const by = y + 42, sale = l.sale;
-        txt(ctx, l.plate, tc[0], by, "600 26px " + MONO, C.ink);
-        txt(ctx, l.first ? num(l.loaded) : "", tc[1], by, "700 28px " + DISPLAY, l.loaded ? C.ink : C.faint, "right");
-        txt(ctx, sale ? nf(sale.litres) : "—", tc[2], by, "700 28px " + DISPLAY, sale ? C.ink : C.faint, "right");
-        {
-          // the customer: one line, else its words over two (not shrunk to nothing)
-          const cn = sale ? (sale.customer || "—") : "—", cw = tc[4] - tc[3] - 24, col = sale && sale.customer ? C.ink : C.faint;
-          ctx.font = "600 25px " + SANS;
-          const w = cn.split(/\s+/);
-          if (ctx.measureText(cn).width <= cw || w.length < 2) txt(ctx, cn, tc[3], by, "600 25px " + SANS, col, "left", cw);
-          else {
-            ctx.font = "600 21px " + SANS;
-            let best = null;
-            for (let k = 1; k < w.length; k++) {
-              const a = w.slice(0, k).join(" "), b2 = w.slice(k).join(" "), m = Math.max(ctx.measureText(a).width, ctx.measureText(b2).width);
-              if (!best || m < best.m) best = { a: a, b: b2, m: m };
-            }
-            txt(ctx, best.a, tc[3], by - 13, "600 21px " + SANS, col, "left", cw);
-            txt(ctx, best.b, tc[3], by + 11, "600 21px " + SANS, col, "left", cw);
-          }
-        }
-        if (sale) {
-          const inv = sale.invoices;
-          if (inv == null) txt(ctx, "—", tc[4], by, "600 25px " + SANS, C.faint);
-          else if (!inv.length) txt(ctx, "Invoice to follow", tc[4], by, "italic 500 23px " + SANS, C.warn, "left", W - X - 22 - tc[4]);
-          else {
-            // all the tagged nos.: one line, else two (never cut)
-            const mw = W - X - 22 - tc[4], list = inv.map(n => "#" + n);
-            ctx.font = "600 25px " + SANS;
-            if (ctx.measureText(list.join(", ")).width <= mw) txt(ctx, list.join(", "), tc[4], by, "600 25px " + SANS, C.ink);
-            else {
-              const h = Math.ceil(list.length / 2);
-              txt(ctx, list.slice(0, h).join(", ") + ",", tc[4], by - 13, "600 21px " + SANS, C.ink, "left", mw);
-              txt(ctx, list.slice(h).join(", "), tc[4], by + 11, "600 21px " + SANS, C.ink, "left", mw);
-            }
-          }
-        } else txt(ctx, "—", tc[4], by, "600 25px " + SANS, C.faint);
-        y += ROW;
-      });
-      if (y + ROW > bottom) newPage(false);
+      if (y + 70 > bottom) newPage(false);
       ctx.fillStyle = C.ink; ctx.fillRect(X, y, W - 2 * X, 3);
-      const ty = y + 44;
-      txt(ctx, "Total", tc[0], ty, "800 28px " + DISPLAY, C.ink);
-      txt(ctx, nf(T.loaded), tc[1], ty, "800 30px " + DISPLAY, C.ink, "right");
-      txt(ctx, nf(T.sold), tc[2], ty, "800 30px " + DISPLAY, C.ink, "right");
-      y += ROW + 24;
-      if (!T.loadings && !T.trips) txt(ctx, "No loadings or sales were recorded on this day.", X, y + 24, "500 26px " + SANS, C.muted);
+      const ty = y + 46;
+      txt(ctx, "Total", cx.tanker, ty, "800 28px " + DISPLAY, C.ink);
+      txt(ctx, nf(T.loaded), cx.loaded, ty, "800 30px " + DISPLAY, C.ink, "right");
+      txt(ctx, nf(T.sold), cx.sold, ty, "800 30px " + DISPLAY, C.ink, "right");
+      y += 70;
+      [ "Loaded = litres loaded on this day. Each load is followed to the sale it went out in, through any shift between tankers;",
+        "its invoice(s) are those tagged on that sale. Sold = litres sent for sale on this day." ].forEach(t => { txt(ctx, t, X, y + 14, "500 20px " + SANS, C.faint, "left", W - 2 * X); y += 28; });
+      y += 48;
+
+      // the shifts between tankers
+      if (shifts.length) {
+        const sc = { when: X + 22, from: X + 380, to: X + 700, lit: W - X - 22 };
+        const shHead = () => head([["WHEN", sc.when], ["FROM", sc.from], ["TO", sc.to], ["LITRES", sc.lit, "right"]]);
+        if (y + 22 + 56 + 70 > bottom) newPage(false);
+        txt(ctx, "SHIFTED BETWEEN TANKERS", X, y, "700 24px " + SANS, C.muted); y += 22;
+        shHead();
+        shifts.forEach((s, k) => {
+          const when = [{ t: new Date(s.ts).toLocaleDateString("en-IN", { day: "numeric", month: "short" }) + ", " + time(s.ts), f: "600 25px " + SANS, c: C.muted }];
+          if (s.remark) when.push(S(s.remark));
+          const cells = [{ x: sc.when, w: 340, align: "left", lines: when }, { x: sc.from, w: 300, align: "left", lines: [M(s.from, C.ink, true)] },
+                         { x: sc.to, w: 300, align: "left", lines: [M(s.to, C.ink, true)] }, { x: sc.lit, w: 200, align: "right", lines: [M(nf(s.litres))] }];
+          const h = rowH(cells);
+          if (y + h > bottom) { newPage(false); shHead(); }
+          drawRow(0, cells, h, k % 2);
+        });
+        ctx.fillStyle = C.ink; ctx.fillRect(X, y, W - 2 * X, 3);
+      }
       pages.forEach((c, p) => footer(c.getContext("2d"), W, H, im, pages.length > 1 ? "Page " + (p + 1) + " of " + pages.length : "", BIZ.name + " · day summary"));
       return pages;
     });

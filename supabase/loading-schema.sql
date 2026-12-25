@@ -595,6 +595,12 @@ begin
   select * into e from loading_events where id = p_id and created_at >= now() - interval '7 days';
   if not found then raise exception 'Record not found or older than 7 days'; end if;
   if e.kind = 'load' then
+    -- diesel already shifted out of this tanker since: the litres to take back are not here any more
+    if exists (select 1 from loading_shifts h where h.from_vehicle = e.vehicle and h.created_at >= e.created_at)
+       and exists (select 1 from loading_vehicles lv, jsonb_array_elements(e.chambers) c
+                    where lv.plate = e.vehicle and coalesce((lv.fill ->> (c ->> 'name'))::numeric, 0) < (c ->> 'qty')::numeric - 0.005) then
+      raise exception 'Some of this loading was shifted to another tanker — undo the shift first';
+    end if;
     update loading_vehicles set fill = _fill_apply(fill, e.chambers, -1),
       total_loaded = greatest(round(total_loaded - e.total, 2), 0) where plate = e.vehicle;
   elsif e.kind = 'dispatch' then
@@ -605,6 +611,108 @@ begin
   delete from loading_events where id = p_id;
 end $$;
 
+-- ---------------------------------------------------------------------
+-- Shifts: diesel moved from one tanker to another (a tanker that can't go,
+-- one topped up from another...). ADMIN only. Neither a loading nor a sale —
+-- no new diesel, nothing sold — so it has its own table and the loadings and
+-- sales are never touched: the litres leave chambers of the source tanker
+-- (from_chambers) and enter chambers of the destination (to_chambers), and
+-- both persistent fills follow. Kept 7 days, like the events.
+-- ---------------------------------------------------------------------
+create table if not exists public.loading_shifts (
+  id            uuid primary key default gen_random_uuid(),
+  from_vehicle  text not null,
+  to_vehicle    text not null,
+  from_chambers jsonb not null,       -- taken out of the source: [{"name":"C1","qty":2000}, ...]
+  to_chambers   jsonb not null,       -- put into the destination
+  total         numeric(12,2) not null check (total > 0),
+  by_name       text not null default '',
+  remark        text not null default '',
+  created_by    uuid,
+  created_at    timestamptz not null default now(),
+  check (from_vehicle <> to_vehicle)
+);
+create index if not exists loading_shifts_created_idx on public.loading_shifts(created_at desc);
+alter table public.loading_shifts enable row level security;
+-- everyone signed in sees them (History explains a changed fill); only the RPCs below write
+drop policy if exists loading_shifts_read on public.loading_shifts;
+create policy loading_shifts_read on public.loading_shifts
+  for select to authenticated using (public._loading_session_ok());
+
+-- Check one list of chambers against a tanker: each named chamber exists, is
+-- listed once, has a positive quantity; p_sign = -1 (taking out: the chamber
+-- must hold it) or +1 (putting in: it must have the room). Returns the litres.
+create or replace function public._loading_shift_side(p_plate text, p_caps jsonb, p_fill jsonb, p_chambers jsonb, p_sign int)
+returns numeric language plpgsql immutable as $$
+declare c jsonb; nm text; q numeric; i int; cur numeric; cap numeric; tot numeric := 0;
+begin
+  if jsonb_typeof(coalesce(p_chambers,'null'::jsonb)) <> 'array' or jsonb_array_length(p_chambers) = 0 then
+    raise exception 'Choose the chambers for %', p_plate;
+  end if;
+  if (select count(*) <> count(distinct x ->> 'name') from jsonb_array_elements(p_chambers) x) then
+    raise exception 'A chamber of % is listed twice', p_plate;
+  end if;
+  for c in select * from jsonb_array_elements(p_chambers) loop
+    nm := c ->> 'name'; q := (c ->> 'qty')::numeric;
+    i := nullif(regexp_replace(coalesce(nm,''), '\D', '', 'g'), '')::int;
+    if i is null or i < 1 or i > jsonb_array_length(p_caps) then raise exception '% has no chamber %', p_plate, coalesce(nm,'?'); end if;
+    if q is null or q <= 0 then raise exception 'Litres must be positive (% %)', p_plate, nm; end if;
+    cur := coalesce((p_fill ->> nm)::numeric, 0);
+    cap := (p_caps ->> (i - 1))::numeric;
+    if p_sign < 0 and q > cur + 0.005 then raise exception '% % holds only % L', p_plate, nm, cur; end if;
+    if p_sign > 0 and cur + q > cap + 0.005 then raise exception '% % has room for only % L', p_plate, nm, round(cap - cur, 2); end if;
+    tot := tot + q;
+  end loop;
+  return round(tot, 2);
+end $$;
+
+create or replace function public.loading_shift(
+  p_from text, p_from_chambers jsonb, p_to text, p_to_chambers jsonb, p_by text, p_remark text
+) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare vf loading_vehicles; vt loading_vehicles; t_out numeric; t_in numeric; rid uuid;
+begin
+  perform _loading_admin();
+  if coalesce(p_from,'') = '' or coalesce(p_to,'') = '' or p_from = p_to then raise exception 'Pick two different tankers'; end if;
+  select * into vf from loading_vehicles where plate = p_from for update;
+  if not found then raise exception 'Unknown tanker %', p_from; end if;
+  select * into vt from loading_vehicles where plate = p_to for update;
+  if not found then raise exception 'Unknown tanker %', p_to; end if;
+  t_out := _loading_shift_side(vf.plate, vf.caps, vf.fill, p_from_chambers, -1);
+  t_in  := _loading_shift_side(vt.plate, vt.caps, vt.fill, p_to_chambers, 1);
+  if abs(t_out - t_in) > 0.005 then raise exception 'Litres taken out (%) and put in (%) must match', t_out, t_in; end if;
+  insert into loading_shifts (from_vehicle, to_vehicle, from_chambers, to_chambers, total, by_name, remark, created_by)
+    values (vf.plate, vt.plate, p_from_chambers, p_to_chambers, t_out, coalesce(p_by,''), coalesce(p_remark,''), auth.uid())
+    returning id into rid;
+  update loading_vehicles set fill = _fill_apply(fill, p_from_chambers, -1) where plate = vf.plate;
+  update loading_vehicles set fill = _fill_apply(fill, p_to_chambers, 1) where plate = vt.plate;
+  delete from loading_shifts where created_at < now() - interval '7 days';
+  return rid;
+end $$;
+
+-- Undo a shift: the diesel goes back. Refused when it can't (the destination no
+-- longer holds it — it was sent for sale since — or the source has no room).
+create or replace function public.loading_shift_delete(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare s loading_shifts; vf loading_vehicles; vt loading_vehicles;
+begin
+  perform _loading_admin();
+  select * into s from loading_shifts where id = p_id;
+  if not found then raise exception 'Shift not found'; end if;
+  select * into vf from loading_vehicles where plate = s.from_vehicle for update;
+  select * into vt from loading_vehicles where plate = s.to_vehicle for update;
+  if vf.plate is null or vt.plate is null then raise exception 'A tanker of this shift is gone'; end if;
+  begin
+    perform _loading_shift_side(vt.plate, vt.caps, vt.fill, s.to_chambers, -1);
+  exception when others then
+    raise exception '% no longer holds the shifted diesel (sent for sale or moved since) — delete the later records first', vt.plate;
+  end;
+  perform _loading_shift_side(vf.plate, vf.caps, vf.fill, s.from_chambers, 1);
+  update loading_vehicles set fill = _fill_apply(fill, s.to_chambers, -1) where plate = vt.plate;
+  update loading_vehicles set fill = _fill_apply(fill, s.from_chambers, 1) where plate = vf.plate;
+  delete from loading_shifts where id = p_id;
+end $$;
+
 -- Explicit purge (the app calls this on open). Returns rows removed.
 create or replace function public.loading_purge() returns int
 language plpgsql security definer set search_path = public as $$
@@ -613,6 +721,7 @@ begin
   perform _loading_auth();
   delete from loading_events where created_at < now() - interval '7 days';
   get diagnostics n = row_count;
+  delete from loading_shifts where created_at < now() - interval '7 days';
   return n;
 end $$;
 
@@ -625,6 +734,7 @@ begin
   perform _loading_admin();
   delete from loading_events where id is not null;
   get diagnostics n = row_count;
+  delete from loading_shifts where id is not null;
   update loading_vehicles set fill = '{}'::jsonb, total_loaded = 0, total_sold = 0 where plate is not null;
   delete from loading_trips where id is not null;   -- trips are sale records too
   return n;
@@ -1320,6 +1430,8 @@ begin
       public.loading_add(text, jsonb, numeric, text, text, text),
       public.loading_dispatch(text, text, text),
       public.loading_delete(uuid),
+      public.loading_shift(text, jsonb, text, jsonb, text, text),
+      public.loading_shift_delete(uuid),
       public.loading_purge(),
       public.loading_clear_all(),
       public.loading_vehicle_add(text, jsonb, text),
@@ -1387,6 +1499,10 @@ begin
   end;
   begin
     alter publication supabase_realtime add table public.loading_vehicles;
+  exception when others then null;
+  end;
+  begin
+    alter publication supabase_realtime add table public.loading_shifts;
   exception when others then null;
   end;
   begin
