@@ -13,6 +13,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600;700&display=swap" />
 <script src="./config.js"></script>
 <script src="./slip.js"></script>
+<script src="./lots.js"></script>
 <script>
 // The look before the first paint: this phone's choice (☀ / ☾), else Auto —
 // dark if the phone is dark, light otherwise. setTheme() keeps it up to date.
@@ -301,6 +302,8 @@
   .slipview{margin-top:10px;max-height:52vh;overflow-y:auto;border-radius:14px;border:1px solid var(--line);background:#fff;
     display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:160px;color:var(--muted);font-size:13px}
   .slipview img{display:block;width:100%;height:auto}
+  .slipopt{display:flex;align-items:center;gap:10px;margin-top:12px;font-size:14px;font-weight:600}
+  .slipopt input{width:20px;height:20px;flex:none;accent-color:var(--accent)}
   .sliprow{display:flex;gap:10px;margin-top:6px;align-items:flex-end}
   .sliprow label{flex:1;min-width:0;margin:0}
   .sliprow input{display:block;width:100%;margin-top:6px}
@@ -312,6 +315,18 @@
   .entry{flex-wrap:wrap;row-gap:6px}
   .entry .mid{flex:1 1 4em}
   .entry .end{display:flex;align-items:center;gap:12px;flex:none;margin-left:auto}
+  /* shifts between tankers: History rows, and the Shift screen */
+  .entry.shift{background:linear-gradient(140deg,rgba(35,83,196,.12),var(--glass) 65%)}
+  .entry.shift .tot{color:#2353c4}
+  .entry .stag{font-size:13px;font-weight:700;color:#2353c4}
+  .entry.shift .ch{white-space:normal;overflow:visible;text-overflow:clip}
+  :where([data-theme="dark"]) .entry.shift .tot,:where([data-theme="dark"]) .entry .stag{color:#8fb0ff}
+  #scShift .cham .top{margin-bottom:8px}
+  #scShift .cham.off{opacity:.55}
+  #scShift .qtyrow .qbtn{flex:none}
+  .shsum{border-radius:14px;padding:11px 14px;margin:0 0 12px;font-size:13.5px;font-weight:600;background:var(--glass);border:1px solid var(--glass-line);color:var(--muted)}
+  .shsum.ok{color:var(--good);background:var(--good-bg);border-color:rgba(18,128,74,.3)}
+  .shsum.bad{color:var(--bad);background:var(--bad-bg);border-color:rgba(208,59,59,.3)}
   .slipchip{display:inline-flex;align-items:center;gap:4px;margin-top:6px;border:1px solid rgba(229,66,14,.3);background:rgba(255,138,43,.1);
     color:var(--amber-d);border-radius:999px;padding:4px 10px;font:700 12px var(--text);cursor:pointer;white-space:nowrap}
   :where([data-theme="dark"]) .slipchip{border-color:rgba(255,138,43,.35);background:rgba(255,138,43,.12);color:#ff9a4d}
@@ -1025,7 +1040,7 @@
     #scHome .sectitle{font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:22px 2px 10px;min-height:20px}
     #scHome .sectitle .lnk{text-transform:none;letter-spacing:0;font-size:13px}
     /* the header nav takes over these on a desktop */
-    #scHome #toReport,#scHome .row2.adm,#scHome #toSettings{display:none!important}
+    #scHome #toReport,#scHome #toShift,#scHome .row2.adm,#scHome #toSettings{display:none!important}
     #scHome .stat,#scHome .endednote,#scHome .invban,#scHome .loadsum{margin-bottom:12px}
     #scHome .endednote{text-align:left;font-size:12.5px;padding:10px 14px}
     #scHome .home-side .note{text-align:left;margin:12px 2px}
@@ -1104,6 +1119,7 @@
       <button type="button" data-nav="scReport" class="adm">Reports</button>
       <button type="button" data-nav="scTrips" class="adm">Trips</button>
       <button type="button" data-nav="scMileage" class="adm">Mileage</button>
+      <button type="button" data-nav="scShift" class="adm">Shift</button>
       <button type="button" data-nav="scSettings" id="navSettings">Manage</button>
     </nav>
     <span class="pill" id="livePill" hidden><i></i><span>Live</span></span>
@@ -1143,6 +1159,9 @@
 
       <button class="big glass adm" id="toReport">
         <span class="em">📊</span><span>Reports &amp; Excel export</span>
+      </button>
+      <button class="big glass adm" id="toShift">
+        <span class="em">⇄</span><span>Shift diesel between tankers</span>
       </button>
       <div class="row2 adm">
         <button class="big glass" id="toTrips">
@@ -1201,6 +1220,28 @@
         <span class="em">📊</span><span>Reports &amp; Excel export</span>
       </button>
       <div id="histList"></div>
+    </section>
+
+    <!-- SHIFT DIESEL FROM ONE TANKER TO ANOTHER (admin) -->
+    <section class="screen" id="scShift">
+      <div class="ltitle">Shift diesel to another tanker</div>
+      <div class="note" style="text-align:left;margin:0 2px 12px">Diesel moved from chambers of one tanker into chambers of another — not a new loading and not a sale. Both tankers' fill follows. Admin only.</div>
+      <div class="card-add">
+        <div class="ca-row">
+          <div class="ca-field"><label for="shFrom">From tanker</label><select id="shFrom"></select></div>
+          <div class="ca-field"><label for="shTo">To tanker</label><select id="shTo"></select></div>
+        </div>
+      </div>
+      <div class="sectitle">Taken out of <span id="shFromName"></span></div>
+      <div id="shOut"></div>
+      <div class="sectitle">Put into <span id="shToName"></span></div>
+      <div id="shIn"></div>
+      <div class="shsum" id="shSum"></div>
+      <div class="card-add"><div class="ca-field"><label for="shNote">Note (optional)</label>
+        <input id="shNote" type="text" autocomplete="off" placeholder="e.g. tanker breakdown" /></div></div>
+      <button class="big green" id="shSave" disabled><span class="em">⇄</span><span>Shift diesel</span></button>
+      <div class="sectitle">Recent shifts</div>
+      <div id="shList"></div>
     </section>
 
     <!-- REPORTS -->
@@ -1581,6 +1622,7 @@
       <input id="slipCust" type="text" autocomplete="off" style="display:block;width:100%;margin-top:6px" /></label>
     <label class="mlab" id="slipPoWrap" hidden style="display:block;margin-top:10px"><span id="slipPoLab">PO no.</span>
       <input id="slipPo" type="text" autocomplete="off" placeholder="empty: no PO on the picture" style="display:block;width:100%;margin-top:6px" /></label>
+    <label class="slipopt" id="slipOptWrap" hidden><input type="checkbox" id="slipOpt" checked /><span id="slipOptLab"></span></label>
     <div id="slipXWrap" hidden>
       <div class="note" style="text-align:left;margin:10px 2px 0" id="slipXNote">For this picture only — nothing is saved. Density or seal no. left empty stays off the picture; no invoice no. shows “Invoice to follow”.</div>
       <div class="sliprow" id="slipInvWrap">
@@ -1860,6 +1902,7 @@ function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;"
    'load' events since its most recent 'dispatch'. So fills accumulate across
    many small loadings and only reset when the full tanker is sent for sale. */
 let LOG = [];        // [{id, ts, plate, kind:'load'|'dispatch', chambers:[{name,qty}], total, by, remark}]
+let SHIFTS = [];     // diesel shifted between tankers (admin): [{id, ts, from, to, fromCh:[{name,qty}], toCh:[{name,qty}], total, by, remark}]
 let CLOSES = [];     // [{date:'YYYY-MM-DD', ts}] End-Day closes, sorted by ts asc
 let ME = "";         // signed-in username (cloud mode)
 /* Role (cloud): "admin" sees and does everything; "staff" may only add
@@ -1879,7 +1922,7 @@ function applyRole(){
   $("#noAdminNote").style.display = (CLOUD && ROLE && ROLE!=="legacy" && ADMINS===0) ? "" : "none";
   // a staff phone sitting on an admin screen (e.g. role just changed) goes home
   const cur=stack[stack.length-1];
-  if(staff && ["scReport","scLog","scTrips","scMileage","scTrend"].indexOf(cur)!==-1) goHome();
+  if(staff && ["scReport","scLog","scTrips","scMileage","scTrend","scShift"].indexOf(cur)!==-1) goHome();
 }
 function adminOnly(){ if(isAdmin()) return true; toast("Admin only"); return false; }
 
@@ -1887,6 +1930,7 @@ function adminOnly(){ if(isAdmin()) return true; toast("Admin only"); return fal
 const LS_KEY = "vf_loading_log_v1";
 const VLS_KEY = "vf_loading_vehicles_v1";
 const CLS_KEY = "vf_loading_closes_v1";
+const SHS_KEY = "vf_loading_shifts_v1";   // shifts between tankers (single-device mode)
 const DLS_KEY = "vf_loading_dests_v1";
 const FLS_KEY = "vf_loading_fuel_v1";
 const SLS_KEY = "vf_loading_settings_v1";
@@ -1918,6 +1962,7 @@ const LocalBackend = {
   load(){ return Promise.resolve(lsLoad().sort((a,b)=>a.ts-b.ts)); },
   loadVehicles(){ return Promise.resolve(lsVehicles()); },
   loadCloses(){ return Promise.resolve(lsCloses().sort((a,b)=>a.ts-b.ts)); },
+  loadShifts(){ return Promise.resolve(lsGet(SHS_KEY, []).slice().sort((a,b)=>a.ts-b.ts)); },
   add(entry){ // 'load' only (dispatch goes through dispatch())
     const l=lsLoad(); l.push(entry); lsSave(l);
     const vs=lsVehicles(), v=vs.find(x=>x.plate===entry.plate);
@@ -1948,6 +1993,34 @@ const LocalBackend = {
     lsPut(KLS_KEY, lsGet(KLS_KEY, []).filter(x=>x.trip_id!==id));
     return Promise.resolve();
   },
+  // diesel from chambers of one tanker into chambers of another: neither a loading nor a sale
+  shift(sh){
+    const vs=lsVehicles(), vf=vs.find(x=>x.plate===sh.from), vt=vs.find(x=>x.plate===sh.to);
+    if(!vf || !vt) return Promise.reject(new Error("Unknown tanker"));
+    const c=Lots.checkShift(vf, vt, sh.fromCh, sh.toCh);
+    if(!c.ok) return Promise.reject(new Error(c.error));
+    vf.fill=vf.fill||{}; vt.fill=vt.fill||{};
+    sh.fromCh.forEach(x=>{ vf.fill[x.name]=Math.max(r2((+vf.fill[x.name]||0)-x.qty),0); });
+    sh.toCh.forEach(x=>{ vt.fill[x.name]=r2((+vt.fill[x.name]||0)+x.qty); });
+    lsVehiclesSave(vs);
+    const l=lsGet(SHS_KEY, []);
+    l.push({ id:localId(), ts:Date.now(), from:vf.plate, to:vt.plate, fromCh:sh.fromCh, toCh:sh.toCh, total:c.total, by:ME, remark:sh.remark||"" });
+    lsPut(SHS_KEY, l);
+    return Promise.resolve();
+  },
+  // undo = the same diesel the other way: refused if the destination no longer holds it
+  removeShift(id){
+    const l=lsGet(SHS_KEY, []), s=l.find(x=>x.id===id);
+    if(!s) return Promise.reject(new Error("Shift not found"));
+    const vs=lsVehicles(), vf=vs.find(x=>x.plate===s.from), vt=vs.find(x=>x.plate===s.to);
+    if(!vf || !vt) return Promise.reject(new Error("A tanker of this shift is gone"));
+    const c=Lots.checkShift(vt, vf, s.toCh, s.fromCh);
+    if(!c.ok) return Promise.reject(new Error(/holds only/.test(c.error) ? vt.plate+" no longer holds the shifted diesel (sent for sale or moved since) — delete the later records first" : c.error));
+    s.toCh.forEach(x=>{ vt.fill[x.name]=Math.max(r2((+vt.fill[x.name]||0)-x.qty),0); });
+    s.fromCh.forEach(x=>{ vf.fill[x.name]=r2((+vf.fill[x.name]||0)+x.qty); });
+    lsVehiclesSave(vs); lsPut(SHS_KEY, l.filter(x=>x.id!==id));
+    return Promise.resolve();
+  },
   addVehicle(v){ const l=lsVehicles(); l.push(vNorm(v)); lsVehiclesSave(l); return Promise.resolve(); },
   // change chamber count / capacities only — fill, totals and history are kept
   updateVehicle(plate, caps){
@@ -1956,7 +2029,7 @@ const LocalBackend = {
     v.caps=caps.slice(); lsVehiclesSave(l); return Promise.resolve();
   },
   removeVehicle(plate){ lsVehiclesSave(lsVehicles().filter(v=>v.plate!==plate)); return Promise.resolve(); },
-  clearAll(){ lsSave([]); lsPut(TLS_KEY, []); lsPut(KLS_KEY, []); const vs=lsVehicles(); vs.forEach(v=>{ v.fill={}; v.total_loaded=0; v.total_sold=0; }); lsVehiclesSave(vs); return Promise.resolve(); },
+  clearAll(){ lsSave([]); lsPut(SHS_KEY, []); lsPut(TLS_KEY, []); lsPut(KLS_KEY, []); const vs=lsVehicles(); vs.forEach(v=>{ v.fill={}; v.total_loaded=0; v.total_sold=0; }); lsVehiclesSave(vs); return Promise.resolve(); },
   endDay(){
     const cd=prevDateStr();
     if(lsCloses().some(c=>c.date===cd)) return Promise.reject(new Error("This day has already been ended"));
@@ -2082,6 +2155,17 @@ const CloudBackend = {
   add(entry){ return this.rpc("loading_add",{ p_vehicle:entry.plate, p_chambers:entry.chambers, p_total:entry.total, p_by:entry.by||ME, p_kind:entry.kind||"load", p_remark:entry.remark||"" }); },
   dispatch(plate, remark){ return this.rpc("loading_dispatch",{ p_vehicle:plate, p_by:ME, p_remark:remark||"" }); },
   remove(id){ return this.rpc("loading_delete",{ p_id:id }); },
+  // shifts between tankers: everyone signed in reads them, only an admin makes or undoes one
+  loadShifts(){
+    return this.client.from("loading_shifts").select("*").order("created_at",{ascending:true}).then(r=>{
+      if(r.error) throw new Error(r.error.message);
+      const ch=x=>(Array.isArray(x)?x:[]).map(c=>({ name:c.name, qty:+c.qty||0 }));
+      return (r.data||[]).map(row=>({ id:row.id, ts:row.created_at?Date.parse(row.created_at):Date.now(), from:row.from_vehicle, to:row.to_vehicle,
+        fromCh:ch(row.from_chambers), toCh:ch(row.to_chambers), total:+row.total||0, by:row.by_name||"", remark:row.remark||"" }));
+    });
+  },
+  shift(sh){ return this.rpc("loading_shift",{ p_from:sh.from, p_from_chambers:sh.fromCh, p_to:sh.to, p_to_chambers:sh.toCh, p_by:ME, p_remark:sh.remark||"" }); },
+  removeShift(id){ return this.rpc("loading_shift_delete",{ p_id:id }); },
   addVehicle(v){ return this.rpc("loading_vehicle_add",{ p_plate:v.plate, p_caps:v.caps, p_color:v.color||"" }); },
   // loading_vehicle_add upserts caps/color on conflict and leaves fill,
   // total_loaded and total_sold untouched — so editing capacities is safe.
@@ -2189,7 +2273,8 @@ function refresh(){
   return who.then(w=>{
     if(!w.ok){ forceSignOut(); throw new Error("You were signed out by the admin — please sign in again"); }
     ROLE=w.role; ADMINS=+w.admins||0; applyRole();
-    return Promise.all([Backend.load(), Backend.loadVehicles(), Backend.loadCloses(), dests, sets]);
+    // (until the database has the shifts table the list is just empty)
+    return Promise.all([Backend.load(), Backend.loadVehicles(), Backend.loadCloses(), dests, sets, Backend.loadShifts().catch(()=>[])]);
   }).then(r=>{
     SETTINGS_FALLBACK = r[4]==null;
     SETTINGS = Object.assign({}, DEFAULT_SETTINGS);
@@ -2201,7 +2286,7 @@ function refresh(){
       if(r[4].tag_over_l!=null && +r[4].tag_over_l>=0) TAGSET.over=+r[4].tag_over_l;
       TAGSET.auto = +r[4].tag_auto===1;
     }
-    LOG=r[0]; applyVehicles(r[1]); CLOSES=(r[2]||[]).slice().sort((a,b)=>a.ts-b.ts);
+    LOG=r[0]; SHIFTS=r[5]||[]; applyVehicles(r[1]); CLOSES=(r[2]||[]).slice().sort((a,b)=>a.ts-b.ts);
     DESTS_FALLBACK = r[3]==null;
     DESTS = r[3]==null ? DEFAULT_DESTS.map(dNorm) : r[3];
     loadDiesel();   // each tanker's own diesel (home cards) — fetched after, never holds up the screen
@@ -2285,7 +2370,7 @@ setInterval(()=>{
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden && (Backend!==CloudBackend || ME)) maybeAutoClose(); });
 
 /* ---------- Screen routing ---------- */
-const SCREENS=["scHome","scAdd","scConf","scHist","scReport","scLog","scSettings","scTrips","scMileage","scTrend"];
+const SCREENS=["scHome","scAdd","scConf","scHist","scShift","scReport","scLog","scSettings","scTrips","scMileage","scTrend"];
 let stack=["scHome"];
 
 /* ---- motion kit (design pass) ---- */
@@ -2368,6 +2453,7 @@ function goBack(){
   if(stack.length>1){ stack.pop(); const id=stack[stack.length-1]; show(id,false); }
   if(stack[stack.length-1]==="scHome") renderHome();
   if(stack[stack.length-1]==="scHist") renderHist();
+  if(stack[stack.length-1]==="scShift") renderShift();
   if(stack[stack.length-1]==="scReport") renderReport();
   if(stack[stack.length-1]==="scLog") renderLog();
   if(stack[stack.length-1]==="scSettings") renderSettings();
@@ -2567,7 +2653,7 @@ function applyPourAll(){
 
 /* ---------- HOME ---------- */
 // total litres LOADED (dispatch rows are not fresh diesel, so excluded)
-function totals(list){ return list.reduce((s,e)=>s+((e.kind||"load")==="dispatch"?0:e.total),0); }
+function totals(list){ return list.reduce((s,e)=>s+((e.kind||"load")==="dispatch" || e.kind==="shift" ? 0 : e.total),0); }
 function renderHome(){
   // "Current day" = the open (not-yet-ended) business day
   const openLoads=LOG.filter(e=>isOpen(e) && (e.kind||"load")!=="dispatch");
@@ -2665,7 +2751,8 @@ function prevDaySummary(){
   const day=lastCloseDate(); if(!day || !window.Slip) return null;
   const evs=LOG.filter(e=>!isOpen(e) && bizDate(e)===day);
   const t=Slip.dayTotals(evs, VEHICLES.map(v=>v.plate), SUM_EXCLUDE);
-  return { day:day, closedAt:CLOSES[CLOSES.length-1].ts, rows:t.rows, sales:t.sales, totals:t.totals };
+  return { day:day, closedAt:CLOSES[CLOSES.length-1].ts, rows:t.rows, sales:t.sales, totals:t.totals,
+    shifts:SHIFTS.filter(x=>bizDate({ ts:x.ts })===day) };
 }
 function endedText(ts){
   const dl=dayLabel(ts), w=/^(Today|Yesterday)$/.test(dl) ? dl.toLowerCase() : dl;
@@ -2684,6 +2771,7 @@ function prevDayHTML(s){
   h+='<div class="ps-row ps-total"><span>Total</span>'
     +'<span class="ps-n ps-l"><b>'+fmt(T.loaded)+'</b> L<small>'+pl(T.loadings,"loading")+'</small></span>'
     +'<span class="ps-n ps-s"><b>'+fmt(T.sold)+'</b> L<small>'+pl(T.trips,"trip")+'</small></span></div>'
+    +(s.shifts.length ? '<div class="ps-foot">⇄ '+pl(s.shifts.length,"shift")+' between tankers · '+fmt(r2(s.shifts.reduce((a,x)=>a+x.total,0)))+' L</div>' : '')
     +'<div class="ps-foot">'+esc(endedText(s.closedAt))+'</div>'
     +'<button class="slipchip adm" data-prevsave>📤 Save as image / PDF</button></div>';
   return h;
@@ -2696,22 +2784,35 @@ function renderPrevDay(){
     b.querySelectorAll("[data-prevsave]").forEach(x=>{ x.onclick=openDaySummary; });
   });
 }
+/* The day summary picture, BY TANKER-LOAD: every load loaded on the day (or sold
+   on it) followed — through any shifts between tankers (lots.js) — to the sale
+   it went out in, with that sale's customer and the invoice no(s) tagged on it
+   (the invoice check's tags, no ledger needed, read each time the picture is
+   made). The shifts of the day are listed too; the tick box leaves them out. */
 function openDaySummary(){
   if(!adminOnly()) return;
-  const s=prevDaySummary(); if(!s) return;
+  const s=prevDaySummary(); if(!s || !window.Lots) return;
   const p=s.day.split("-").map(Number), wd=new Date(p[0],p[1]-1,p[2]).toLocaleDateString("en-IN",{weekday:"short"});
   const lab=keyLabel(s.day), T=s.totals, endD=new Date(s.closedAt).toLocaleDateString("en-IN",{day:"numeric",month:"short"});
+  const day=Lots.forDay(LOG.map(e=>({ id:e.id, ts:e.ts, plate:e.plate, kind:e.kind, total:e.total, remark:e.remark })),
+    SHIFTS.map(x=>({ id:x.id, ts:x.ts, from:x.from, to:x.to, total:x.total, remark:x.remark })),
+    ts=>bizDate({ ts:ts }), s.day, VEHICLES.map(v=>v.plate), SUM_EXCLUDE);
   let tagsOk=true;
-  openSlip({ head:"Day summary", sub:lab+" · loaded "+fmt(T.loaded)+" L · sold "+fmt(T.sold)+" L",
-    note:()=>"By tanker: the litres loaded, and each sale with the customer it went to and the invoice no(s) tagged on it — “Invoice to follow” where none is tagged yet"
+  openSlip({ head:"Day summary", sub:lab+" · loaded "+fmt(day.totals.loaded)+" L · sold "+fmt(day.totals.sold)+" L",
+    toggle: s.shifts.length ? { label:"Include the shifts between tankers ("+s.shifts.length+")", on:true } : null,
+    note:()=>"By tanker-load: each load of the day followed to the sale it went out in — through any shift between tankers — with that sale's customer and its tagged invoice no(s); “Invoice to follow” where none is tagged yet"
       +(tagsOk ? "" : " (the invoice tags couldn't be read just now)")+"."+(SUM_EXCLUDE.length ? " "+SUM_EXCLUDE.join(", ")+" is left out." : "")+" For our own records — not for customers.",
     name:"Day-summary-"+s.day.replace(/-/g,""),
-    // the tagged bills (the invoice check's tags, no ledger needed) are read fresh each time the picture is made
-    make:()=>Backend.loadTags().then(tg=>Array.isArray(tg) ? tg : (tagsOk=false, null), ()=>(tagsOk=false, null)).then(tags=>{
+    make:typed=>Backend.loadTags().then(tg=>Array.isArray(tg) ? tg : (tagsOk=false, null), ()=>(tagsOk=false, null)).then(tags=>{
+      const withShifts=!s.shifts.length || typed.opt!==false;
       const nos=id=>tags ? tags.filter(t=>t.trip_id===id).sort((a,b)=>String(a.bill_no).localeCompare(String(b.bill_no),"en",{numeric:true})).map(t=>String(t.bill_no)) : null;
-      const fix=x=>Object.assign({}, x, { plate:fmtPlate(x.plate), sales:x.sales.map(a=>Object.assign({}, a, { plate:fmtPlate(a.plate), invoices:nos(a.id) })) });
+      const loads=day.rows.map(r=>({ plate:fmtPlate(r.plate), loaded:r.loaded, earlier:r.earlier, later:r.later,
+        shiftedFrom: withShifts ? r.parts.filter(x=>plateKey(x.origin)!==plateKey(r.plate)).map(x=>({ origin:fmtPlate(x.origin), litres:x.litres })) : [],
+        soldOnDay:r.soldOnDay, sale:r.sale ? { ts:r.sale.ts, litres:r.sale.litres, customer:r.sale.customer } : null,
+        invoices:r.saleId ? nos(r.saleId) : [] }));
+      const shifts=withShifts ? day.shifts.map(x=>({ ts:x.ts, from:fmtPlate(x.from), to:fmtPlate(x.to), litres:x.total, remark:x.remark||"" })) : [];
       return Slip.daySummary({ dark:slipDark(), dayLabel:wd+", "+lab, ref:dmy(s.day), ended:"Ended "+endD+", "+timeLabel(s.closedAt),
-        rows:s.rows.map(fix), totals:T });
+        totals:day.totals, loads:loads, shifts:shifts });
     }) });
 }
 function renderTankers(){
@@ -3033,14 +3134,17 @@ function renderHist(){
   $("#hTot").textContent=fmt(totals(LOG));
   $("#hCnt").textContent=LOG.filter(e=>(e.kind||"load")!=="dispatch").length;
   const box=$("#histList");
-  if(!LOG.length){ box.innerHTML='<div class="empty">No records yet.</div>'; return; }
+  if(!LOG.length && !SHIFTS.length){ box.innerHTML='<div class="empty">No records yet.</div>'; return; }
   const groups={}, order=[];
-  [...LOG].reverse().forEach(e=>{ const k=groupKey(e); if(!groups[k]){ groups[k]=[]; order.push(k); } groups[k].push(e); });
+  // the loadings and sales, with the shifts between tankers among them, newest first
+  const items=LOG.concat(SHIFTS.map(s=>Object.assign({}, s, { kind:"shift" }))).sort((a,b)=>a.ts-b.ts);
+  [...items].reverse().forEach(e=>{ const k=groupKey(e); if(!groups[k]){ groups[k]=[]; order.push(k); } groups[k].push(e); });
   box.innerHTML=order.map(k=>{
     const arr=groups[k], dtot=totals(arr);
     return '<div class="daygrp"><div class="dayhd"><span>'+keyLabel(k)+'</span><span class="dt">'+fmt(dtot)+' L loaded</span></div>'
       + '<div class="glist">' + arr.map(e=>{
         const who=(CLOUD&&e.by)?' · '+e.by:'';
+        if(e.kind==="shift") return shiftRowHTML(e);
         if((e.kind||"load")==="dispatch"){
           return '<div class="entry disp"><span class="plate">'+e.plate+'</span>'
             +'<div class="mid"><div class="ch dtag">🚚 Sent for sale</div>'+soldToHTML(e)+'<div class="tm">'+timeLabel(e.ts)+who+'</div>'
@@ -3058,6 +3162,7 @@ function renderHist(){
       }).join("") + '</div>'
       +'</div>';
   }).join("");
+  box.querySelectorAll("[data-delshift]").forEach(b=>{ b.onclick=()=>undoShift(b.dataset.delshift, renderHist); });
   box.querySelectorAll("[data-hslip]").forEach(b=>{ b.onclick=()=>{
     const e=LOG.find(x=>x.id===b.dataset.hslip); if(e) openTripSlip({ id:e.id, plate:e.plate, ts:e.ts, total:e.total, dest:e.remark }); }; });
   box.querySelectorAll("[data-del]").forEach(b=>{
@@ -3069,6 +3174,108 @@ function renderHist(){
     };
   });
 }
+
+/* ---------- SHIFT diesel between tankers (admin) ----------
+   A shift takes litres out of chambers of one tanker and puts them into
+   chambers of another (a tanker that can't go, one topped up from another).
+   It is neither a loading (no new diesel) nor a sale: the loaded and sold
+   totals ignore it, both tankers' fill follows it, and the day summary
+   follows the diesel through it (loading/lots.js). */
+function shiftRowHTML(s){
+  const who=(CLOUD&&s.by)?' · '+esc(s.by):'', chs=l=>l.map(c=>c.name+" "+fmt(c.qty)).join(" · ");
+  return '<div class="entry shift"><span class="plate">'+esc(s.from)+'</span>'
+    +'<div class="mid"><div class="ch stag">⇄ Shifted to '+esc(s.to)+'</div>'
+    +'<div class="ch">'+esc(chs(s.fromCh))+' → '+esc(chs(s.toCh))+'</div>'
+    +(s.remark?'<div class="soldto none">'+esc(s.remark)+'</div>':'')
+    +'<div class="tm">'+timeLabel(s.ts)+who+'</div></div>'
+    +'<span class="end"><span class="tot">'+fmt(s.total)+' L</span>'
+    +(isAdmin()?'<button class="del" data-delshift="'+esc(s.id)+'" aria-label="Undo this shift">🗑</button>':'')+'</span></div>';
+}
+function undoShift(id, after){
+  if(!adminOnly()) return;
+  const s=SHIFTS.find(x=>x.id===id); if(!s) return;
+  if(!confirm("Undo this shift?\n"+fmt(s.total)+" L goes back from "+s.to+" to "+s.from)) return;
+  Backend.removeShift(id).then(refresh).then(()=>{ if(after) after(); toast("Shift undone"); }).catch(e=>toast(dbHint(e)));
+}
+let shDraft=null;   // { from, to, out:{C1:"2000"}, into:{…}, intoByHand }
+function shVehicle(plate){ const st=tankerState(plate); return { plate:plate, caps:st.caps, fill:Object.fromEntries(st.cham.map((q,i)=>["C"+(i+1),q])) }; }
+function shChambers(o){ return Object.keys(o).map(n=>({ name:n, qty:r2(num(o[n])) })).filter(c=>c.qty>0); }
+function openShift(plate){
+  if(!adminOnly()) return;
+  if(VEHICLES.length<2){ toast("Add a second tanker first"); return; }
+  const from=(plate && vehicleOf(plate)) ? plate : (VEHICLES.find(v=>tankerState(v.plate).total>0)||VEHICLES[0]).plate;
+  shDraft={ from:from, to:VEHICLES.find(v=>v.plate!==from).plate, out:{}, into:{}, intoByHand:false };
+  $("#shNote").value="";
+  renderShift(); show("scShift");
+}
+// the destination's chambers filled in order from the litres taken out (until typed over)
+function shAuto(){
+  const st=tankerState(shDraft.to); let left=shChambers(shDraft.out).reduce((a,c)=>a+c.qty,0);
+  shDraft.into={};
+  st.caps.forEach((cap,i)=>{ const q=Math.min(r2(cap-st.cham[i]), left); if(q>0.004){ shDraft.into["C"+(i+1)]=String(r2(q)); left=r2(left-q); } });
+}
+function renderShift(){
+  if(!shDraft) return;
+  const d=shDraft, opt=(sel)=>VEHICLES.map(v=>'<option value="'+esc(v.plate)+'"'+(v.plate===sel?' selected':'')+'>'+esc(fmtPlate(v.plate))+'</option>').join("");
+  $("#shFrom").innerHTML=opt(d.from);
+  $("#shTo").innerHTML=VEHICLES.filter(v=>v.plate!==d.from).map(v=>'<option value="'+esc(v.plate)+'"'+(v.plate===d.to?' selected':'')+'>'+esc(fmtPlate(v.plate))+'</option>').join("");
+  $("#shFromName").textContent=fmtPlate(d.from); $("#shToName").textContent=fmtPlate(d.to);
+  const side=(plate, kind, vals)=>{ const st=tankerState(plate);
+    return st.caps.map((cap,i)=>{ const n="C"+(i+1), have=st.cham[i], room=r2(cap-have), lim=kind==="out"?have:room;
+      return '<div class="cham'+(lim<=0?' off':'')+'"><div class="top"><div class="badge">C'+(i+1)+'</div>'
+        +'<div class="cn">'+(kind==="out"?'Holds':'Room for')+' '+fmt(lim)+' L</div>'
+        +'<div class="cap-tag">'+fmt(have)+' / '+fmt(cap)+' L</div></div>'
+        +'<div class="qtyrow"><input type="text" inputmode="decimal" placeholder="Litres" value="'+esc(vals[n]||"")+'" data-sh="'+kind+'" data-ch="'+n+'"'+(lim<=0?' disabled':'')+' />'
+        +(kind==="out" && lim>0 ? '<button class="qbtn" data-shall="'+n+'" data-max="'+lim+'">All</button>' : '')+'</div></div>'; }).join(""); };
+  $("#shOut").innerHTML=side(d.from,"out",d.out); $("#shIn").innerHTML=side(d.to,"in",d.into);
+  $("#shList").innerHTML=SHIFTS.length ? '<div class="glist">'+[...SHIFTS].reverse().slice(0,12).map(shiftRowHTML).join("")+'</div>' : '<div class="empty">No shifts yet.</div>';
+  $("#shList").querySelectorAll("[data-delshift]").forEach(b=>{ b.onclick=()=>undoShift(b.dataset.delshift, renderShift); });
+  shSummary();
+}
+// the totals line and the Save button
+function shSummary(){
+  const d=shDraft, out=shChambers(d.out), into=shChambers(d.into);
+  const tOut=r2(out.reduce((a,c)=>a+c.qty,0)), tIn=r2(into.reduce((a,c)=>a+c.qty,0));
+  const box=$("#shSum"), btn=$("#shSave");
+  if(!tOut && !tIn){ box.className="shsum"; box.textContent="Enter the litres to take out of each chamber."; btn.disabled=true; return; }
+  const c=Lots.checkShift(shVehicle(d.from), shVehicle(d.to), out, into);
+  box.className="shsum "+(c.ok?"ok":"bad");
+  box.textContent=c.ok ? "✓ Taking "+fmt(tOut)+" L out of "+fmtPlate(d.from)+" and putting "+fmt(tIn)+" L into "+fmtPlate(d.to)
+    : "Taking "+fmt(tOut)+" L · putting "+fmt(tIn)+" L — "+c.error;
+  btn.disabled=!c.ok;
+}
+function shInput(e){
+  const el=e.target; if(!el.dataset.sh) return;
+  const v=sanQty(el.value); el.value=v;
+  if(el.dataset.sh==="out"){ shDraft.out[el.dataset.ch]=v; if(!shDraft.intoByHand){ shAuto(); renderShiftIn(); } }
+  else { shDraft.into[el.dataset.ch]=v; shDraft.intoByHand=true; }
+  shSummary();
+}
+function renderShiftIn(){   // only the destination's boxes (the one being typed in stays)
+  $("#shIn").querySelectorAll("input[data-sh=in]").forEach(i=>{ i.value=shDraft.into[i.dataset.ch]||""; });
+}
+$("#shOut").addEventListener("input", shInput);
+$("#shIn").addEventListener("input", shInput);
+$("#shOut").addEventListener("click", e=>{
+  const b=e.target.closest("[data-shall]"); if(!b) return;
+  shDraft.out[b.dataset.shall]=String(+b.dataset.max);
+  $("#shOut").querySelector('input[data-ch="'+b.dataset.shall+'"]').value=String(+b.dataset.max);
+  if(!shDraft.intoByHand){ shAuto(); renderShiftIn(); }
+  shSummary();
+});
+$("#shFrom").onchange=()=>{ shDraft.from=$("#shFrom").value; if(shDraft.to===shDraft.from) shDraft.to=VEHICLES.find(v=>v.plate!==shDraft.from).plate; shDraft.out={}; shDraft.into={}; shDraft.intoByHand=false; renderShift(); };
+$("#shTo").onchange=()=>{ shDraft.to=$("#shTo").value; shDraft.into={}; shDraft.intoByHand=false; if(shChambers(shDraft.out).length) shAuto(); renderShift(); };
+$("#shSave").onclick=()=>{
+  if(!adminOnly() || !shDraft) return;
+  const d=shDraft, out=shChambers(d.out), into=shChambers(d.into), c=Lots.checkShift(shVehicle(d.from), shVehicle(d.to), out, into);
+  if(!c.ok){ toast(c.error); return; }
+  const btn=$("#shSave"); btn.disabled=true;
+  Backend.shift({ from:d.from, to:d.to, fromCh:out, toCh:into, remark:$("#shNote").value.trim() })
+    .then(refresh).then(()=>{
+      toast("⇄ Shifted "+fmt(c.total)+" L to "+fmtPlate(d.to));
+      shDraft={ from:d.from, to:d.to, out:{}, into:{}, intoByHand:false }; $("#shNote").value=""; renderShift();
+    }).catch(e=>{ toast(dbHint(e)); shSummary(); });
+};
 
 /* ---------- REPORTS ---------- */
 function chIdx(name){ return (parseInt(String(name).replace(/\D/g,""),10)||0)-1; }
@@ -4360,7 +4567,8 @@ function custViewHTML(){
    "invoice to follow". A trip statement: a customer's trips in the period on
    the Trips screen, each with its invoices, and the total invoiced. */
 let slipJob=0, slipTyped=null;
-// o: { head, sub, note, name, make(typed) → canvases, extras (show the boxes
+// o: { head, sub, note, name, make(typed) → canvases, toggle ({label, on}: a tick box
+// for the picture; make() and note() get it as typed.opt), extras (show the boxes
 // for this picture: density and seal no., and with invoiceBox the invoice
 // no. / litres, the litres preset to qtyPreset); make() and note() get
 // {no, qty, density, seal, cust} as typed; custName: the customer's name
@@ -4369,6 +4577,7 @@ function openSlip(o){
   $("#slipHead").textContent=o.head; $("#slipSub").textContent=o.sub;
   $("#slipXWrap").hidden=!o.extras; $("#slipInvWrap").hidden=!o.invoiceBox;
   $("#slipCustWrap").hidden=o.custName==null; $("#slipCust").value=o.custName||"";
+  $("#slipOptWrap").hidden=!o.toggle; if(o.toggle){ $("#slipOpt").checked=o.toggle.on!==false; $("#slipOptLab").textContent=o.toggle.label; }
   $("#slipPoWrap").hidden=o.po==null; $("#slipPo").value=o.po||""; $("#slipPoLab").textContent=o.poWhy ? "PO no. — "+o.poWhy : "PO no.";
   $("#slipInv").value=""; $("#slipDen").value=""; $("#slipSeal").value=""; $("#slipObs").value=""; $("#slipTemp").value=""; delete $("#slipDen").dataset.typed; $("#slipQty").value=o.qtyPreset ? String(o.qtyPreset) : "";
   $("#slipModal").classList.add("on");
@@ -4376,7 +4585,7 @@ function openSlip(o){
   const draw=()=>{
     const job=++slipJob, q=parseFloat(String($("#slipQty").value).replace(/,/g,""));
     const typed={ no:$("#slipInv").value.trim(), qty:q>0 ? q : null, density:$("#slipDen").value.trim(), seal:$("#slipSeal").value.trim(), cust:$("#slipCust").value.trim(),
-      obs:$("#slipObs").value.trim(), temp:$("#slipTemp").value.trim(), po:$("#slipPo").value.trim() };
+      obs:$("#slipObs").value.trim(), temp:$("#slipTemp").value.trim(), po:$("#slipPo").value.trim(), opt:$("#slipOpt").checked };
     $("#slipNote").textContent = typeof o.note==="function" ? o.note(typed) : (o.note||"");
     $("#slipImg").disabled=true; $("#slipPdf").disabled=true;
     if(!$("#slipView").querySelector("img")) $("#slipView").innerHTML="<span>Making the picture…</span>";
@@ -4395,6 +4604,7 @@ function openSlip(o){
   $("#slipView").innerHTML="";
   const later=()=>{ clearTimeout(slipTyped); slipTyped=setTimeout(draw, 350); };
   ["#slipInv","#slipQty","#slipSeal","#slipCust","#slipPo"].forEach(id=>{ $(id).oninput=later; });
+  $("#slipOpt").onchange=later;
   // the density at 15 °C is worked out from the reading and its temperature
   // (Slip.density15: the chart's Table 53B), unless typed over by hand
   const den15=()=>{
@@ -6377,12 +6587,13 @@ $("#toReport2").onclick=openReport;
 $("#toLog").onclick=()=>{ if(!adminOnly()) return; renderLog(); show("scLog"); };
 $("#toSettings").onclick=()=>{ setCount(3); renderSettings(); show("scSettings"); };
 // each header nav button opens its screen straight from Home, as on the phone
-const NAV_BTN={ scHist:"#toHist", scReport:"#toReport", scTrips:"#toTrips", scMileage:"#toMileage", scSettings:"#toSettings" };
+const NAV_BTN={ scHist:"#toHist", scShift:"#toShift", scReport:"#toReport", scTrips:"#toTrips", scMileage:"#toMileage", scSettings:"#toSettings" };
 $("#topNav").onclick=e=>{
   const b=e.target.closest("[data-nav]"); if(!b) return;
   goHome();
   if(NAV_BTN[b.dataset.nav]) $(NAV_BTN[b.dataset.nav]).click();
 };
+$("#toShift").onclick=()=>openShift();
 $("#toTrips").onclick=openTrips;
 $("#toMileage").onclick=openMileage;
 $("#toTrend").onclick=openTrend;
@@ -6734,7 +6945,7 @@ let forcingOut=false;
 function forceSignOut(){
   if(forcingOut || !CloudBackend.client) return;
   forcingOut=true;
-  const done=()=>{ forcingOut=false; LOG=[]; VEHICLES=[]; ME=""; ROLE=null; goHome(); showLogin();
+  const done=()=>{ forcingOut=false; LOG=[]; SHIFTS=[]; VEHICLES=[]; ME=""; ROLE=null; goHome(); showLogin();
     loginError("You were signed out by the admin. Please sign in again."); };
   CloudBackend.client.auth.signOut({ scope:"local" }).then(done, done);
 }
@@ -6839,7 +7050,7 @@ function signOut(){
   if(!confirm("Sign out of this phone?")) return;
   // Detach this phone's push subscription first (the RPC needs the session),
   // so a signed-out phone stops receiving this employee's alerts.
-  const done=()=>CloudBackend.client.auth.signOut().then(()=>{ LOG=[]; ME=""; ROLE=null; USERS=null; goHome(); showLogin(); });
+  const done=()=>CloudBackend.client.auth.signOut().then(()=>{ LOG=[]; SHIFTS=[]; ME=""; ROLE=null; USERS=null; goHome(); showLogin(); });
   if(!pushConfigured() || !pushSupported()) return done();
   navigator.serviceWorker.ready
     .then(reg=>reg.pushManager.getSubscription())
@@ -6947,7 +7158,7 @@ function boot(){
   }
   supaFactory().then(createClient=>{
     CloudBackend.client = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
-    CloudBackend.client.auth.onAuthStateChange((event)=>{ if(event==="SIGNED_OUT"){ LOG=[]; ME=""; showLogin(); } });
+    CloudBackend.client.auth.onAuthStateChange((event)=>{ if(event==="SIGNED_OUT"){ LOG=[]; SHIFTS=[]; ME=""; showLogin(); } });
     return CloudBackend.client.auth.getSession().then(res=>{
       const sess = res.data && res.data.session;
       if(sess) return startApp(sess);

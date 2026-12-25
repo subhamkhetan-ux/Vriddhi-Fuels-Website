@@ -353,3 +353,98 @@ def test_the_decant_app_reads_tanker_fill_with_the_public_key_alone(pg):
     pg.ok(f"delete from loading_trips where vehicle = '{plate}'")
     assert pg.run("select count(*) from loading_vehicles", anon=True)[1] in ("", "0")   # (refused, or no rows)
     pg.fails("select loading_whoami()", anon=True)
+
+
+# ---------------------------------------------------------------------------
+# Shifts: diesel moved from one tanker to another. Admin only; neither a
+# loading nor a sale, so events, trips and the loaded / sold totals stay as
+# they are; the litres leave chambers of one tanker and enter chambers of the
+# other, and an undo puts them back (unless they have gone since).
+# ---------------------------------------------------------------------------
+SRC, DST = "OD23A3710", "OR15R1110"        # three chambers of 3,985 L each
+
+
+@pytest.fixture
+def shifts(pg):
+    pg.ok("insert into loading_roles (email, role) values ('boss@vriddhi.local', 'admin') on conflict (email) do update set role = 'admin';"
+          "insert into loading_roles (email, role) values ('ramesh@vriddhi.local', 'staff') on conflict (email) do update set role = 'staff';"
+          "delete from loading_shifts; delete from loading_events; delete from loading_trips;"
+          f"update loading_vehicles set fill = '{{}}'::jsonb, total_loaded = 0, total_sold = 0;"
+          f"update loading_vehicles set fill = '{{\"C1\":3985,\"C2\":2000}}'::jsonb where plate = '{SRC}';")
+
+
+def _ch(*pairs):
+    return json.dumps([{"name": n, "qty": q} for n, q in pairs])
+
+
+def _shift(pg, out, into, who=None, to=DST, remark=""):
+    who = who or dict(user=ADMIN, email="boss@vriddhi.local")
+    return pg.ok(f"select loading_shift('{SRC}', '{out}'::jsonb, '{to}', '{into}'::jsonb, 'boss', '{remark}')", **who)
+
+
+def _fill(pg, plate):
+    return json.loads(pg.ok(f"select fill from loading_vehicles where plate = '{plate}'"))
+
+
+def test_a_shift_moves_the_diesel_between_chambers(pg, shifts):
+    sid = _shift(pg, _ch(("C1", 3985), ("C2", 1000)), _ch(("C1", 3985), ("C3", 1000)), remark="breakdown")
+    assert _fill(pg, SRC) == {"C1": 0, "C2": 1000}
+    assert _fill(pg, DST) == {"C1": 3985, "C3": 1000}
+    row = pg.json(f"select to_jsonb(s) from loading_shifts s where id = '{sid}'")
+    assert (row["from_vehicle"], row["to_vehicle"], float(row["total"]), row["remark"]) == (SRC, DST, 4985, "breakdown")
+    # no new diesel, nothing sold: the loadings, sales and totals are untouched
+    assert pg.ok("select count(*) from loading_events") == "0" and pg.ok("select count(*) from loading_trips") == "0"
+    assert pg.ok("select sum(total_loaded) + sum(total_sold) from loading_vehicles") == "0"
+
+
+def test_only_an_admin_shifts_but_staff_can_see_it(pg, shifts):
+    staff = dict(user=STAFF, email="ramesh@vriddhi.local")
+    assert "Admin only" in pg.fails(f"select loading_shift('{SRC}', '{_ch(('C1', 100))}'::jsonb, '{DST}', '{_ch(('C1', 100))}'::jsonb, '', '')", **staff)
+    assert _fill(pg, SRC) == {"C1": 3985, "C2": 2000}
+    sid = _shift(pg, _ch(("C2", 500)), _ch(("C1", 500)))
+    assert pg.ok("select count(*) from loading_shifts", **staff) == "1"            # History shows it to everyone
+    assert "Admin only" in pg.fails(f"select loading_shift_delete('{sid}')", **staff)
+    assert pg.ok("select count(*) from loading_shifts") == "1"
+
+
+def test_a_shift_checks_what_it_moves(pg, shifts):
+    admin = dict(user=ADMIN, email="boss@vriddhi.local")
+    def fails(out, into, to=DST):
+        return pg.fails(f"select loading_shift('{SRC}', '{out}'::jsonb, '{to}', '{into}'::jsonb, '', '')", **admin)
+    assert "holds only" in fails(_ch(("C2", 2500)), _ch(("C1", 2500)))                       # more than the chamber has
+    assert "holds only" in fails(_ch(("C3", 10)), _ch(("C1", 10)))                           # an empty chamber
+    assert "room for only" in fails(_ch(("C1", 3000)), _ch(("C1", 4000)))                    # more than the room
+    assert "must match" in fails(_ch(("C1", 1000)), _ch(("C1", 900)))
+    assert "no chamber" in fails(_ch(("C4", 100)), _ch(("C1", 100)))
+    assert "listed twice" in fails(_ch(("C1", 100), ("C1", 100)), _ch(("C1", 200)))
+    assert "positive" in fails(_ch(("C1", 0)), _ch(("C1", 0)))
+    assert "two different tankers" in fails(_ch(("C1", 100)), _ch(("C2", 100)), to=SRC)
+    assert "Unknown tanker" in fails(_ch(("C1", 100)), _ch(("C1", 100)), to="NOPE")
+    assert "Choose the chambers" in fails("[]", _ch(("C1", 100)))
+    assert _fill(pg, SRC) == {"C1": 3985, "C2": 2000} and _fill(pg, DST) == {}              # nothing moved
+
+
+def test_undoing_a_shift_puts_the_diesel_back(pg, shifts):
+    sid = _shift(pg, _ch(("C1", 3985), ("C2", 1000)), _ch(("C1", 3985), ("C3", 1000)))
+    _admin(pg, f"select loading_shift_delete('{sid}')")
+    assert _fill(pg, SRC) == {"C1": 3985, "C2": 2000} and _fill(pg, DST) == {"C1": 0, "C3": 0}
+    assert pg.ok("select count(*) from loading_shifts") == "0"
+    assert "Shift not found" in pg.fails(f"select loading_shift_delete('{sid}')", user=ADMIN, email="boss@vriddhi.local")
+
+
+def test_a_shift_cannot_be_undone_once_the_diesel_has_gone(pg, shifts):
+    sid = _shift(pg, _ch(("C1", 3985)), _ch(("C1", 3985)))
+    _admin(pg, f"select loading_dispatch('{DST}', 'boss', 'Shyam Metalics')")               # the destination is sent for sale
+    assert "no longer holds" in pg.fails(f"select loading_shift_delete('{sid}')", user=ADMIN, email="boss@vriddhi.local")
+    assert pg.ok("select count(*) from loading_shifts") == "1"
+    assert _fill(pg, SRC) == {"C1": 0, "C2": 2000}                                           # and nothing was put back
+
+
+def test_clear_all_and_the_seven_day_purge_take_the_shifts_too(pg, shifts):
+    _shift(pg, _ch(("C2", 500)), _ch(("C1", 500)))
+    _shift(pg, _ch(("C2", 100)), _ch(("C1", 100)))
+    pg.ok("update loading_shifts set created_at = now() - interval '8 days' where total = 500")
+    _admin(pg, "select loading_purge()")
+    assert pg.ok("select count(*) from loading_shifts") == "1"
+    _admin(pg, "select loading_clear_all()")
+    assert pg.ok("select count(*) from loading_shifts") == "0"

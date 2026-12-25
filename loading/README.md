@@ -77,16 +77,44 @@ after the tanker cards and before *Recent* — a card for the **last closed
 business day** (the one End Day, or the 7:30 AM auto close, last ended; its
 date is on the card): per tanker the **litres loaded** (with the number of
 loadings) and the **litres sent for sale** (with the number of trips), the
-totals, and when the day ended. **OD15AF5510** is left out, as in *Loaded
-now*. Everyone sees the card; **📤 Save as image / PDF** (admins only) makes
-an A4 picture (more pages on a busy day) on the letterhead, in the app's
-light or dark look: the business day, tiles for loaded and sold, and one
-table by tanker — the litres **loaded**, then a line for each sale of the
-tanker: the litres **sold**, **sold to** which customer, and the **invoice
-no(s)** tagged on it (*Invoice to follow* when none is tagged yet; read from
-the invoice check's tags, no ledger needed), with the totals. The litres sold
-are the litres *sent for sale* — these are our own records, not for
+totals, any shifts between tankers, and when the day ended. Every tanker is
+counted, **OD15AF5510** included. Everyone sees the card; **📤 Save as image /
+PDF** (admins only) makes an A4 picture (more pages on a busy day) on the
+letterhead, in the app's light or dark look: the business day, tiles for
+loaded, sold and shifted, and one table **by tanker-load** — a row for each
+load of diesel that was loaded on the day (or sold on it), followed to the sale
+it went out in, through any shifts between tankers:
+
+| Tanker | Loaded (L) | Invoice | Sold to | Sold (L) |
+|---|---|---|---|---|
+| the tanker it was sold from (diesel shifted in is noted under it) | the litres loaded **on the day**, with *+ n earlier* for litres of that load loaded on other days | the invoice no(s) tagged on that sale; *Invoice to follow* when none is tagged yet | the customer (and when it was sent, if after the day) | the litres sent for sale; a load still in its tanker says *not sent yet* |
+
+The invoice is tagged on the sale in the app, but the diesel on it was loaded
+earlier, perhaps days before and into another tanker: this table is how a day's
+loadings, the sale they ended in and the invoice meet. It is worked out from
+the last 7 days the app keeps; litres from before that show as *earlier*. A
+**tick box** in the sheet leaves the shifts out of the picture. The litres
+sold are the litres *sent for sale* — these are our own records, not for
 customers (the customer pictures below show invoiced litres).
+
+**Shifting diesel between tankers** (⇄ — admins only). When diesel is moved
+from one tanker to another (a tanker that can't go, one topped up from
+another), record it so both tankers' fill and the day summary stay right.
+*Shift diesel between tankers* on Home (*Shift* in the desktop menu): pick the
+tanker it comes **from** and the one it goes **to**, type the litres taken out
+of each chamber (*All* takes a chamber's whole content), and the destination's
+chambers are filled in for you in order (change them if it went elsewhere; the
+two totals must match and no chamber may overfill or run short). A shift is
+**neither a loading nor a sale**: it is not counted in *loaded* or *sold*, it
+never touches the loadings and sales, and it shows in **History** as
+*⇄ Shifted to …* (everyone sees it; only an admin can make or undo one, 🗑
+there — an undo is refused once the destination has sent the diesel for sale).
+In the day summary the diesel is followed through the shift — the oldest
+diesel of a tanker leaves first when only part is moved. Stored in
+`loading_shifts` (`loading_shift` / `loading_shift_delete`, admin-checked in
+the database; kept 7 days like the loadings) — **re-run
+[`../supabase/loading-schema.sql`](../supabase/loading-schema.sql) once** to
+add it. Not in the Excel reports.
 
 Every loading (`+ litres`) and every dispatch (`🚚 Sent for sale`) is kept in
 **History** and the export, so the full account of what went into each tanker and
