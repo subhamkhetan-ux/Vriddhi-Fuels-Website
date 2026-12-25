@@ -595,6 +595,12 @@ begin
   select * into e from loading_events where id = p_id and created_at >= now() - interval '7 days';
   if not found then raise exception 'Record not found or older than 7 days'; end if;
   if e.kind = 'load' then
+    -- diesel already shifted out of this tanker since: the litres to take back are not here any more
+    if exists (select 1 from loading_shifts h where h.from_vehicle = e.vehicle and h.created_at >= e.created_at)
+       and exists (select 1 from loading_vehicles lv, jsonb_array_elements(e.chambers) c
+                    where lv.plate = e.vehicle and coalesce((lv.fill ->> (c ->> 'name'))::numeric, 0) < (c ->> 'qty')::numeric - 0.005) then
+      raise exception 'Some of this loading was shifted to another tanker — undo the shift first';
+    end if;
     update loading_vehicles set fill = _fill_apply(fill, e.chambers, -1),
       total_loaded = greatest(round(total_loaded - e.total, 2), 0) where plate = e.vehicle;
   elsif e.kind = 'dispatch' then

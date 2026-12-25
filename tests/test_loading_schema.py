@@ -448,3 +448,16 @@ def test_clear_all_and_the_seven_day_purge_take_the_shifts_too(pg, shifts):
     assert pg.ok("select count(*) from loading_shifts") == "1"
     _admin(pg, "select loading_clear_all()")
     assert pg.ok("select count(*) from loading_shifts") == "0"
+
+
+def test_a_loading_already_shifted_away_cannot_be_deleted(pg, shifts):
+    # 4,000 L loaded into SRC, all of it shifted to DST: taking the loading back would empty SRC twice
+    pg.ok(f"update loading_vehicles set fill = '{{}}'::jsonb where plate = '{SRC}'")
+    lid = _admin(pg, f"select loading_add('{SRC}', '{_ch(('C1', 3000))}'::jsonb, 3000, 'boss', 'load', '')")
+    sid = _shift(pg, _ch(("C1", 3000)), _ch(("C1", 3000)))
+    admin = dict(user=ADMIN, email="boss@vriddhi.local")
+    assert "undo the shift first" in pg.fails(f"select loading_delete('{lid}')", **admin)
+    assert _fill(pg, DST) == {"C1": 3000}                                                    # nothing moved
+    _admin(pg, f"select loading_shift_delete('{sid}')")                                      # undo the shift, then it can go
+    _admin(pg, f"select loading_delete('{lid}')")
+    assert _fill(pg, SRC) == {"C1": 0}

@@ -1902,6 +1902,7 @@ function esc(s){ return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;"
    'load' events since its most recent 'dispatch'. So fills accumulate across
    many small loadings and only reset when the full tanker is sent for sale. */
 let LOG = [];        // [{id, ts, plate, kind:'load'|'dispatch', chambers:[{name,qty}], total, by, remark}]
+let SHIFTS_ERR = false;   // the last read of the shifts failed
 let SHIFTS = [];     // diesel shifted between tankers (admin): [{id, ts, from, to, fromCh:[{name,qty}], toCh:[{name,qty}], total, by, remark}]
 let CLOSES = [];     // [{date:'YYYY-MM-DD', ts}] End-Day closes, sorted by ts asc
 let ME = "";         // signed-in username (cloud mode)
@@ -1981,6 +1982,12 @@ const LocalBackend = {
   },
   remove(id){
     const all=lsLoad(), e=all.find(x=>x.id===id);
+    // diesel already shifted out of this tanker since: the litres to take back aren't here any more
+    if(e && (e.kind||"load")==="load" && lsGet(SHS_KEY, []).some(x=>x.from===e.plate && x.ts>=e.ts)){
+      const v=lsVehicles().find(x=>x.plate===e.plate);
+      if((e.chambers||[]).some(c=>(+((v&&v.fill)||{})[c.name]||0) < (+c.qty||0)-0.005))
+        return Promise.reject(new Error("Some of this loading was shifted to another tanker — undo the shift first"));
+    }
     if(e){ const vs=lsVehicles(), v=vs.find(x=>x.plate===e.plate);
       if(v){ v.fill=v.fill||{};
         if((e.kind||"load")==="load"){ (e.chambers||[]).forEach(c=>{ v.fill[c.name]=Math.max(r2((+v.fill[c.name]||0)-(+c.qty||0)),0); }); v.total_loaded=Math.max(r2((+v.total_loaded||0)-e.total),0); }
@@ -2014,6 +2021,7 @@ const LocalBackend = {
     if(!s) return Promise.reject(new Error("Shift not found"));
     const vs=lsVehicles(), vf=vs.find(x=>x.plate===s.from), vt=vs.find(x=>x.plate===s.to);
     if(!vf || !vt) return Promise.reject(new Error("A tanker of this shift is gone"));
+    vf.fill=vf.fill||{}; vt.fill=vt.fill||{};
     const c=Lots.checkShift(vt, vf, s.toCh, s.fromCh);
     if(!c.ok) return Promise.reject(new Error(/holds only/.test(c.error) ? vt.plate+" no longer holds the shifted diesel (sent for sale or moved since) — delete the later records first" : c.error));
     s.toCh.forEach(x=>{ vt.fill[x.name]=Math.max(r2((+vt.fill[x.name]||0)-x.qty),0); });
@@ -2274,7 +2282,7 @@ function refresh(){
     if(!w.ok){ forceSignOut(); throw new Error("You were signed out by the admin — please sign in again"); }
     ROLE=w.role; ADMINS=+w.admins||0; applyRole();
     // (until the database has the shifts table the list is just empty)
-    return Promise.all([Backend.load(), Backend.loadVehicles(), Backend.loadCloses(), dests, sets, Backend.loadShifts().catch(()=>[])]);
+    return Promise.all([Backend.load(), Backend.loadVehicles(), Backend.loadCloses(), dests, sets, Backend.loadShifts().catch(e=>/does not exist|schema cache|Could not find|42P01|PGRST20/i.test((e&&e.message)||"") ? [] : null)]);
   }).then(r=>{
     SETTINGS_FALLBACK = r[4]==null;
     SETTINGS = Object.assign({}, DEFAULT_SETTINGS);
@@ -2286,7 +2294,8 @@ function refresh(){
       if(r[4].tag_over_l!=null && +r[4].tag_over_l>=0) TAGSET.over=+r[4].tag_over_l;
       TAGSET.auto = +r[4].tag_auto===1;
     }
-    LOG=r[0]; SHIFTS=r[5]||[]; applyVehicles(r[1]); CLOSES=(r[2]||[]).slice().sort((a,b)=>a.ts-b.ts);
+    SHIFTS_ERR = r[5]==null;                       // (null = the read failed: keep the list we had, and say so)
+    LOG=r[0]; if(!SHIFTS_ERR) SHIFTS=r[5]; applyVehicles(r[1]); CLOSES=(r[2]||[]).slice().sort((a,b)=>a.ts-b.ts);
     DESTS_FALLBACK = r[3]==null;
     DESTS = r[3]==null ? DEFAULT_DESTS.map(dNorm) : r[3];
     loadDiesel();   // each tanker's own diesel (home cards) — fetched after, never holds up the screen
@@ -2801,7 +2810,7 @@ function openDaySummary(){
   openSlip({ head:"Day summary", sub:lab+" · loaded "+fmt(day.totals.loaded)+" L · sold "+fmt(day.totals.sold)+" L",
     toggle: s.shifts.length ? { label:"Include the shifts between tankers ("+s.shifts.length+")", on:true } : null,
     note:()=>"By tanker-load: each load of the day followed to the sale it went out in — through any shift between tankers — with that sale's customer and its tagged invoice no(s); “Invoice to follow” where none is tagged yet"
-      +(tagsOk ? "" : " (the invoice tags couldn't be read just now)")+"."+(SUM_EXCLUDE.length ? " "+SUM_EXCLUDE.join(", ")+" is left out." : "")+" For our own records — not for customers.",
+      +(tagsOk ? "" : " (the invoice tags couldn't be read just now)")+(SHIFTS_ERR ? " ⚠ The shifts between tankers couldn't be read just now — refresh before relying on this." : "")+"."+(SUM_EXCLUDE.length ? " "+SUM_EXCLUDE.join(", ")+" is left out." : "")+" For our own records — not for customers.",
     name:"Day-summary-"+s.day.replace(/-/g,""),
     make:typed=>Backend.loadTags().then(tg=>Array.isArray(tg) ? tg : (tagsOk=false, null), ()=>(tagsOk=false, null)).then(tags=>{
       const withShifts=!s.shifts.length || typed.opt!==false;
@@ -4591,6 +4600,7 @@ function openSlip(o){
     if(!$("#slipView").querySelector("img")) $("#slipView").innerHTML="<span>Making the picture…</span>";
     o.make(typed).then(cs=>{
       if(job!==slipJob) return;
+      if(typeof o.note==="function") $("#slipNote").textContent=o.note(typed);   // (what making it found out, e.g. tags that couldn't be read)
       $("#slipView").innerHTML=""; cs.forEach(c=>{ const im=new Image(); im.alt=o.head; im.src=c.toDataURL("image/png"); $("#slipView").appendChild(im); });
       const go=(btn, files)=>{ btn.disabled=true;
         files().then(fs=>Slip.share(fs, o.head)).then(r=>{ if(r==="downloaded") toast("✓ Saved to downloads"); })
@@ -6916,6 +6926,7 @@ function subscribeRealtime(){
     .on("postgres_changes",{event:"*",schema:"public",table:"loading_destinations"},poke2)
     .on("postgres_changes",{event:"*",schema:"public",table:"loading_fuel_logs"},poke2)
     .on("postgres_changes",{event:"*",schema:"public",table:"loading_settings"},poke2)
+    .on("postgres_changes",{event:"*",schema:"public",table:"loading_shifts"},poke2)
     .on("postgres_changes",{event:"*",schema:"public",table:"loading_invoice_tags"},poke2)
     .on("postgres_changes",{event:"*",schema:"public",table:"loading_dest_links"},poke2)
     .on("postgres_changes",{event:"*",schema:"public",table:"loading_trip_checks"},poke2)
