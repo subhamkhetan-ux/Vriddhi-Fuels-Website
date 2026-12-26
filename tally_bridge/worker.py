@@ -6,7 +6,7 @@ import time
 import uuid
 
 from . import __version__
-from .tally import (SERIES, CompanyNotOpen, NotReadYet, NotSent, Rejected, TallyProblem, alterable, business_equal,
+from .tally import (CHUNK, SERIES, CompanyNotOpen, NotReadYet, NotSent, Rejected, TallyProblem, alterable, business_equal,
                     fuel_voucher, identity, object_data, series_of, text, voucher_date, yes)
 from .transport import CloudRejected, ConnectionProblem
 from .recovery import TallyStarting, TallyWaiting
@@ -62,7 +62,7 @@ class Worker:
         self.unread_tries = 0
         self.busy = busy or (lambda: False)  # True while someone is typing in Tally
         self.typing = {}  # work held back by typing -> since when
-        self.every = POLL_EVERY
+        self.every, self.polled = POLL_EVERY, 0
         self.cloud.instance = str(uuid.uuid4())
         self.last_pulse = 0
         self.config = {}
@@ -87,7 +87,7 @@ class Worker:
 
     def status(self, health, detail):
         """What Setup's Status button shows; the version tells an old worker's record apart."""
-        self.store.set("status", {"health": health, "at": self.clock(), "detail": detail, "version": __version__})
+        self.store.note("status", {"health": health, "at": self.clock(), "detail": detail, "version": __version__})
 
     def progress(self, detail):
         self.status("syncing", detail)
@@ -168,7 +168,7 @@ class Worker:
             same = next((g for g, i in current.items() if g not in optional and g in known
                          and not known[g]["deleted"] and i[2] == known[g]["alter_id"]), None)
             if same:
-                self.tally.probe(by_guid[same])
+                self.tally.probe(by_guid[same], self.store.object_payload(kind, same) or {})
         missing = self.read(kind, changed, by_guid, current)
         self.stage_gone(kind, gone | (optional & set(known)), known)
         self.waiting_for(kind, missing, by_guid)
@@ -183,15 +183,25 @@ class Worker:
         self.store.set("scan:" + kind, self.clock())
 
     def read(self, kind, changed, by_guid, current):
-        """Complete copies of these vouchers from Tally's Day Book, one read per date. Returns
-        those the Day Book did not return: they are read again later, and never hold up the rest
-        (a just-posted invoice can be listed by Tally minutes before its Day Book returns it)."""
+        """Complete copies of these vouchers from Tally's Day Book, a few at a time (each part is
+        kept at once, and leaves the person at the screen room). Returns those the Day Book did
+        not return: they are read again later, and never hold up the rest (a just-posted invoice
+        can be listed by Tally minutes before its Day Book returns it)."""
         if changed:
             self.progress(f"Reading {len(changed):,} new or altered voucher{'s' if len(changed) != 1 else ''} from Tally")
         by_date, missing = {}, []
         for i in changed:
             by_date.setdefault(voucher_date(by_guid[i[0]]), []).append(i)
-        for _, batch in sorted(by_date.items(), reverse=True):
+        parts = [part for _, part in sorted(by_date.items(), reverse=True)]
+        first = True
+        while parts:
+            batch = parts.pop(0)
+            if getattr(self.tally, "filters", None) is not False and len(batch) > CHUNK:
+                parts.insert(0, batch[CHUNK:])
+                batch = batch[:CHUNK]
+            if not first:
+                self.breathe()
+            first = False
             self.pulse()
             nodes = self.tally.details([by_guid[i[0]] for i in batch])
             got = {identity(n)[0] for n in nodes}
@@ -224,6 +234,14 @@ class Worker:
 
     def unread_due(self):
         return bool(self.unread) and self.clock() - self.unread_at >= min(300, UNREAD_EVERY * 2 ** self.unread_tries)
+
+    def breathe(self):
+        """Between the parts of a long read: a moment for the person at the screen, more if typing."""
+        self.rest(0.3)
+        for _ in range(20):
+            if not self.busy():
+                return
+            self.rest(0.5)
 
     def held(self, work, limit):
         """True while this piece of work should wait because someone is typing in Tally: a pause
@@ -275,6 +293,10 @@ class Worker:
         obj = object_data("Voucher", found)
         self.finish(job, "done", {"guid": obj["guid"], "alter_id": obj["alter_id"]})
         self.store.stage([obj])
+        # Tally's change counter moved by this voucher alone, now read: nothing to list for it.
+        # Any other change makes the counter differ, and the voucher list is read as usual.
+        if self.store.get("mark") == obj["alter_id"] - 1:
+            self.store.set("mark", obj["alter_id"])
 
     def seen_on(self, p):
         """The date Tally had this linked voucher on when last read, if its number is unchanged
@@ -409,8 +431,8 @@ class Worker:
         full = self.initial_scan or bootstrap or self.refresh_due()
         # Tally is asked every 15 seconds at most, later if it answers slowly or someone is
         # typing in it; the cloud queue is still checked every 5.
-        if full or self.clock() - self.store.get("polled", 0) >= self.every and not self.held("read", TYPING_READ):
-            self.store.set("polled", self.clock())
+        if full or self.clock() - self.polled >= self.every and not self.held("read", TYPING_READ):
+            self.polled = self.clock()
             self.tally_ready = False
             spent = getattr(self.tally, "spent", 0)
             if self.recovery:

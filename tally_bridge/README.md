@@ -117,7 +117,8 @@ Normal cadence: the cloud queue every 5 seconds; Tally every 15 seconds, with on
 
 **Staying out of the way.** Tally answers one request at a time and its screen waits meanwhile, so the bridge:
 
-- asks for just the vouchers it needs, with a filter on Tally's own Day Book (`Collection : Default : Add : Filter`), ten at a time. The first look after a start checks that this Tally honours the filter; if not, the Activity page says so and whole days are read as before 1.5.4. The whole Day Book is otherwise read only for 40 or more changed vouchers of one date, before altering a voucher (which starts from Tally's complete copy), or once in ten minutes for a voucher the filtered read lacks;
+- asks for just the vouchers it needs, with a filter on Tally's own Day Book (`Collection : Default : Add : Filter`), ten at a time, each part kept at once, with a moment (longer while someone is typing) between parts. The first look after a start reads one known voucher this way and compares it with the copy held: if this Tally ignores the filter or leaves amounts out, the Activity page says so and whole days are read as before 1.5.4. The whole Day Book is otherwise read only before altering a voucher (which starts from Tally's complete copy), or once in ten minutes for a voucher the filtered read lacks;
+- does not look at the voucher list after its own posting when Tally's counter shows nothing else changed;
 - waits for a two-second pause while someone is typing in Tally: at most 15 seconds before posting an app invoice, a minute before reading changes. Only the time of the last key or mouse input is read, never what was typed;
 - after a slow answer, asks proportionally later (watching takes about 3% of Tally's time, five minutes apart at most), and names any answer of 3 seconds or more on the Activity page.
 

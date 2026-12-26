@@ -180,6 +180,26 @@ def entries(v, *names):
     return next((found for name in names if (found := filled(v, name))), [])
 
 
+def lacking(held, v):
+    """Names of the fields a stored copy of this voucher holds and `v` does not."""
+    if not held:
+        return []
+    def fields(node, path=""):
+        for e in node:
+            name = path + e.tag.split("}")[-1]
+            if len(e):
+                yield from fields(e, name + "/")
+            elif (e.text or "").strip():
+                yield name, e.text.strip()
+    mine = set(fields(v))
+    return sorted({name for name, value in fields(parse(held).find("VOUCHER")) if (name, value) not in mine})
+
+
+def read_held(held):
+    """The fuel fields of a stored copy, read as they would be from Tally."""
+    return read_fuel(parse(held["xml"]).find("VOUCHER"))[0] if held.get("xml") else held.get("app_voucher")
+
+
 def complete(v):
     """A voucher with its ledger lines (a cancelled one has none), not just its header."""
     return yes(text(v, "ISCANCELLED")) or bool(entries(v, "LEDGERENTRIES.LIST", "ALLLEDGERENTRIES.LIST"))
@@ -519,15 +539,13 @@ def sanitize_report(raw):
 
 
 # Tally answers one request at a time and its screen waits meanwhile, so requests are kept small.
-CHUNK = 10          # vouchers asked for in one filtered Day Book read
-WHOLE_DAY = 40      # from this many vouchers of one date, the whole Day Book is the lighter read
+CHUNK = 10          # vouchers asked for at once (one filtered Day Book read)
 WHOLE_EVERY = 600   # seconds between whole Day Book reads for a voucher the filtered read lacks
 SLOW = 3            # an answer slower than this (seconds) is written to the Activity page
 
 
 class Tally:
     settle = 2  # seconds
-    breathe = 0.3  # seconds left to the person at the screen between the parts of a long read
 
     def __init__(self, transport, company, guid=None, clock=None, log=None):
         self.transport, self.company, self.guid = transport, company, guid
@@ -672,45 +690,47 @@ class Tally:
 
     def filtered(self, day, wanted):
         """Those of `wanted` {GUID: MasterID} the filtered Day Book returns complete."""
-        found, items = {}, list(wanted.items())
-        for n in range(0, len(items), CHUNK):
-            part = dict(items[n:n + CHUNK])
-            if n:
-                time.sleep(self.breathe)
-            try:
-                nodes = self.daybook_only(day, part.values())
-            except TallyProblem:
-                if self.filters is None:
-                    self.filters = False  # refused outright; once it has worked, it is just asked again later
-                break
-            if any(text(v, "GUID") not in part for v in nodes):
-                self.filters = False  # the filter was ignored: no lighter than the whole day
-            for v in nodes:
-                if text(v, "GUID") in part and complete(v):
-                    found[text(v, "GUID")] = v
-            if self.filters is False:
-                break
+        try:
+            nodes = self.daybook_only(day, wanted.values())
+        except TallyProblem:
+            if self.filters is None:
+                self.filters = False  # refused outright; once it has worked, it is just asked again later
+            return {}
+        if any(text(v, "GUID") not in wanted for v in nodes):
+            self.filters = False  # the filter was ignored: no lighter than the whole day
+        found = {text(v, "GUID"): v for v in nodes if text(v, "GUID") in wanted and complete(v)}
         if found and self.filters is None:
             self.filters = True
         return found
 
-    def probe(self, entry):
-        """Settle, with a voucher read before, whether the filter works in this Tally."""
-        if self.filters is None and not self.filtered(voucher_date(entry), {identity(entry)[0]: identity(entry)[1]}):
+    def probe(self, entry, held):
+        """Settle, with a voucher read before (`held`: its stored data, same version), whether this
+        Tally filters its Day Book and returns the same voucher that way."""
+        if self.filters is not None:
+            return
+        guid, master, _ = identity(entry)
+        v = self.filtered(voucher_date(entry), {guid: master}).get(guid)
+        if v is None:
             self.filters = False
+        else:
+            lost = lacking(held.get("xml"), v)
+            if lost:
+                self.log("Read by itself, " + describe(v) + " lacks: " + ", ".join(lost)[:200])
+            if any("LIST" in name or "PARTY" in name for name in lost) or read_fuel(v)[0] != read_held(held):
+                self.filters = False
         if self.filters is False:
             self.log("This Tally does not filter its Day Book: changed vouchers are read with the whole day, less often")
 
     def details(self, entries):
         """Complete vouchers for these metadata entries, asking Tally for just those. The whole
-        Day Book of a date is read only if this Tally does not filter it, for a long list, or
-        (rarely) to make sure of a voucher the filtered read lacks."""
+        Day Book of a date is read only if this Tally does not filter it or, rarely, to make sure
+        of a voucher the filtered read lacks."""
         found, days = {}, {}
         for e in entries:
             guid, master, _ = identity(e)
             days.setdefault(voucher_date(e), {})[guid] = master
         for day, wanted in sorted(days.items(), reverse=True):
-            if self.filters is not False and len(wanted) < WHOLE_DAY:
+            if self.filters is not False:
                 found.update(self.filtered(day, wanted))
                 if all(g in found for g in wanted):
                     continue
@@ -720,7 +740,13 @@ class Tally:
                     if self.clock() - self.whole_at < WHOLE_EVERY:
                         continue
                     self.whole_at = self.clock()
-            for v in self.daybook(day, day):
+            try:
+                nodes = self.daybook(day, day)
+            except TallyProblem as e:
+                # Tally busy at that moment: these are read again shortly, nothing is wrong with them.
+                self.log("Tally did not give its Day Book of " + day.strftime("%d-%b-%y") + ": " + str(e)[:150])
+                continue
+            for v in nodes:
                 if text(v, "GUID") in wanted:
                     found[text(v, "GUID")] = v
         if len(found) == sum(map(len, days.values())):

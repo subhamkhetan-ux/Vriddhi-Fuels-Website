@@ -1652,7 +1652,7 @@ def guids(vs):
 
 def test_changed_vouchers_are_asked_for_by_themselves_not_with_the_whole_day():
     server = DayServer(30); clock = [0.0]
-    tally = Tally(server, "Test Company", clock=lambda: clock[0]); tally.breathe = tally.settle = 0
+    tally = Tally(server, "Test Company", clock=lambda: clock[0]); tally.settle = 0
     got = tally.details(server.vouchers[:2])
     assert guids(got) == ["guid-0001", "guid-0002"] and server.asked == [2] and tally.filters is True
     q = server.filter
@@ -1661,9 +1661,6 @@ def test_changed_vouchers_are_asked_for_by_themselves_not_with_the_whole_day():
     report = q.find(".//TDLMESSAGE/REPORT")  # Tally's documented form
     assert report.attrib["NAME"] == "Day Book" and report.attrib["ISMODIFY"] == "Yes"
     assert "Collection : Default : Add : Filter : VFBridgeOnly" in [e.text for e in report.findall("LOCAL")]
-    # A longer list is read in short parts, so the screen is never held for long.
-    server.asked.clear()
-    assert len(tally.details(server.vouchers[:25])) == 25 and server.asked == [10, 10, 5]
     # One the Day Book does not return yet never costs a whole day at each try, only now and then.
     server.asked.clear(); server.hidden = {"guid-0003"}
     for _ in range(9):
@@ -1677,7 +1674,7 @@ def test_changed_vouchers_are_asked_for_by_themselves_not_with_the_whole_day():
 def test_a_tally_that_does_not_filter_still_reads_right(mode):
     server = DayServer(12, mode); logged = []
     tally = Tally(server, "Test Company", log=logged.append); tally.settle = 0
-    tally.probe(server.vouchers[0])
+    tally.probe(server.vouchers[0], object_data("Voucher", server.vouchers[0])["data"])
     assert tally.filters is False and "does not filter" in logged[0]
     server.asked.clear()
     assert guids(tally.details([server.vouchers[4]])) == ["guid-0005"] and server.asked == ["whole"]
@@ -1685,16 +1682,107 @@ def test_a_tally_that_does_not_filter_still_reads_right(mode):
 
 def test_one_bad_answer_does_not_switch_the_filter_off():
     server = DayServer(); tally = Tally(server, "Test Company"); tally.settle = 0
-    tally.probe(server.vouchers[0])
+    tally.probe(server.vouchers[0], object_data("Voucher", server.vouchers[0])["data"])
+    assert tally.filters is True
     server.mode = "refuses"
     assert tally.details([server.vouchers[1]]) == [] and tally.filters is True
     server.mode = "honours"
     assert len(tally.details([server.vouchers[1]])) == 1
 
 
-def test_a_day_with_many_changes_is_read_once_whole():
-    server = DayServer(45); tally = Tally(server, "Test Company")
-    assert len(tally.details(server.vouchers)) == 45 and server.asked == ["whole"]
+def scanning(store, server, **kw):
+    """A worker whose Tally is `server`, listing all its vouchers."""
+    tally = Tally(server, "Test Company", "test-company-guid", log=kw.get("log")); tally.settle = 0
+    tally.metadata = lambda *a, **k: server.vouchers
+    w = Worker(FakeCloud(), tally, store, **kw); w.sleep = lambda s: None
+    return w
+
+
+def test_a_day_book_refused_once_never_flags_a_posted_invoice(store):
+    from tally_bridge.tally import NotReadYet
+    server = DayServer(3); logged = []
+    tally = Tally(server, "Test Company", log=logged.append); tally.settle = 0; tally.filters = False
+    good = server.post
+    server.post = lambda xml: b"<R><LINEERROR>busy</LINEERROR></R>" if "REPORTNAME" in xml else good(xml)
+    with pytest.raises(NotReadYet):  # tried again by itself, not "Needs review"
+        tally.lookup(dict(PAYLOAD, guid="guid-0002", number="2"))
+    assert "busy" in logged[0]
+    server.post = good
+    assert identity(tally.lookup(dict(PAYLOAD, guid="guid-0002", number="2")))[0] == "guid-0002"
+
+
+def test_a_long_list_is_read_in_short_parts_each_kept_at_once(store):
+    server = DayServer(25)
+    w = scanning(store, server)
+    rests = []; w.sleep = rests.append
+    kept = []; stage = store.stage
+    store.stage = lambda objects: (kept.append(len(objects)), stage(objects))
+    w.scan("Voucher")
+    assert [n for n in server.asked if n != "company"] == [10, 10, 5] and kept == [10, 10, 5] and rests == [0.3, 0.3]
+    store2_known = store.known("Voucher")
+    assert len(store2_known) == 25 and not w.unread
+
+
+def test_a_tally_that_ignores_the_filter_reads_a_long_list_with_whole_days(store):
+    server = DayServer(25, "ignores")
+    w = scanning(store, server); w.scan("Voucher")
+    assert len(store.known("Voucher")) == 25 and [n for n in server.asked if n != "company"] == [10, "whole"]
+
+
+@pytest.mark.parametrize("name,trusted", [("NARRATION", True), ("LEDGERENTRIES.LIST/AMOUNT", False)])
+def test_a_filtered_read_is_trusted_only_if_it_matches_the_copy_held(store, name, trusted):
+    from tally_bridge.tally import tag
+    logged = []
+    class Partial(DayServer):
+        """Tally's filtered export leaves out `name`."""
+        def post(self, xml):
+            import xml.etree.ElementTree as ET
+            out = super().post(xml)
+            if parse(xml).findtext(".//ID") != "Day Book": return out
+            root = ET.fromstring(out)
+            for v in root.iter("VOUCHER"):
+                at, field = ([v], name) if "/" not in name else (v.findall(name.split("/")[0])[1:] or v.findall(name.split("/")[0]), name.split("/")[1])
+                for e in at:
+                    for f in e.findall(field): e.remove(f)
+            return ET.tostring(root)
+    server = Partial(2)
+    for v in server.vouchers: tag(v, "NARRATION", "note")
+    store.stage([object_data("Voucher", v) for v in server.vouchers])
+    w = scanning(store, server, log=logged.append)
+    w.scan("Voucher")
+    assert w.tally.filters is trusted and name in logged[0]
+
+
+def test_an_invoice_just_posted_needs_no_new_look_at_the_list(store):
+    looked = []
+    class T(FakeTally):
+        mark = 11
+        def voucher_mark(self): return self.mark
+        def metadata(self, kind, after, since=None): looked.append(self.mark); return [self.found] if self.found is not None else []
+        def import_voucher(self, p, existing=None): super().import_voucher(p, existing); self.mark = self.other  # posted as AlterID 12
+    class C(FakeCloud):
+        jobs = [job()]
+        def rpc(self, name, **args):
+            r = super().rpc(name, **args)
+            return (self.jobs.pop() if self.jobs else None) if name == "tally_bridge_claim" else r
+    for other, looks in ((12, 1), (13, 2)):  # only ours, or someone else's voucher too
+        looked.clear(); clock = [1792411200.0]; C.jobs = [job()]
+        store.reset_snapshot(); store.db.execute("delete from writes"); store.db.execute("delete from meta where key='mark'")
+        t = T(); t.other = other
+        w = Worker(C(), t, store, clock=lambda: clock[0])
+        w.step(); clock[0] += 20; w.step()
+        assert len(looked) == looks and t.imports == 1
+
+
+def test_journal_lookups_use_their_indexes_and_status_writes_stay_light(store):
+    store.stage([object_data("Voucher", voucher())])
+    def plan(sql, *args): return " ".join(r[3] for r in store.db.execute("explain query plan " + sql, args))
+    assert "COVERING INDEX objects_live" in plan("select count(*) from objects where kind=? and deleted=0", "Voucher")
+    assert "objects_day" in plan("select guid from objects where kind=? and deleted=0 and replace(json_extract(data,'$.date'),'-','')>=?", "Voucher", "20261019")
+    assert store.dated_from("Voucher", "20261019") == [ID] and store.dated_from("Voucher", "20261020") == []
+    store.note("status", {"health": "online"})
+    assert store.get("status") == {"health": "online"}
+    assert store.db.execute("pragma synchronous").fetchone()[0] == 2  # postings still wait for the disk
 
 
 def test_an_alteration_starts_from_the_whole_day_books_copy():
@@ -1797,3 +1885,108 @@ def test_an_optional_voucher_is_never_read(store):
 def test_typing_is_noticed_only_in_tally():
     from tally_bridge.windows import typing_in_tally
     assert typing_in_tally() is False  # no Tally runs here
+
+
+@pytest.mark.parametrize("mode", ["honours", "ignores", "refuses"])
+def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
+    """Random office days: vouchers made, edited, deleted, re-dated, made optional and posted from
+    the app, while people type, the Day Book lags, answers are lost or refused and the bridge
+    restarts. In the end its copy is Tally's, and each app invoice was posted once."""
+    import datetime as dt
+    import random
+    import re
+    import xml.etree.ElementTree as ET
+    from tally_bridge.tally import tag
+
+    class Office(DayServer):
+        def __init__(self, rng):
+            super().__init__(6, mode)
+            self.rng, self.top, self.posts, self.lag, self.calm = rng, 6, [], {}, False
+            self.lost = set()  # app invoices whose posting never reached Tally
+            for v in self.vouchers: v.find("DATE").text = "20261019"
+        def touch(self, v):
+            self.top += 1; v.find("ALTERID").text = str(self.top)
+        def make(self, number, posted=None):
+            v = copy.deepcopy(posted) if posted is not None else voucher(dict(PAYLOAD, number=number))
+            for k, value in (("GUID", "guid-" + number), ("MASTERID", str(1000 + self.top)), ("ALTERID", "0"), ("DATE", "20261019")):
+                for e in v.findall(k): v.remove(e)
+                tag(v, k, value)
+            self.touch(v); self.vouchers.append(v)
+            self.lag["guid-" + number] = self.rng.choice([0, 0, 1, 5])
+        def post(self, xml):
+            q = parse(xml)
+            if not self.calm and self.rng.random() < .06:
+                if q.findtext(".//TALLYREQUEST") == "Import Data": self.lost.add(q.findtext(".//VOUCHERNUMBER"))
+                raise ConnectionProblem("no answer")
+            if q.findtext(".//TALLYREQUEST") == "Import Data":
+                number = q.findtext(".//VOUCHERNUMBER"); self.posts.append(number); self.make(number, q.find(".//VOUCHER"))
+                if not self.calm and self.rng.random() < .2: raise ConnectionProblem("posted, answer lost")
+                return b"<RESPONSE><CREATED>1</CREATED></RESPONSE>"
+            kind = q.findtext(".//COLLECTION/TYPE")
+            if kind == "Company":
+                return b'<E><COLLECTION><COMPANY NAME="Test Company"><GUID>test-company-guid</GUID><ALTVCHID>%d</ALTVCHID></COMPANY></COLLECTION></E>' % self.top
+            if kind == "Voucher":
+                since, f = q.findtext(".//SVFROMDATE"), q.findtext(".//SYSTEM")
+                one, by = re.search(r'\$VoucherNumber = "([^"]+)"', f), re.findall(r'\$GUID = "([^"]+)"', f)
+                vs = [v for v in self.vouchers if v.findtext("DATE") >= since and (not (one or by) or one and v.findtext("VOUCHERNUMBER") == one[1] or v.findtext("GUID") in by)]
+                return b"<E><COLLECTION>" + b"".join(ET.tostring(v) for v in vs) + b"</COLLECTION></E>"
+            if kind:
+                return ("<E><COLLECTION>" + "".join('<%s NAME="%s"/>' % (kind.upper(), n.replace("&", "&amp;")) for n in re.findall(r'"([^"]+)"', q.findtext(".//SYSTEM"))) + "</COLLECTION></E>").encode()
+            if not self.calm and self.rng.random() < .05: return b"<R><LINEERROR>busy</LINEERROR></R>"
+            day = q.findtext(".//SVFROMDATE"); self.hidden = {v.findtext("GUID") for v in self.vouchers if v.findtext("DATE") != day or v.findtext("ISOPTIONAL") == "Yes"}
+            for g, n in self.lag.items():
+                if n: self.hidden.add(g); self.lag[g] = n - 1
+            return super().post(xml)
+
+    class Desk(FakeCloud):
+        """The web app's queue: a job not finished is offered again, for recovery only once written."""
+        def __init__(self): super().__init__(); self.jobs = {}
+        def add(self, number): self.jobs[number] = dict(state="pending", started=False)
+        def rpc(self, name, **a):
+            super().rpc(name, **a)
+            if name == "tally_bridge_heartbeat": return dict(ready=True)
+            if name == "tally_bridge_claim":
+                for n, j in self.jobs.items():
+                    if j["state"] == "pending":
+                        return dict(job(dict(PAYLOAD, id="app-" + n, number=n)), id="job-" + n, recover_only=j["started"], attempts=1)
+            if name == "tally_bridge_begin_write": self.jobs[a["p_job"][4:]]["started"] = True
+            if name == "tally_bridge_finish":
+                j = self.jobs[a["p_job"][4:]]
+                if a["p_state"] in ("done", "conflict"): j["state"] = a["p_state"]
+                elif a["p_result"].get("not_written"): j["started"] = False  # back in the queue, as in tally-bridge.sql
+
+    for seed in range(5):
+        rng = random.Random(seed); office, desk = Office(rng), Desk()
+        clock = [dt.datetime(2026, 10, 19, 9).timestamp()]
+        path = tmp_path / f"{seed}.sqlite3"; db = Store(path)
+        def start():
+            tally = Tally(office, "Test Company", "test-company-guid", clock=lambda: clock[0]); tally.settle = 0
+            w = Worker(desk, tally, db, clock=lambda: clock[0], busy=lambda: not office.calm and rng.random() < .5)
+            w.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+            return w
+        w, made = start(), 0
+        def step():
+            try: w.step()
+            except (ConnectionProblem, TallyProblem): w.tally_ready = True
+            clock[0] += 5.5
+        for _ in range(120):
+            act = rng.random(); v = rng.choice(office.vouchers)
+            if act < .15: made += 1; office.make(f"T{made}")
+            elif act < .25: made += 1; desk.add(f"A{made}")
+            elif act < .32 and v.findtext("VOUCHERNUMBER") not in desk.jobs: tag(v, "NARRATION", "edited"); office.touch(v)
+            elif act < .35 and v.findtext("VOUCHERNUMBER") not in desk.jobs and len(office.vouchers) > 2:
+                office.vouchers.remove(v); office.top += 1
+            elif act < .37 and v.findtext("VOUCHERNUMBER") not in desk.jobs: v.find("DATE").text = "20261018"; office.touch(v)
+            elif act < .39 and v.findtext("VOUCHERNUMBER") not in desk.jobs and v.find("ISOPTIONAL") is None: tag(v, "ISOPTIONAL", "Yes"); office.touch(v)
+            elif act < .41: db.close(); db = Store(path); w = start()
+            step()
+        office.calm = True
+        for _ in range(250): step()
+        truth = {v.findtext("GUID"): int(v.findtext("ALTERID")) for v in office.vouchers if v.findtext("ISOPTIONAL") != "Yes"}
+        held = {g: k["alter_id"] for g, k in db.known("Voucher").items() if not k["deleted"]}
+        assert held == truth, (mode, seed)
+        # Each app invoice is in Tally once; one that may or may not have arrived is never sent again.
+        assert sorted(office.posts + list(office.lost)) == sorted(desk.jobs), (mode, seed)
+        assert {n for n, j in desk.jobs.items() if j["state"] != "done"} == office.lost, (mode, seed)
+        assert {desk.jobs[n]["state"] for n in office.lost} <= {"conflict"} and not w.unread and not db.pending(), (mode, seed)
+        db.close()

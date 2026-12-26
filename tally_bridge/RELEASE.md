@@ -3,6 +3,10 @@ Version **1.5.4** stops the bridge slowing Tally down:
 - **Only the vouchers needed, not the whole day.** Tally's screen waits while it answers the bridge. For every voucher saved in Tally, and up to 16 times for one invoice posted from the app, the bridge had Tally export its whole Day Book of the day. It now asks for just those vouchers, using Tally's own Day Book filter. If a Tally does not support that, the Activity page says so and the bridge reads whole days, less often.
 - **It waits while you type.** While someone is typing in Tally, reading and posting wait for a two-second pause: 15 seconds at most for an app invoice, a minute for changes made in Tally.
 - **Fewer questions.** One small question every 15 seconds instead of two every 10. Editing an invoice from the app no longer searches the whole year's vouchers.
+- **No long freeze after a break.** When many vouchers are new (the bridge was off for the day), they are read ten at a time with pauses, not in one go.
+- **Checked before it is trusted.** The first small read is compared with the copy the bridge already holds; if anything that matters differs, it keeps reading whole days.
+- **No false "Needs review".** A posted invoice whose read-back Tally refused once (busy at that moment) is read again shortly instead of being flagged.
+- **Lighter on the PC's disk**, which Tally shares.
 - **It backs off by itself.** If Tally answers slowly, the bridge asks less often, and the Activity page names every answer that took 3 seconds or more.
 - Includes 1.5.3, which was never published (below). No SQL change. Open the app and choose **Update now**.
 
