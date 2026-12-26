@@ -64,7 +64,7 @@ test('no round-off where none is needed', () => {
 });
 
 test('litres a hundredth short are completed and said so; the round-off is never added', () => {
-  const r = one(['26/12/2026', S, 'Diesel', 'A', 27.79, 100.74, 2800]);
+  const r = one(['26/12/2026', S, 'Diesel', 'OD16L4158', 27.79, 100.74, 2800]);
   assert.deepEqual([r.error, r.pick, r.qty, r.rate, r.itemAmt, r.roff, r.partyAmt], ['', true, 27.8, 100.74, 2800.57, -0.57, 2800]);
   assert.match(r.warnings[0], /Litres 27\.79 → 27\.8: 27\.79 L is only ₹2,799\.56/);
   const bad = one(['26/12/2026', S, 'Diesel', 'A', 19.8, 100.74, 2000]);
@@ -109,8 +109,8 @@ test('numbers, products and customers are read as people type them, never guesse
 
 test('a sheet uploaded twice is noticed, but real repeats are kept', () => {
   const row = v => ['26/12/2026', S, 'Diesel', v, 27.8, 100.74, 2800];
-  const vouchers = [{ seriesKey: 'hsd', number: '5001', dateISO: '2026-12-26', party: S, vehicle: 'OD 1', partyAmt: 2800 }];
-  const r = check([row('OD1'), row('OD1'), row('OD2')], { vouchers }).rows;
+  const vouchers = [{ seriesKey: 'hsd', number: '5001', dateISO: '2026-12-26', party: S, vehicle: 'OD 16 L 4158', partyAmt: 2800 }];
+  const r = check([row('OD16L4158'), row('OD16L4158'), row('OD16L4159')], { vouchers }).rows;
   assert.deepEqual(r.map(x => [!!x.already, x.pick]), [[true, false], [false, true], [false, true]]);
   assert.match(r[1].warnings[0], /as row 2/);
 });
@@ -199,8 +199,17 @@ test('a damaged date cell between two dates never changes a bill’s day', () =>
   // the locked formulas never name an open cell directly: dragging one away would change them
   for (const customer of [S, '']) {
     const xml = JSON.stringify(B.templateParts({ customers: CUSTOMERS, customer, date: '2026-12-24', rate: 100.74 }));
-    const open = customer ? 'A-D' : 'A-F', locked = [...xml.matchAll(/<c r=\\?"([A-P])[23]\\?"[^>]*><f[^>]*>([^<]+)/g)].filter(m => !new RegExp('[' + open + ']').test(m[1]));
+    const open = customer ? 'A-D' : 'A-F', locked = [...xml.matchAll(/<c r=\\?"([A-Q])[23]\\?"[^>]*><f[^>]*>([^<]+)/g)].filter(m => !new RegExp('[' + open + ']').test(m[1]));
     assert.ok(locked.length >= 9, String(locked.length));
     for (const [, column, f] of locked) assert.ok(!new RegExp('(^|[^A-Z$])\\$?[' + open + ']\\$?[2-9](?!\\d)').test(f), column + ': ' + f);
   }
+});
+
+test('a vehicle number that cannot exist is pointed out with the reason, but still saved', () => {
+  for (const v of ['OD16L4158', 'od 16-l-4158', 'OD19AD1086', 'OR23F4595', 'CG13LA2415', 'MH12ABC1234', 'OD166149', '22BH1234AA', 'DL1LX1234', '', null]) assert.equal(B.vehicleProblem(v), '', String(v));
+  const wrong = { OS16B4928: 'First 2 letters are not a state', 10602: 'First 2 letters are not a state', OD6L4174: 'Write 2 digits after OD', OD36A1234: 'There is no OD36',
+    OD16L414: 'Must end in 4 digits', OD1234: 'Too short', OD233P4272: 'Too many digits after OD', OD23N97672: 'Too many digits at the end', OD16ABCD1234: 'Too many letters', OD16O1234: 'Wrong letter in the middle' };
+  for (const v in wrong) assert.equal(B.vehicleProblem(v), wrong[v], v);
+  const r = one(['26/12/2026', S, 'Diesel', 'OD23N97672', null, 100.74, 2800]);
+  assert.deepEqual([r.error, r.pick, r.warnings], ['', true, ['Vehicle OD23N97672: Too many digits at the end']]);
 });

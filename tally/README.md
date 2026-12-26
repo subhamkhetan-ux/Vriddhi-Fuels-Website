@@ -330,6 +330,10 @@ invoices from one sheet, for customers with many bills a day.
   was corrected in Tally that day is not ticked. Old dates, a changed rate, a
   previous day that was never uploaded and a customer missing from the Master
   import are pointed out.
+- **Vehicle numbers.** One that cannot be an Indian registration number (state,
+  2-digit district with 01 to 35 for Odisha, up to 3 letters without I and O, 4
+  digits; BH series too) turns red in the template with the reason beside it, and
+  is pointed out in the app. It can still be saved.
 - Up to 200 invoices at a time. Cloud mode: re-run `supabase/tally-schema.sql`,
   then `supabase/tally-bridge.sql`, once.
 
