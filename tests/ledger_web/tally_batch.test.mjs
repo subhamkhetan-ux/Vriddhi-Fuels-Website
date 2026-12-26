@@ -115,12 +115,44 @@ test('a sheet uploaded twice is noticed, but real repeats are kept', () => {
   assert.match(r[1].warnings[0], /as row 2/);
 });
 
-test('an earlier day’s rows left in the sheet are pointed out', () => {
-  const vouchers = [{ seriesKey: 'hsd', number: '5001', dateISO: '2026-12-25', party: S, vehicle: 'OD1', partyAmt: 2800 }, { seriesKey: 'hsd', number: '5002', dateISO: '2026-12-25', party: S, vehicle: '', partyAmt: 2800 }];
-  const row = (v, amt) => ['26/12/2026', S, 'Diesel', v, null, 100.74, amt];
-  const r = check([row('OD1', 2800), row('OD1', 3000), row('', 2800)], { vouchers }).rows;
-  assert.deepEqual(r.map(x => [x.repeat, x.pick]), [['2026-12-25', true], [undefined, true], [undefined, true]]);
-  assert.match(r[0].warnings.join(), /Same vehicle and amount as #5001 of 25\/12\/2026/);
+test('the staff’s growing sheet: one day is billed, dates and prices carry down, older days are ignored', () => {
+  const head = ['Date', 'Vehicle', 'Amount', 'RSP', 'Quantity', 'Purpose'];
+  const sheet = B.readSheet([head, [46380, 'OD1', 2700, 92.74, 29.1136], [null, 'OD2', 2500], [46381, 'OD1', 3000, 100.74, 29.7796], ['', 'OD3', 2800], ['', '', null, 100.74, 0], [46382, 'OD1', 3000]]);
+  assert.deepEqual(sheet.rows.map(r => [r.date, r.rate]), [['2026-12-24', 92.74], ['2026-12-24', 92.74], ['2026-12-25', 100.74], ['2026-12-25', 100.74], ['2026-12-26', 100.74]]);
+  assert.deepEqual(B.days(sheet), [{ date: '2026-12-26', count: 1 }, { date: '2026-12-25', count: 2 }, { date: '2026-12-24', count: 2 }]);
+  const day = B.dayOf(sheet, '2026-12-25', '2026-12-26');
+  assert.deepEqual(day.rows.map(r => r.line), [4, 5]);
+  const r = check([], { sheet: day, party: S }).rows;
+  assert.deepEqual(r.map(x => [x.error, x.vehicle, x.qty, x.partyAmt, x.roff]), [['', 'OD1', 29.78, 3000, -0.04], ['', 'OD3', 27.8, 2800, -0.57]]);
+});
+
+test('a mistyped date further down is an error, never quietly ignored', () => {
+  const head = ['Date', 'Vehicle', 'Amount', 'RSP'];
+  const at = (...dates) => B.dayOf(B.readSheet([head, ...dates.map((d, i) => [d, 'OD' + i, 2800, 100.74])]), '2026-12-25', '2026-12-26');
+  const errors = s => check([], { sheet: s, party: S }).rows.map(r => r.error).filter(Boolean);
+  assert.match(errors(at('24/12/2026', '25/12/2026', '26/11/2026')).join(), /goes back to 26\/11\/2026/);
+  assert.match(errors(at('24/12/2026', '25/12/2026', '26/12/2027')).join(), /in the future/);
+  assert.match(errors(at('24/12/2026', '25/12/2026', '26-Dxc')).join(), /could not be read/);
+  assert.deepEqual(errors(at('junk', '24/12/2026', '25/12/2026')), []);              // an old day's mistake is not today's
+  assert.deepEqual(errors(at('26/12/2026', '25/12/2026', '24/12/2026')), []);        // a list kept newest first
+});
+
+test('a bill corrected in Tally is not made again by a second upload of the day', () => {
+  const v = (number, vehicle, partyAmt) => ({ seriesKey: 'hsd', number, dateISO: '2026-12-26', party: S, vehicle, partyAmt });
+  const row = (veh, amt) => ['26/12/2026', S, 'Diesel', veh, null, 100.74, amt];
+  const r = check([row('OD1', 2800), row('OD2', 3000), row('OD2', 2000), row('OD3', 2500), row('OD4', 2600)],
+    { vouchers: [v('5001', 'OD1', 2900), v('5002', 'OD2', 3000), v('5003', '', 2500)] }).rows;
+  assert.deepEqual(r.map(x => x.pick), [false, false, true, false, true]);  // OD2's second bill and OD4 are new
+  assert.match(r[0].warnings[0], /Has bill #5001 of ₹2,900\.00 that day/);
+  assert.match(r[3].warnings[0], /#5003 of ₹2,500\.00 that day \(no vehicle\)/);
+});
+
+test('an earlier day’s rows under a changed date are pointed out', () => {
+  const vouchers = [{ seriesKey: 'hsd', number: '5001', dateISO: '2026-12-25', party: S, vehicle: 'OD1', partyAmt: 2800 }];
+  const row = (d, v, amt) => [d, S, 'Diesel', v, null, 100.74, amt];
+  const run = rows => check([], { vouchers, sheet: B.dayOf(B.readSheet([HEAD, ...rows]), '2026-12-26', '2026-12-26') }).rows.map(r => r.repeat);
+  assert.deepEqual(run([row('26/12/2026', 'OD1', 2800), row('26/12/2026', 'OD1', 3000)]), ['2026-12-25', undefined]);
+  assert.deepEqual(run([row('25/12/2026', 'OD1', 2800), row('26/12/2026', 'OD1', 2800)]), [undefined]);  // the old day is still there: a daily customer
   assert.match(one(['26/12/2026', S, '', 'A', 1, 101.5, null]).warnings.join(), /Rate ₹101\.50; the last was ₹100\.74/);
 });
 
@@ -143,12 +175,15 @@ test('other sheets work by their headings; totals and unused rows are not invoic
 });
 
 test('the template opens in Excel’s own format and reads back as filled', () => {
-  const file = D.zip(B.templateParts({ customers: CUSTOMERS, customer: S, date: '2026-12-26', rate: 100.74 }));
-  const book = X.read(file, { type: 'array', raw: true }), ws = book.Sheets.Invoices;
+  const book = X.read(D.zip(B.templateParts({ customers: CUSTOMERS, customer: S, date: '2026-12-26', rate: 100.74 })), { type: 'array', raw: true }), ws = book.Sheets.Invoices;
   assert.deepEqual(book.SheetNames, ['Invoices', 'How to fill', 'Lists']);
   const read = () => B.readSheet(X.utils.sheet_to_json(ws, { header: 1, raw: true, blankrows: true, defval: null }));
-  assert.equal(read().rows.length, 0);  // nothing filled yet: no invoices
-  X.utils.sheet_add_aoa(ws, [['OD23A3710', 27.8, 2800]], { origin: 'E2' });
-  const r = check([], {}).rows.concat(B.check({ sheet: read(), party: '', date: '', names: {}, today: '2026-12-26', customers: CUSTOMERS, hasMaster: () => true, vouchers: [], rate: () => ({ rate: 1 }) }).rows);
-  assert.deepEqual([r.length, r[0].error, r[0].party, r[0].dateISO, r[0].roff], [1, '', S, '2026-12-26', -0.57]);
+  assert.deepEqual([read().rows.length, read().full], [0, false]);  // nothing filled yet: no invoices
+  X.utils.sheet_add_aoa(ws, [['OD23A3710', 2800]], { origin: 'B2' });
+  X.utils.sheet_add_aoa(ws, [['OD5', 2000]], { origin: 'B5' });
+  // the customer comes from the file, whatever is chosen on the screen
+  const r = B.check({ sheet: read(), party: 'Demo & Sons', date: '', names: {}, today: '2026-12-26', customers: CUSTOMERS, hasMaster: () => true, vouchers: [], rate: () => ({ rate: 1 }) }).rows;
+  assert.deepEqual(r.map(x => [x.error, x.party, x.dateISO, x.rate, x.qty, x.roff]), [['', S, '2026-12-26', 100.74, 27.8, -0.57], ['', S, '2026-12-26', 100.74, 19.86, -0.7]]);
+  X.utils.sheet_add_aoa(ws, [['OD9', 2000]], { origin: 'B5900' });
+  assert.equal(read().full, true);
 });

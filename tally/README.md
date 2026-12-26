@@ -287,17 +287,20 @@ exports from its Day Book — made in the app by [`daybook.js`](./daybook.js):
 **Invoices from Excel** (home, under *Records & imports*) makes many new
 invoices from one sheet, for customers with many bills a day.
 
-1. Pick the customer and date and **Download template**: one row is one
-   invoice, with the date, customer, product and rate filled in. Type the
-   vehicle, litres and bill amount in the **yellow cells**; everything else is
-   locked (no password: *Review → Unprotect Sheet*), and Excel refuses a future
-   date or text in a number cell. For *Several customers* the date, customer,
-   product and rate of every row are open too. The same file can be used every day: clear
-   those three columns and change the date (and the rate, if it changed) in the
-   first row; the rows below follow it.
-2. **Choose Excel file.** Every invoice is shown with the number it will get;
-   nothing is saved yet. A sheet of your own works if its headings are similar
-   (Date, Customer, Vehicle, Litres, Rate, Amount).
+1. Once per customer: pick it and **Download template**. It is laid out like the
+   staff's own sheets (Date, Vehicle, Amount, RSP, Quantity) and keeps growing:
+   nobody clears old days. They type **Vehicle** and **Amount** in the next empty
+   row, the **Date** in the first bill of a new day and the **RSP** where the
+   price changes; the rows below follow. The rest is locked (no password:
+   *Review → Unprotect Sheet*), and Excel refuses a future or earlier date and
+   text in a number cell. *Bills* and *Day total* are there to compare with the
+   slips. A file holds 6,000 bills. For *Several customers* every row has its own
+   customer, product and rate.
+2. **Choose Excel file.** One day is billed at a time (**Bills of**): yesterday
+   if it still has bills not in the app, else the last day. Older days are
+   ignored; correct a bill already uploaded in Tally, not in the sheet. Every
+   invoice is shown with the number it will get; nothing is saved yet. Other
+   sheets work if their headings are similar (Date, Vehicle, Litres, RSP, Amount).
 3. **Save.** The invoices are saved together and, with the bridge on, posted
    to Tally in that order; the screen shows how many are confirmed.
 
@@ -318,12 +321,13 @@ invoices from one sheet, for customers with many bills a day.
   - *Litres only*: whole litres are billed as they are (30 L = 3022.20).
     Otherwise paise are dropped, unless the customer's latest such invoice kept
     them. Typing the exact amount as Bill amount keeps them too.
-  The template's grey columns show the same result while typing.
+  The template's grey columns show the same result while typing (from the amount).
 - **Checks.** Rows that look already entered (same customer, product, date,
   vehicle and amount) are not ticked. Unknown customers are asked for once. Future dates, another financial
-  year and unreadable figures are errors; old dates, an unusual rate rows with the same
-  vehicle and amount as an earlier day (left in the sheet?) and a
-  customer missing from the Master import are pointed out.
+  year, a date going back and unreadable figures are errors. A truck whose bill
+  was corrected in Tally that day is not ticked. Old dates, a changed rate, a
+  previous day that was never uploaded and a customer missing from the Master
+  import are pointed out.
 - Up to 200 invoices at a time. Cloud mode: re-run `supabase/tally-schema.sql`,
   then `supabase/tally-bridge.sql`, once.
 

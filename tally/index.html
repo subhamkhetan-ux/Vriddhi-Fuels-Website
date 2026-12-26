@@ -610,14 +610,14 @@ details.sl-head summary{cursor:pointer;font-size:14px;font-weight:650}
   <div id="btStart">
     <div class="card">
       <h2 class="cardtitle">1 · Get the template</h2>
-      <div class="hint" style="margin-top:2px">One row is one invoice. Type only in its yellow cells: the vehicle and the bill amount. The rest is filled in and locked. Use the same file every day.</div>
+      <div class="hint" style="margin-top:2px">One row is one invoice. Download it once per customer and keep adding to the same file every day. Staff type the vehicle and amount in the yellow cells; the rest is locked.</div>
       <div class="frow">
         <div class="field">
           <label for="btCustomer">Customer</label>
           <select id="btCustomer"></select>
         </div>
         <div class="field">
-          <label for="btDate">Date</label>
+          <label for="btDate">First date</label>
           <input type="date" id="btDate">
         </div>
       </div>
@@ -625,7 +625,7 @@ details.sl-head summary{cursor:pointer;font-size:14px;font-weight:650}
     </div>
     <div class="card">
       <h2 class="cardtitle">2 · Upload the filled sheet</h2>
-      <div class="hint" id="btFileHint" style="margin-top:2px">Nothing is saved yet: you see every invoice with its number first. Rows without a customer or date use the ones above. Your own sheet works too if its headings are similar.</div>
+      <div class="hint" id="btFileHint" style="margin-top:2px">One day is billed at a time; older days in the file are ignored. Nothing is saved yet: you see every invoice with its number first. Your own sheet works too if its headings are similar.</div>
       <button class="btn primary" id="btFile">Choose Excel file</button>
       <input type="file" id="btInput" accept=".xlsx,.xls,.xlsm,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" hidden>
       <div class="hint bt-error" id="btError" role="alert" hidden></div>
@@ -4319,7 +4319,7 @@ $("btnBack").onclick = function(){
 $("btnSettings").onclick = function(){ show("settings"); };
 
 /* ---------- invoices from an Excel sheet (batch.js) ---------- */
-var batch = { sheet: null, file: "", names: {}, picks: {}, result: null, plan: null, id: "", saved: null, saving: false };
+var batch = { sheet: null, file: "", day: "", names: {}, picks: {}, result: null, plan: null, id: "", saved: null, saving: false };
 var LS_BATCH = "vf_tally_batch_customer";   // the customer the last template was made for
 
 function newId(){
@@ -4363,7 +4363,7 @@ $("btCustomer").onchange = function(){ try { localStorage.setItem(LS_BATCH, this
 $("btTemplate").onclick = function(){
   var customer = $("btCustomer").value, day = $("btDate").value || todayISO();
   var file = VFDayBook.zip(VFBatch.templateParts({ customers: state.parties, customer: customer, date: day,
-    rate: customer ? batchRate(customer, "hsd", day).rate : null, habit: customer ? batchHabit(customer) : "" }));
+    rate: customer ? batchRate(customer, "hsd", day).rate : null }));
   var name = "Invoices " + (customer ? customer.replace(/[^A-Za-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40) + " " : "") + VFSlips.dmy(day) + ".xlsx";
   if (VFSlips.download(new Blob([file], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), name)) toast("Downloaded " + name);
 };
@@ -4399,21 +4399,43 @@ $("btInput").addEventListener("change", function(){
     });
     if (!sheet) throw new Error("No headings were found. The sheet needs a row with at least Litres or Bill amount, and Vehicle, Date or Customer. The template has them ready.");
     if (!sheet.rows.length) throw new Error("The sheet has headings but no filled rows.");
-    if (sheet.rows.length > VFBatch.MAX) throw new Error("The sheet has " + sheet.rows.length + " invoices. Upload at most " + VFBatch.MAX + " at a time.");
-    batch = { sheet: sheet, file: f.name, names: {}, picks: {}, result: null, plan: null, id: newId(), saved: null, saving: false };
+    batch = { sheet: sheet, file: f.name, day: "", names: {}, picks: {}, result: null, plan: null, id: newId(), saved: null, saving: false };
     // the newest vouchers and numbers, so the check is not made against an old screen
-    return refresh().then(function(){ checkBatch(); batchView("btReview"); renderBatch(); window.scrollTo(0, 0); });
+    return refresh().then(function(){ chooseBatchDay(); batchView("btReview"); renderBatch(); window.scrollTo(0, 0); });
   }).catch(function(e){ batchError((e && e.message) || "This file could not be read."); })
     .then(function(){ btn.disabled = false; btn.textContent = "Choose Excel file"; });
 });
 
-function checkBatch(){
-  batch.result = VFBatch.check({ sheet: batch.sheet, party: $("btCustomer").value, date: $("btDate").value, names: batch.names, today: todayISO(),
+// The day to bill: the oldest of today and yesterday with bills not in the app yet (yesterday's are
+// often entered after today's were begun), else the last day in the sheet.
+function chooseBatchDay(){
+  var y = new Date(); y.setDate(y.getDate() - 1);
+  var from = y.getFullYear() + "-" + String(y.getMonth() + 1).padStart(2, "0") + "-" + String(y.getDate()).padStart(2, "0"), today = todayISO();
+  var days = VFBatch.days(batch.sheet).filter(function(d){ return d.date <= today; }), recent = days.filter(function(d){ return d.date >= from; }).reverse();
+  batch.day = days.length ? days[0].date : "";
+  recent.some(function(d){
+    batch.day = d.date; checkBatch();
+    return batch.result.rows.some(function(r){ return r.dateISO === d.date && !r.already; });
+  }) || (batch.day = days.length ? days[0].date : "");
+  checkBatch();
+}
+function checkBatchDay(day){
+  return VFBatch.check({ sheet: VFBatch.dayOf(batch.sheet, day, todayISO()), party: $("btCustomer").value, date: $("btDate").value, names: batch.names, today: todayISO(),
     customers: state.parties, normName: VFBilling.normName, rate: batchRate, habit: batchHabit,
     hasMaster: function(p){ return !bridgeActive() || !!gstFor(p); },
     vouchers: state.queue.concat(state.history.map(function(v){ return Object.assign({}, v, { partyAmt: v.partyAmt == null ? v.amount : v.partyAmt }); }))
       .filter(function(v){ return v.bridgeState !== "deleted"; }) });
+}
+function checkBatch(){
+  batch.result = checkBatchDay(batch.day);
+  // the day before it in the sheet, if none of its bills ever reached the app: a forgotten upload
+  var days = VFBatch.days(batch.sheet), i = days.map(function(d){ return d.date; }).indexOf(batch.day), prev = i !== -1 && days[i + 1];
+  batch.missed = prev && (Date.parse(batch.day) - Date.parse(prev.date)) / 86400000 <= 7
+    && !checkBatchDay(prev.date).rows.some(function(r){ return r.already; }) ? prev : null;
   batch.result.rows.forEach(function(r){ if (r.line in batch.picks && !r.error) r.pick = batch.picks[r.line]; });
+  // a longer day is saved in parts: upload the file again for the rest
+  var ticked = 0;
+  batch.result.rows.forEach(function(r){ if (r.pick && ++ticked > VFBatch.MAX) r.pick = false; });
   batch.plan = VFBatch.plan(batch.result.rows, freeNumbers, batch.result.latest);
 }
 // rows that look like an earlier day's, left in a sheet that is used again
@@ -4426,10 +4448,15 @@ function spanText(s){ return "#" + s[1] + (s[3] > 1 ? " to #" + s[2] : ""); }
 function renderBatch(){
   var rows = batch.result.rows, bad = rows.filter(function(r){ return r.error; }).length, already = rows.filter(function(r){ return r.already; }).length;
   $("btReview").innerHTML = '<div class="card"><h2 class="cardtitle">' + escHtml(batch.file) + "</h2>"
-    + '<div class="hint" style="margin-top:2px">' + plural(rows.length, "invoice") + " in the sheet, in the order they will be numbered: by date, then as in the sheet.</div>"
+    + (batch.day ? '<div class="field"><label for="btDay">Bills of</label><select id="btDay">' + VFBatch.days(batch.sheet).map(function(d){
+        return '<option value="' + d.date + '"' + (d.date === batch.day ? " selected" : "") + ">" + VFBatch.dmy(d.date) + " (" + plural(d.count, "bill") + ")</option>"; }).join("") + "</select></div>" : "")
+    + '<div class="hint">' + plural(rows.length, "invoice") + ", in the order they will be numbered." + (batch.day ? " Other days in the sheet are ignored." : "") + "</div>"
     + '<div class="bt-sum" id="btSum"></div>'
     + (bad ? '<div class="bt-note">' + plural(bad, "row") + (bad === 1 ? " needs" : " need") + " correction and will be left out. Correct the sheet and upload it again, or save the others now.</div>" : "")
     + (already ? '<div class="bt-note">' + plural(already, "invoice") + (already === 1 ? " looks" : " look") + " already entered and " + (already === 1 ? "is" : "are") + " not ticked. Tick only if it is really another sale.</div>" : "")
+    + (batch.missed ? '<div class="bt-note">None of the ' + plural(batch.missed.count, "bill") + " of " + VFBatch.dmy(batch.missed.date) + " are in the app. If that day was not billed in Tally either, choose it above first.</div>" : "")
+    + (batch.sheet.full ? '<div class="bt-note">This file is nearly full. Download a new template soon and continue in it.</div>' : "")
+    + (rows.length > VFBatch.MAX ? '<div class="bt-note">At most ' + VFBatch.MAX + " invoices are saved at a time. Save these, then upload the file again for the rest.</div>" : "")
     + '<div id="btRepeat"></div><div id="btLate"></div>'
     + batch.result.unknown.map(function(n, i){
       return '<div class="field"><label for="btN' + i + '">“' + escHtml(n) + '” in the sheet is</label><select id="btN' + i + '" data-name="' + escHtml(n) + '"><option value="">— pick the customer —</option>'
@@ -4478,8 +4505,9 @@ function paintBatch(){
 }
 $("btReview").addEventListener("change", function(e){
   var t = e.target;
+  if (t.id === "btDay"){ batch.day = t.value; batch.picks = {}; batch.id = newId(); batch.retry = null; $("btSaveError").hidden = true; checkBatch(); renderBatch(); return; }
   if (t.dataset.name){ if (t.value) batch.names[t.dataset.name] = t.value; checkBatch(); renderBatch(); return; }
-  if (t.id === "btAll") batch.result.rows.forEach(function(r){ if (!r.error) batch.picks[r.line] = r.pick = t.checked; });
+  if (t.id === "btAll") { var left = VFBatch.MAX; batch.result.rows.forEach(function(r){ if (!r.error) batch.picks[r.line] = r.pick = t.checked && left-- > 0; }); }
   else if (t.dataset.pick){ var r = batch.result.rows[Number(t.dataset.pick)]; batch.picks[r.line] = r.pick = t.checked; }
   else return;
   batch.id = newId(); batch.retry = null;   // another choice of invoices is another save
@@ -4493,7 +4521,7 @@ $("btReview").addEventListener("click", function(e){
 function saveBatch(){
   if (batch.saving) return;
   var again = batch.retry, p = again || batch.plan, spans = p.spans.map(function(s){ return TALLY.series[s[0]].label + " " + spanText(s) + " (" + s[3] + ")"; }).join("\n");
-  if (!again && !confirm("Save " + plural(p.rows.length, "invoice") + "?\n\n" + spans + "\nTotal " + inr(p.rows.reduce(function(t, r){ return t + r.partyAmt; }, 0)) + (batchRepeats(p.rows) ? "\n\n" + batchRepeats(p.rows) : "") + (bridgeActive() ? "\n\nThey are then posted to Tally." : ""))) return;
+  if (!again && !confirm("Save " + plural(p.rows.length, "invoice") + "?\n\n" + (batch.day ? "Bills of " + VFBatch.dmy(batch.day) + "\n" : "") + spans + "\nTotal " + inr(p.rows.reduce(function(t, r){ return t + r.partyAmt; }, 0)) + (batchRepeats(p.rows) ? "\n\n" + batchRepeats(p.rows) : "") + (bridgeActive() ? "\n\nThey are then posted to Tally." : ""))) return;
   batch.saving = true; $("btSaveError").hidden = true; paintBatch();
   backend.saveVouchers(batch.id, p.first, p.rows).then(function(res){
     batch.saved = res.saved; batch.sheet = batch.retry = null; batch.saving = false;

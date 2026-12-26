@@ -1075,7 +1075,7 @@ def test_a_sheet_of_invoices_is_checked_numbered_and_saved_together(browser,serv
         (None,None,None,None,None,None,None)]))
     page.locator('#btSave').wait_for()
     text=page.locator('#btReview').inner_text()
-    assert '5 invoices in the sheet' in text and '#12 to #13' in page.locator('#btSum').inner_text() and '₹5,600.00' in page.locator('#btSum').inner_text()
+    assert '5 invoices, in the order they will be numbered' in text and '#12 to #13' in page.locator('#btSum').inner_text() and '₹5,600.00' in page.locator('#btSum').inner_text()
     assert 'but the bill amount says ₹2,800.00' in text and '“Unknown Roadways” is not in the customer list' in text and 'Already entered' in text
     assert 'round off -0.57' in page.locator('.bk-row',has_text='OD02B2').inner_text() and '27.8 L @ 100.74' in page.locator('.bk-row',has_text='OD02B2').inner_text()
     assert [b.is_checked() for b in page.locator('.bk-row input').all()]==[False,True,True,False,False]
@@ -1089,7 +1089,7 @@ def test_a_sheet_of_invoices_is_checked_numbered_and_saved_together(browser,serv
     asked=[];page.on('dialog',lambda d:(asked.append(d.message),d.accept()))
     page.locator('#btSave').click()
     page.locator('#btDone h2').wait_for()
-    assert asked==['Save 2 invoices?\n\nDiesel #12 to #13 (2)\nTotal ₹3,807.40\n\nThey are then posted to Tally.']
+    assert asked==[f'Save 2 invoices?\n\nBills of {today:%d/%m/%Y}\nDiesel #12 to #13 (2)\nTotal ₹3,807.40\n\nThey are then posted to Tally.']
     save,=page.evaluate('saves')
     assert save['p_first']=={'hsd':'12'} and len(save['p_batch'])==36
     assert [(r['party'],r['vehicle'],r['qty'],r['rate'],r['item_amt'],r['roff'],r['party_amt']) for r in save['p_rows']]==[
@@ -1136,22 +1136,23 @@ def test_the_template_is_made_for_the_customer_and_other_files_are_refused_clear
     with page.expect_download() as d: page.locator('#btTemplate').click()
     d.value.save_as(tmp_path/'t.xlsx')
     ws=openpyxl.load_workbook(tmp_path/'t.xlsx')['Invoices']
-    assert d.value.suggested_filename.startswith('Invoices Sample Logistics') and [ws['B2'].value,ws['D2'].value]==[SHEET_CUSTOMER,100.74]
-    assert ws['A3'].value=='=IF(A2="","",A2)' and ws['D101'].value=='=IF(D100="","",D100)'  # one change at the top is enough
-    # only the cells to type in are open; the rest cannot even be selected
+    # laid out like the staff's own sheet; only what they type is open, on every row of the year
+    assert [c.value for c in ws[1]][:7]==['Date','Vehicle','Amount','RSP','Quantity','Amount in Tally','Round off']
+    assert d.value.suggested_filename.startswith('Invoices Sample Logistics') and [ws['I2'].value,ws['D2'].value]==[SHEET_CUSTOMER,100.74]
     opened={c.coordinate for r in ws.iter_rows() for c in r if not c.protection.locked}
-    assert opened=={'A2','D2'}|{f'{c}{r}' for c in 'EFG' for r in range(2,102)}
+    assert opened=={f'{c}{r}' for c in 'ABCD' for r in range(2,6002)}
     assert all(w.protection.sheet for w in ws.parent) and ws.protection.selectLockedCells and ws.parent.security.lockStructure
-    ws['E2']='OD23A3710';ws['F2']=27.8;ws['G2']=2800;ws.parent.save(tmp_path/'f.xlsx')
+    ws['B2']='OD23A3710';ws['C2']=2800;ws.parent.save(tmp_path/'f.xlsx')
+    page.locator('#btCustomer').select_option('Other Buyer')  # the file knows its customer
     page.locator('#btInput').set_input_files(tmp_path/'f.xlsx')
     page.locator('#btSave').wait_for()
-    assert page.locator('#btSave').inner_text()=='Save 1 invoice · #12'
+    assert page.locator('#btSave').inner_text()=='Save 1 invoice · #12' and SHEET_CUSTOMER in page.locator('.bk-row').inner_text()
     page.locator('#btCancel').click()
     # with several customers their names, products and rates are open on every row as well
     page.locator('#btCustomer').select_option('')
     with page.expect_download() as d: page.locator('#btTemplate').click()
     d.value.save_as(tmp_path/'s.xlsx');ws=openpyxl.load_workbook(tmp_path/'s.xlsx')['Invoices']
-    assert {c.column_letter for r in ws.iter_rows() for c in r if not c.protection.locked}==set('ABCDEFG')
+    assert {c.column_letter for r in ws.iter_rows() for c in r if not c.protection.locked}==set('ABCDEF')
     # yesterday's row left in the sheet
     import datetime as dt
     page.evaluate("()=>{const d=new Date();d.setDate(d.getDate()-1);customerPriceVouchers[0].date=d.toLocaleDateString('en-CA')}")
@@ -1164,4 +1165,32 @@ def test_the_template_is_made_for_the_customer_and_other_files_are_refused_clear
         page.locator('#btInput').set_input_files(sheet)
         page.locator('#btError',has_text=why).wait_for()
     assert page.locator('#btReview').is_hidden() and not page.errors,page.errors
+    page.close()
+
+
+def test_the_same_file_grows_and_one_day_is_billed_at_a_time(browser,server):
+    import datetime as dt
+    page=_sheet_page(browser,server);page.on('dialog',lambda d:d.accept())
+    today=dt.date.today();day=lambda n:today-dt.timedelta(days=n);head=('Date','Vehicle','Amount','RSP','Quantity')
+    page.locator('#btCustomer').select_option(SHEET_CUSTOMER)
+    rows=[(day(3-i//40),f'OD{i}',3000,100.74,29.7796) for i in range(80)]            # old days
+    rows+=[(day(1),'OD1',3000,100.74,29.7796),(None,'OD2',2800,None,None)]           # yesterday, not entered yet
+    rows+=[(today,'OD01A1',2800,100.74,None),(None,'OD5',2000,None,None),(None,None,None,100.74,0)]  # today, begun
+    page.locator('#btInput').set_input_files(_sheet(rows,head));page.locator('#btSave').wait_for()
+    # yesterday's first, though today's are begun
+    assert page.locator('#btDay').input_value()==str(day(1)) and page.locator('.bk-row').count()==2
+    assert f'None of the 40 bills of {day(2):%d/%m/%Y} are in the app' in page.locator('#btReview').inner_text()
+    page.screenshot(path='/tmp/tally-bridge-sheet-day.png',full_page=True)
+    page.locator('#btSave').click();page.locator('#btDone h2').wait_for()
+    assert [(r['date'],r['vehicle'],r['qty'],r['party_amt']) for r in page.evaluate('saves[0].p_rows')]==[(str(day(1)),'OD1',29.78,3000),(str(day(1)),'OD2',27.8,2800)]
+    # the same file again: now today's, less the one already entered
+    page.locator('#btAgain').click()
+    page.locator('#btInput').set_input_files(_sheet(rows,head));page.locator('#btSave').wait_for()
+    assert page.locator('#btDay').input_value()==str(today)
+    assert 'None of the' not in page.locator('#btReview').inner_text()
+    assert [b.is_checked() for b in page.locator('.bk-row input').all()]==[False,True] and 'Save 1 invoice' in page.locator('#btSave').inner_text()
+    # another day can be looked at
+    page.locator('#btDay').select_option(str(day(1)))
+    assert 'Already entered' in page.locator('.bk-row').first.inner_text() and page.locator('#btSave').is_disabled()
+    assert not page.errors,page.errors
     page.close()
