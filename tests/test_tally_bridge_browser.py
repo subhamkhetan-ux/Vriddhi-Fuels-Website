@@ -1137,12 +1137,14 @@ def test_the_template_is_made_for_the_customer_and_other_files_are_refused_clear
     d.value.save_as(tmp_path/'t.xlsx')
     ws=openpyxl.load_workbook(tmp_path/'t.xlsx')['Invoices']
     # laid out like the staff's own sheet; only what they type is open, on every row of the year
-    assert [c.value for c in ws[1]][:7]==['Date','Vehicle','Amount','RSP','Quantity','Amount in Tally','Round off']
+    assert [c.value for c in ws[1]][:8]==['Date','Vehicle','Amount','RSP','Quantity','Amount in Tally','Round off','Vehicle check']
     assert d.value.suggested_filename.startswith('Invoices Sample Logistics') and [ws['I2'].value,ws['D2'].value]==[SHEET_CUSTOMER,100.74]
     opened={c.coordinate for r in ws.iter_rows() for c in r if not c.protection.locked}
     assert opened=={f'{c}{r}' for c in 'ABCD' for r in range(2,6002)}
     assert all(w.protection.sheet for w in ws.parent) and ws.protection.selectLockedCells and ws.parent.security.lockStructure
     ws['B2']='OD23A3710';ws['C2']=2800;ws.parent.save(tmp_path/'f.xlsx')
+    # an impossible vehicle number turns red, by a formula beside it
+    assert ws['H2'].value.startswith('=IF($P2=""') and any('B2' in str(k.sqref) and r.formula==['$H2<>""'] for k in ws.conditional_formatting for r in k.rules)
     page.locator('#btCustomer').select_option('Other Buyer')  # the file knows its customer
     page.locator('#btInput').set_input_files(tmp_path/'f.xlsx')
     page.locator('#btSave').wait_for()

@@ -93,6 +93,40 @@ function readProduct(cell){
 }
 function readVehicle(cell){ return String(cell == null ? "" : cell).toUpperCase().replace(/[\s\-.]+/g, ""); }
 
+// Indian registration numbers: state, 2-digit district (Odisha has 01 to 35), up to 3 letters (never I
+// or O), 4 digits: OD16L4158. Also the BH series (22BH1234AA) and Delhi's one-digit districts (DL1LX1234).
+var STATES = " AN AP AR AS BR CG CH DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TG TN TR TS UA UK UP WB ";
+// What is wrong with a vehicle number, in the template's words; "" when it is blank or can be right.
+function vehicleProblem(cell){
+  var v = readVehicle(cell), two = v.slice(0, 2);
+  if (!v || /^\d\dBH\d{4}[A-Z]{1,2}$/.test(v) || /^DL\d[A-Z]{1,3}\d{4}$/.test(v)) return "";
+  if (STATES.indexOf(" " + two + " ") === -1) return "First 2 letters are not a state";
+  if (!/^..\d\d/.test(v)) return "Write 2 digits after " + two;
+  if (v.slice(2, 4) === "00" || (/^O[DR]/.test(v) && +v.slice(2, 4) > 35)) return "There is no " + v.slice(0, 4);
+  if (!/\d{4}$/.test(v)) return "Must end in 4 digits";
+  if (v.length < 8) return "Too short";
+  if (v.length > 8 && /^....\d/.test(v)) return "Too many digits after " + two;
+  if (v.length > 8 && /\d{5}$/.test(v)) return "Too many digits at the end";
+  if (v.length > 11) return "Too many letters";
+  return /^[A-HJ-NP-Z]*$/.test(v.slice(4, -4)) ? "" : "Wrong letter in the middle";
+}
+// The same as an Excel formula; V is the cell with the number as readVehicle() gives it.
+function vehicleFormula(V){
+  function digits(text, at){ return "SUMPRODUCT(--ISERROR(FIND(MID(" + text + '&"xxxx",{' + at + '},1),"0123456789")))=0'; }
+  var two = "LEFT(" + V + ",2)", len = "LEN(" + V + ")", no = [
+    ['ISERROR(FIND(" "&' + two + '&" ","' + STATES + '"))', '"First 2 letters are not a state"'],
+    ["NOT(" + digits(V, "3,4") + ")", '"Write 2 digits after "&' + two],
+    ["OR(MID(" + V + ',3,2)="00",AND(OR(' + two + '="OD",' + two + '="OR"),MID(' + V + ',3,2)>"35"))', '"There is no "&LEFT(' + V + ",4)"],
+    ["NOT(" + digits("RIGHT(" + V + ",4)", "1,2,3,4") + ")", '"Must end in 4 digits"'],
+    [len + "<8", '"Too short"'],
+    ["AND(" + len + ">8," + digits(V, "5") + ")", '"Too many digits after "&' + two],
+    ["AND(" + len + ">8," + digits("RIGHT(" + V + ",5)", "1") + ")", '"Too many digits at the end"'],
+    [len + ">11", '"Too many letters"'],
+    ["SUMPRODUCT(({5,6,7}<=" + len + "-4)*ISERROR(FIND(MID(" + V + ',{5,6,7},1),"ABCDEFGHJKLMNPQRSTUVWXYZ")))>0', '"Wrong letter in the middle"']];
+  return "IF(" + V + '="","",IF(OR(AND(MID(' + V + ',3,2)="BH",' + len + ">8," + len + "<11," + digits(V, "1,2,5,6,7,8") + "),AND(" + two + '="DL",' + len + ">7," + len + "<11," + digits(V, "3") + ",NOT(" + digits(V, "4") + "))),\"\","
+    + no.map(function(x){ return "IF(" + x[0] + "," + x[1] + ","; }).join("") + '""' + new Array(no.length + 3).join(")");
+}
+
 // The sheet's rows as typed: {rows: [{line, party, date, …raw cells}], columns, skipped}.
 // A row with no vehicle, litres or amount is an unused template row; a Total row is not an invoice.
 // A blank date or rate is the one above it: staff type them only where they change.
@@ -260,6 +294,7 @@ function check(o){
     var a = amounts(qty, r.rate, bill, s.bill === null && o.habit ? o.habit(r.party) : "");
     if (a.error || !(a.qty > 0 && a.itemAmt > 0)){ fail(a.error || "The amount is too small"); return finish(r); }
     r.qty = a.qty; r.itemAmt = a.itemAmt; r.partyAmt = a.partyAmt; r.roff = a.roff;
+    if (vehicleProblem(r.vehicle)) r.warnings.push("Vehicle " + r.vehicle + ": " + vehicleProblem(r.vehicle));
     if (a.note) r.warnings.push(a.note);
     if (!o.hasMaster(r.party)) r.warnings.push("Not in the Master import: Tally gets it only after the next Master import");
     var k = sameInvoice(r);
@@ -330,13 +365,13 @@ function none(ref, style){ return '<c r="' + ref + '" s="' + style + '"/>'; }
 // the rules of amounts(). With no customer chosen, every row has its own customer, product and rate.
 function templateParts(o){
   var serial = Date.parse(o.date) / 86400000 + 25569, last = TEMPLATE_ROWS + 1, one = !!o.customer, r;
-  var OPEN = { date: 2, text: 3, money: 4 }, GREY = { litres: 5, money: 6, date: 7, count: 8, text: 9 }, HEAD = 1, GREYHEAD = 10;
-  var A = one ? { date: "A", vehicle: "B", bill: "C", rate: "D", qty: "E", item: "F", roff: "G", who: "I", day: "J", bills: "K", total: "L", keepDate: "N", keepRate: "O" }
-    : { date: "A", party: "B", product: "C", vehicle: "D", bill: "E", rate: "F", qty: "G", item: "H", roff: "I", day: "K", bills: "L", total: "M", keepDate: "O", keepRate: "P" };
+  var OPEN = { date: 2, text: 3, money: 4 }, GREY = { litres: 5, money: 6, date: 7, count: 8, text: 9 }, HEAD = 1, GREYHEAD = 10, RED = 12;
+  var A = one ? { date: "A", vehicle: "B", bill: "C", rate: "D", qty: "E", item: "F", roff: "G", wrong: "H", who: "I", day: "J", bills: "K", total: "L", keepDate: "N", keepRate: "O", plate: "P" }
+    : { date: "A", party: "B", product: "C", vehicle: "D", bill: "E", rate: "F", qty: "G", item: "H", roff: "I", wrong: "J", day: "K", bills: "L", total: "M", keepDate: "O", keepRate: "P", plate: "Q" };
   var SPARE = one ? "M" : "N";
-  var TITLES = { date: "Date", party: "Customer", product: "Product", vehicle: "Vehicle", bill: "Amount", rate: "RSP", qty: "Quantity", item: "Amount in Tally", roff: "Round off",
+  var TITLES = { date: "Date", party: "Customer", product: "Product", vehicle: "Vehicle", bill: "Amount", rate: "RSP", qty: "Quantity", item: "Amount in Tally", roff: "Round off", wrong: "Vehicle check",
     who: "Customer (all rows)", day: "Day", bills: "Bills", total: "Day total" };
-  var WIDTHS = { date: 13, party: 40, product: 11, vehicle: 16, bill: 12, rate: 10, qty: 11, item: 17, roff: 11, who: 40, day: 13, bills: 8, total: 14 };
+  var WIDTHS = { date: 13, party: 40, product: 11, vehicle: 16, bill: 12, rate: 10, qty: 11, item: 17, roff: 11, wrong: 32, who: 40, day: 13, bills: 8, total: 14 };
   function all(k){ return "$" + A[k] + "$1:$" + A[k] + "$" + (last + 1); }   // from the heading to below the last row: locked ends
   function col(k, from){ return A[k] + (from || 2) + ":" + A[k] + last; }
   // the same formula down a column: written once, then shared, as Excel saves it. # is the row, @ the one above.
@@ -365,6 +400,7 @@ function templateParts(o){
     line += down("qty", GREY.litres, r, "IF(AND(ISNUMBER(" + open("bill") + "),N(" + rate + ")>0),ROUNDUP(ROUND((" + open("bill") + "-0.005)/" + rate + ',8),2),"")')
       + down("item", GREY.money, r, "IF(" + A.qty + '#="","",ROUND(' + A.qty + "#*" + rate + ",2))")
       + down("roff", GREY.money, r, "IF(" + A.qty + '#="","",ROUND(' + open("bill") + "-" + A.item + "#,2))");
+    line += down("wrong", RED, r, vehicleFormula("$" + A.plate + "#"));
     if (r === 2 && one) line += str(A.who + 2, GREY.text, o.customer);
     // the last day in the sheet and the one before it, to compare with the slips
     if (r === 2) line += cell("day", GREY.date, 2, "MAX(" + all("keepDate") + ")");
@@ -375,6 +411,8 @@ function templateParts(o){
     // the one above (cleared, moved, a space, an older date pasted over it), the rows keep their date.
     line += r === 2 ? cell("keepDate", 0, 2, "N(" + open("date").replace("#", 2) + ")") : down("keepDate", 0, r, "MAX(IFERROR(N(" + open("date") + "),0)," + A.keepDate + "@)");
     if (one) line += r === 2 ? cell("keepRate", 0, 2, "N(" + open("rate").replace("#", 2) + ")") : down("keepRate", 0, r, "IF(IFERROR(N(" + open("rate") + "),0)>0," + open("rate") + "," + A.keepRate + "@)");
+    // hidden: the vehicle without spaces and hyphens, for the check
+    line += down("plate", 0, r, "UPPER(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(" + open("vehicle") + '," ",""),"-",""),".",""))');
     rows.push(line + "</row>");
   }
   var checks = [];
@@ -392,8 +430,8 @@ function templateParts(o){
   check("decimal", 'operator="between" ', col("rate"), "RSP", "Type the price per litre, for example 100.74.", "50", "200");
   // locked cells cannot even be selected; column widths can still be changed
   var LOCK = '<sheetProtection sheet="1" objects="1" scenarios="1" formatColumns="0" selectLockedCells="1"/>';
-  var widths = "ABCDEFGHIJKLMNOP".split("").slice(0, one ? 15 : 16).map(function(c, i){
-    var k = Object.keys(A).filter(function(x){ return A[x] === c; })[0], hide = /^keep/.test(k || "") || (!one && k === "keepRate");
+  var widths = "ABCDEFGHIJKLMNOPQ".split("").slice(0, one ? 16 : 17).map(function(c, i){
+    var k = Object.keys(A).filter(function(x){ return A[x] === c; })[0], hide = /^(keep|plate)/.test(k || "") || (!one && k === "keepRate");
     return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + (WIDTHS[k] || 3) + '" customWidth="1"' + (hide ? ' hidden="1"' : "") + "/>";
   }).join("");
   var sheet = X + "<worksheet " + NS + '><sheetPr><tabColor rgb="FF70AD47"/></sheetPr><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
@@ -401,12 +439,14 @@ function templateParts(o){
     + "</cols><sheetData>" + rows.join("") + "</sheetData>" + LOCK
     // as in the staff's sheet, a date shows only where a new day begins
     + '<conditionalFormatting sqref="' + col("date", 3) + '"><cfRule type="expression" dxfId="0" priority="1"><formula>AND(ISNUMBER(A3),A3&lt;=' + A.keepDate + "2)</formula></cfRule></conditionalFormatting>"
+    + '<conditionalFormatting sqref="' + col("vehicle") + '"><cfRule type="expression" dxfId="1" priority="2"><formula>$' + A.wrong + '2&lt;&gt;""</formula></cfRule></conditionalFormatting>'
     + '<dataValidations count="' + checks.length + '">' + checks.join("") + "</dataValidations>"
     + '<pageMargins left="0.5" right="0.5" top="0.5" bottom="0.5" header="0.3" footer="0.3"/></worksheet>';
   var help = ["Keep using this one file. Never clear the old days: go on in the next empty row.",
     "Type only in the yellow cells: Vehicle and Amount, one row for one bill. The other cells are locked.",
     "New day: type its Date in the first bill of that day. The rows below follow it, and the date shows only where a new day begins.",
     "New price: type the RSP in the first bill at that price. The rows below follow it.",
+    "A Vehicle turning red is not a possible number, and the reason stands beside it: correct it (like OD16L4158).",
     "Quantity, Amount in Tally and Round off work themselves out: the fewest litres (2 decimals) whose amount reaches the bill, and the round off is always less (₹2,000 is 19.86 L × 100.74 = 2000.70, round off −0.70).",
     "Before uploading, compare Bills and Day total (on the right) with your slips.",
     "Upload the file in the Tally app: Records & imports → Invoices from Excel. The app takes one day at a time and ignores the older ones. It gives the invoice numbers.",
@@ -423,14 +463,14 @@ function templateParts(o){
   function solid(c){ return '<fill><patternFill patternType="solid"><fgColor rgb="' + c + '"/><bgColor indexed="64"/></patternFill></fill>'; }
   var edge = ["left", "right", "top", "bottom"].map(function(s){ return "<" + s + ' style="thin"><color rgb="FFBFBFBF"/></' + s + ">"; }).join("");
   var styles = X + "<styleSheet " + NS + '><numFmts count="1"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></numFmts>'
-    + '<fonts count="3">' + font("", "FF000000") + font("<b/>", "FF000000") + font("", "FF595959") + "</fonts>"
+    + '<fonts count="4">' + font("", "FF000000") + font("<b/>", "FF000000") + font("", "FF595959") + font("", "FFC00000") + "</fonts>"
     + '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>' + solid("FF70AD47") + solid("FFFFF7CC") + solid("FFF2F2F2") + "</fills>"
     + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>' + edge + "<diagonal/></border></borders>"
-    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="12"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="13"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
     + xf(0, 1, 2, "center") + xf(164, 0, 3, "center", 1) + xf(49, 0, 3, "", 1) + xf(2, 0, 3, "center", 1)     // 1 heading; 2-4 open: date, text, money
     + xf(2, 2, 4, "right") + xf(2, 2, 4, "right") + xf(164, 2, 4, "center") + xf(1, 2, 4, "center") + xf(0, 2, 4, "") // 5-9 grey: litres, money, date, count, text
-    + xf(0, 1, 4, "center") + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>'
-    + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="1"><dxf><font><color rgb="FFFFF7CC"/></font></dxf></dxfs></styleSheet>';
+    + xf(0, 1, 4, "center") + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>' + xf(0, 3, 0, "") + "</cellXfs>"
+    + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="2"><dxf><font><color rgb="FFFFF7CC"/></font></dxf><dxf><font><color rgb="FF9C0006"/></font><fill><patternFill patternType="solid"><fgColor rgb="FFFFC7CE"/><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf></dxfs></styleSheet>';
   var sheets = [["Invoices", "sheet1"], ["How to fill", "sheet2"], ["Lists", "sheet3"]];
   return {
     "[Content_Types].xml": X + '<Types xmlns="' + PKG + 'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
@@ -448,7 +488,7 @@ function templateParts(o){
   };
 }
 
-var api = { MAX: MAX, PRODUCTS: PRODUCTS, readDate: readDate, readNumber: readNumber, readProduct: readProduct, readSheet: readSheet, days: days, dayOf: dayOf, amounts: amounts, lineAmount: lineAmount, litresFor: litresFor, habit: habit,
+var api = { MAX: MAX, PRODUCTS: PRODUCTS, readDate: readDate, readNumber: readNumber, readProduct: readProduct, readSheet: readSheet, days: days, dayOf: dayOf, amounts: amounts, lineAmount: lineAmount, litresFor: litresFor, habit: habit, vehicleProblem: vehicleProblem,
   check: check, plan: plan, saveRow: saveRow, templateParts: templateParts, dmy: dmy, money: money };
 if (typeof module !== "undefined" && module.exports) module.exports = api;
 else global.VFBatch = api;
