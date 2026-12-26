@@ -110,20 +110,23 @@ function vehicleProblem(cell){
   if (v.length > 11) return "Too many letters";
   return /^[A-HJ-NP-Z]*$/.test(v.slice(4, -4)) ? "" : "Wrong letter in the middle";
 }
-// The same as an Excel formula; V is the cell with the number as readVehicle() gives it.
+// The same as an Excel formula; V is the cell with the number as readVehicle() gives it. No {1,2,3} lists
+// and no functions newer than Excel 2007: Excel can crash on them in a fill-down (shared) formula.
 function vehicleFormula(V){
-  function digits(text, at){ return "SUMPRODUCT(--ISERROR(FIND(MID(" + text + '&"xxxx",{' + at + '},1),"0123456789")))=0'; }
+  function code(text, at){ return "CODE(MID(" + text + '&"xxxx",' + at + ",1))"; }
+  function digits(text, at){ return "AND(" + at.map(function(k){ return "ABS(" + code(text, k) + "-52.5)<5"; }).join(",") + ")"; }
+  function notLetter(k){ return "AND(" + len + ">" + (k + 3) + ",OR(ABS(" + code(V, k) + "-77.5)>13," + code(V, k) + "=73," + code(V, k) + "=79))"; }
   var two = "LEFT(" + V + ",2)", len = "LEN(" + V + ")", no = [
     ['ISERROR(FIND(" "&' + two + '&" ","' + STATES + '"))', '"First 2 letters are not a state"'],
-    ["NOT(" + digits(V, "3,4") + ")", '"Write 2 digits after "&' + two],
+    ["NOT(" + digits(V, [3, 4]) + ")", '"Write 2 digits after "&' + two],
     ["OR(MID(" + V + ',3,2)="00",AND(OR(' + two + '="OD",' + two + '="OR"),MID(' + V + ',3,2)>"35"))', '"There is no "&LEFT(' + V + ",4)"],
-    ["NOT(" + digits("RIGHT(" + V + ",4)", "1,2,3,4") + ")", '"Must end in 4 digits"'],
+    ["NOT(" + digits("RIGHT(" + V + ",4)", [1, 2, 3, 4]) + ")", '"Must end in 4 digits"'],
     [len + "<8", '"Too short"'],
-    ["AND(" + len + ">8," + digits(V, "5") + ")", '"Too many digits after "&' + two],
-    ["AND(" + len + ">8," + digits("RIGHT(" + V + ",5)", "1") + ")", '"Too many digits at the end"'],
+    ["AND(" + len + ">8," + digits(V, [5]) + ")", '"Too many digits after "&' + two],
+    ["AND(" + len + ">8," + digits("RIGHT(" + V + ",5)", [1]) + ")", '"Too many digits at the end"'],
     [len + ">11", '"Too many letters"'],
-    ["SUMPRODUCT(({5,6,7}<=" + len + "-4)*ISERROR(FIND(MID(" + V + ',{5,6,7},1),"ABCDEFGHJKLMNPQRSTUVWXYZ")))>0', '"Wrong letter in the middle"']];
-  return "IF(" + V + '="","",IF(OR(AND(MID(' + V + ',3,2)="BH",' + len + ">8," + len + "<11," + digits(V, "1,2,5,6,7,8") + "),AND(" + two + '="DL",' + len + ">7," + len + "<11," + digits(V, "3") + ",NOT(" + digits(V, "4") + "))),\"\","
+    ["OR(" + [5, 6, 7].map(notLetter).join(",") + ")", '"Wrong letter in the middle"']];
+  return "IF(" + V + '="","",IF(OR(AND(MID(' + V + ',3,2)="BH",' + len + ">8," + len + "<11," + digits(V, [1, 2, 5, 6, 7, 8]) + "),AND(" + two + '="DL",' + len + ">7," + len + "<11," + digits(V, [3]) + ",NOT(" + digits(V, [4]) + '))),"",'
     + no.map(function(x){ return "IF(" + x[0] + "," + x[1] + ","; }).join("") + '""' + new Array(no.length + 3).join(")");
 }
 
