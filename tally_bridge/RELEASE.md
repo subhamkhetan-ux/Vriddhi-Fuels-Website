@@ -1,3 +1,9 @@
+Version **1.5.5** posts a whole sheet of invoices in one go:
+
+- **Queued invoices follow each other.** With many invoices waiting (the web app's new **Invoices from Excel**), the bridge posted one, looked at Tally, waited five seconds and posted the next. It now posts them one after another in number order, for up to a minute at a stretch, still pausing between them and while someone is typing.
+- **One slow invoice no longer holds up the rest.** If Tally is late to return a just-posted invoice, the next ones are posted meanwhile and the slow one is read again until it is confirmed. It is still never posted twice.
+- For Invoices from Excel, re-run `supabase/tally-schema.sql`, then `supabase/tally-bridge.sql`. Then open the app and choose **Update now**.
+
 Version **1.5.4** stops the bridge slowing Tally down:
 
 - **Only the vouchers needed, not the whole day.** Tally's screen waits while it answers the bridge. For every voucher saved in Tally, and up to 16 times for one invoice posted from the app, the bridge had Tally export its whole Day Book of the day. It now asks for just those vouchers, using Tally's own Day Book filter. If a Tally does not support that, the Activity page says so and the bridge reads whole days, less often.

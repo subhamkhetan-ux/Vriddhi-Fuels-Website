@@ -19,8 +19,11 @@ WINDOW_DAYS = 2
 JOURNAL = 3
 # A just-posted invoice that Tally lists before its Day Book returns it is read again after
 # these pauses (under a minute in all) while the bridge still holds the job, rather than only
-# after the job's three-minute lease runs out.
+# after the job's three-minute lease runs out. The invoices queued behind it are posted meanwhile.
 READ_AGAIN = (2, 3, 5, 5, 10, 10, 15)
+# Invoices waiting in the web app's queue (a whole sheet of them) are posted one after another
+# for this long (seconds) before Tally is looked at for changes again.
+POST_FOR = 60
 # A voucher Tally lists but its Day Book does not return is read again after this many seconds,
 # then half as often each time (to five minutes), while uploads, postings and confirmations carry on.
 UNREAD_EVERY = 30
@@ -63,6 +66,7 @@ class Worker:
         self.busy = busy or (lambda: False)  # True while someone is typing in Tally
         self.typing = {}  # work held back by typing -> since when
         self.every, self.polled = POLL_EVERY, 0
+        self.unconfirmed = []  # [job, reads so far, next read at, posted at] of invoices not read back yet
         self.cloud.instance = str(uuid.uuid4())
         self.last_pulse = 0
         self.config = {}
@@ -373,21 +377,42 @@ class Worker:
         self.confirmed(job, readback)
 
     def post(self, job):
-        """The voucher job. Tally's Day Book usually returns a just-posted invoice within
-        seconds, so a read-back it has not returned yet is tried again here; the voucher is
-        never posted twice (the second pass finds it in Tally and only reads it). A recheck of an
-        earlier posting reads once: it must not hold up the invoices queued behind it."""
-        start = self.clock()
-        waits = READ_AGAIN if getattr(self.tally, "filters", None) is not False else (5, 15)  # whole-day reads: fewer
-        for wait in () if job.get("recover_only") else waits:
-            try:
-                return self.voucher(job)
-            except NotReadYet as e:
-                if self.paused() or self.clock() - start + wait > 100:
-                    raise  # checked again once the job's lease (three minutes) runs out
-                self.progress(str(e))  # keeps the PC shown online meanwhile
-                self.rest(wait)
-        return self.voucher(job)
+        """The voucher job. One whose read-back the Day Book has not returned yet is remembered and
+        read again by confirm_waiting(), so it never holds up the invoices queued behind it."""
+        try:
+            self.voucher(job)
+        except NotReadYet as e:
+            if job.get("recover_only") or self.paused():
+                raise  # checked again once the job's lease (three minutes) runs out
+            self.progress(str(e))
+            self.unconfirmed.append([job, 0, self.clock() + self.waits()[0], self.clock()])
+
+    def waits(self):
+        return READ_AGAIN if getattr(self.tally, "filters", None) is not False else (5, 15)  # whole-day reads: fewer
+
+    def confirm_waiting(self, linger=False):
+        """Read again the invoices posted but not read back yet, each when it is due. A second pass
+        finds the invoice in Tally and only reads it: nothing is ever posted twice. `linger`: with
+        nothing else queued, stay for the next one due within a few seconds."""
+        # Held for too long (bridge off, PC asleep): its lease ran out and the web app offers it again.
+        self.unconfirmed = [e for e in self.unconfirmed if self.clock() - e[3] < 150]
+        while self.unconfirmed and not self.paused():
+            entry = min(self.unconfirmed, key=lambda e: e[2])
+            job, tries, due, posted = entry
+            if due > self.clock():
+                if not linger or due - self.clock() > 5:
+                    return
+                self.rest(due - self.clock())
+            self.unconfirmed.remove(entry)
+            waits = self.waits()
+            def look():
+                try:
+                    self.voucher(job)
+                except NotReadYet:
+                    # Not beyond 100 seconds: then the job's lease runs out and it is checked again.
+                    if tries + 1 < len(waits) and self.clock() + waits[tries + 1] - posted <= 100:
+                        self.unconfirmed.append([job, tries + 1, self.clock() + waits[tries + 1], posted])
+            self.settled(job, look)
 
     def watching(self):
         count = self.store.count("Voucher")
@@ -456,7 +481,13 @@ class Worker:
         if not self.config.get("ready"):
             self.cloud.rpc("tally_bridge_ready")
         if not self.held("post", TYPING_POST):
-            self.claim()
+            self.confirm_waiting()
+            start = self.clock()
+            while self.claim() and self.clock() - start < POST_FOR and not self.paused():
+                self.breathe()
+                self.pulse()
+                self.confirm_waiting()
+            self.confirm_waiting(linger=True)
         detail = self.watching()
         self.heartbeat("online", detail)
         self.status("online", detail)
@@ -467,24 +498,31 @@ class Worker:
         job = self.cloud.rpc("tally_bridge_claim")
         if not job:
             return False
-        try:
+        self.unconfirmed = [e for e in self.unconfirmed if e[0]["id"] != job["id"]]
+        def work():
             if job["kind"] == "report":
                 self.tally.verify()
                 self.finish(job, "done", {"content": self.tally.report(job["payload"])})
             else:
                 self.post(job)
+        self.settled(job, work)
+        return True
+
+    def settled(self, job, work):
+        """Do `work` for this job and tell the web app when it could not be done."""
+        try:
+            work()
         except CompanyNotOpen:
             raise  # closed between checks: the job's lease expires and it is claimed again later
         except NotReadYet as e:
             if int(job.get("attempts") or 0) < READ_TRIES:
-                return True  # its lease expires and it is checked again; a posting is never repeated
+                return  # its lease expires and it is checked again; a posting is never repeated
             self.finish(job, "conflict", detail=str(e) + ". Open the invoice once in Tally Prime, then choose Recheck Tally.")
         except NotPosted as e:
             self.finish(job, e.outcome, {"not_written": True}, detail=str(e))
         except TallyProblem as e:
             self.finish(job, "conflict" if job["kind"] == "voucher" else "error", detail=str(e))
         # Network/HTTP failure leaves a leased/writing job for safe recovery after expiry.
-        return True
 
     def idle(self):
         """Bridge switched off in the web app: Tally is not read or started. Only report

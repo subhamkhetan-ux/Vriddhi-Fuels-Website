@@ -1,3 +1,3 @@
 """Vriddhi Fuels' outbound-only Tally Prime bridge."""
 
-__version__ = "1.5.4"
+__version__ = "1.5.5"

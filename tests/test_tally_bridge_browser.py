@@ -1025,3 +1025,204 @@ def test_day_book_xml_with_the_bridges_tally_copies_is_tallys_file_byte_for_byte
     assert page.evaluate("bridgeCalls.find(c=>c.name==='tally_bridge_vouchers_xml').args.p_guids.length")==len(vouchers)
     assert out.read_bytes()==raw
     page.close()
+
+
+SHEET_CUSTOMER='Sample Logistics Private Limited'
+SHEET_MOCK=r"""(()=>{const make=window.__VF_TEST_SUPABASE_FACTORY;window.saves=[];window.saveReplies=[];
+  const today=new Date().toLocaleDateString('en-CA');
+  window.customerPriceParties=[{name:'Sample Logistics Private Limited',state:'Odisha'},{name:'Other Buyer',state:'Odisha'}];
+  const row=(id,number,vehicle,amt,state)=>({id,series:'hsd',number,date:today,party:'Sample Logistics Private Limited',vehicle,qty:'27.8',rate:'100.74',
+    item_amt:String(amt),party_amt:String(amt),roff:'0',status:'pending',source:'app',bridge_state:state,created_at:new Date().toISOString()});
+  window.customerPriceVouchers=[row('v11','11','OD01A1',2800,'synced')];
+  window.__VF_TEST_SUPABASE_FACTORY=()=>{const c=make(),rpc=c.rpc;c.rpc=(name,args)=>{
+    if(name!=='tally_save_vouchers')return rpc.call(c,name,args);
+    window.saves.push(JSON.parse(JSON.stringify(args)));
+    const reply=window.saveReplies.shift();if(reply)return Promise.resolve(reply);
+    let n=Number(args.p_first.hsd);const saved=args.p_rows.map(r=>({id:'s'+n,number:String(n++),r}));
+    saved.forEach((s,i)=>window.customerPriceVouchers.push(Object.assign(row(s.id,s.number,s.r.vehicle,s.r.party_amt,i?'queued':'synced'),{date:s.r.date,party:s.r.party,qty:String(s.r.qty)})));
+    return Promise.resolve({data:{saved:saved.map(({id,number})=>({id,number})),again:false},error:null})};return c}})();"""
+
+
+def _sheet(rows,head=('Date','Customer','Product','Vehicle No','Litres','Rate','Bill amount')):
+    import io,openpyxl
+    book=openpyxl.Workbook();ws=book.active;ws.append(list(head))
+    for r in rows: ws.append(list(r))
+    out=io.BytesIO();book.save(out)
+    return dict(name='Sample bills.xlsx',mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer=out.getvalue())
+
+
+def _sheet_page(browser,server,width=390,theme='dark'):
+    page=browser.new_page(viewport={'width':width,'height':900},color_scheme=theme)
+    page.errors=[];page.on('pageerror',lambda e:page.errors.append(str(e)))
+    page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(server) else r.abort())
+    page.add_init_script(MOCK);page.add_init_script(SHEET_MOCK)
+    page.goto(server+'/tally/')
+    page.locator('#btnBatch').click()
+    return page
+
+
+@pytest.mark.parametrize('width,theme',[(390,'dark'),(1280,'light')])
+def test_a_sheet_of_invoices_is_checked_numbered_and_saved_together(browser,server,width,theme):
+    import datetime as dt
+    today=dt.date.today();c=SHEET_CUSTOMER
+    page=_sheet_page(browser,server,width,theme)
+    page.locator('#btInput').set_input_files(_sheet([
+        (today,c,'Diesel','OD01A1',27.8,100.74,2800),      # already in the app: not ticked
+        (today,c,'Diesel','OD 02 B 2',27.79,100.74,2800),  # a hundredth short: 27.80 L, never a + round off
+        (today,'Sample Logistics Pvt. Ltd','Diesel','OD03C3',27.8,100.74,2800),
+        (today,c,'Diesel','OD04D4',28,100.74,2800),        # litres and bill disagree
+        (today,'Unknown Roadways','Diesel','OD05E5',10,100.74,None),
+        (None,None,None,None,None,None,None)]))
+    page.locator('#btSave').wait_for()
+    text=page.locator('#btReview').inner_text()
+    assert '5 invoices, in the order they will be numbered' in text and '#12 to #13' in page.locator('#btSum').inner_text() and '₹5,600.00' in page.locator('#btSum').inner_text()
+    assert 'but the bill amount says ₹2,800.00' in text and '“Unknown Roadways” is not in the customer list' in text and 'Already entered' in text
+    assert 'round off -0.57' in page.locator('.bk-row',has_text='OD02B2').inner_text() and '27.8 L @ 100.74' in page.locator('.bk-row',has_text='OD02B2').inner_text()
+    assert [b.is_checked() for b in page.locator('.bk-row input').all()]==[False,True,True,False,False]
+    page.screenshot(path=f'/tmp/tally-bridge-sheet-{width}.png',full_page=True)
+    # the unknown name is chosen once for all its rows; the numbers follow
+    page.locator('select[data-name="Unknown Roadways"]').select_option('Other Buyer')
+    assert page.locator('#btSave').inner_text()=='Save 3 invoices · #12 to #14'
+    assert page.locator('select[data-name]').count()==0
+    page.locator('.bk-row input').nth(2).uncheck()
+    assert page.locator('#btSave').inner_text()=='Save 2 invoices · #12 to #13'
+    asked=[];page.on('dialog',lambda d:(asked.append(d.message),d.accept()))
+    page.locator('#btSave').click()
+    page.locator('#btDone h2').wait_for()
+    assert asked==[f'Save 2 invoices?\n\nBills of {today:%d/%m/%Y}\nDiesel #12 to #13 (2)\nTotal ₹3,807.40\n\nThey are then posted to Tally.']
+    save,=page.evaluate('saves')
+    assert save['p_first']=={'hsd':'12'} and len(save['p_batch'])==36
+    assert [(r['party'],r['vehicle'],r['qty'],r['rate'],r['item_amt'],r['roff'],r['party_amt']) for r in save['p_rows']]==[
+        (c,'OD02B2',27.8,100.74,2800.57,-0.57,2800),('Other Buyer','OD05E5',10,100.74,1007.4,0,1007.4)]
+    done=page.locator('#btDone').inner_text()
+    assert '1 of 2 confirmed in Tally' in done and 'Confirmed in Tally' in done and 'Queued for Tally' in done
+    page.screenshot(path=f'/tmp/tally-bridge-sheet-done-{width}.png',full_page=True)
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    # leaving and coming back keeps it; another sheet starts afresh
+    page.locator('#btnBack').click();page.locator('#btnBatch').click()
+    assert '2 invoices saved' in page.locator('#btDone h2').inner_text()
+    page.locator('#btAgain').click();page.locator('#btFile').wait_for()
+    assert not page.errors,page.errors
+    page.close()
+
+
+def test_a_sheet_is_never_saved_twice_or_under_numbers_not_shown(browser,server):
+    import datetime as dt
+    page=_sheet_page(browser,server);page.on('dialog',lambda d:d.accept())
+    page.locator('#btInput').set_input_files(_sheet([(dt.date.today(),SHEET_CUSTOMER,'Diesel','OD9',27.8,100.74,2800)]))
+    page.locator('#btSave').wait_for()
+    # someone saved #12 meanwhile: nothing is saved, the new number is shown first
+    page.evaluate("""()=>{saveReplies.push({data:null,error:{message:'NUMBERS_MOVED: another invoice was saved meanwhile; the next number is now 13'}});
+      customerPriceVouchers.push(Object.assign({},customerPriceVouchers[0],{id:'v12',number:'12',vehicle:'ELSE'}))}""")
+    page.locator('#btSave').click()
+    page.locator('#btSaveError',has_text='Another invoice was saved meanwhile').wait_for()
+    assert page.locator('#btSave').inner_text()=='Save 1 invoice · #13'
+    # the answer is lost: saving again repeats the very same request
+    page.evaluate("()=>{saveReplies.push({data:null,error:{message:'TypeError: Failed to fetch'}})}")
+    page.locator('#btSave').click()
+    page.locator('#btSaveError',has_text='will not be saved twice').wait_for()
+    page.evaluate("()=>window.dispatchEvent(new CustomEvent('tally-bridge-status'))")
+    page.locator('#btSave').click();page.locator('#btDone h2').wait_for()
+    saves=page.evaluate('saves')
+    assert saves[1]==saves[2] and saves[1]['p_first']=={'hsd':'13'}
+    assert not page.errors,page.errors
+    page.close()
+
+
+def test_the_template_is_made_for_the_customer_and_other_files_are_refused_clearly(browser,server,tmp_path):
+    import openpyxl
+    page=_sheet_page(browser,server)
+    page.locator('#btCustomer').select_option(SHEET_CUSTOMER)
+    with page.expect_download() as d: page.locator('#btTemplate').click()
+    d.value.save_as(tmp_path/'t.xlsx')
+    ws=openpyxl.load_workbook(tmp_path/'t.xlsx')['Invoices']
+    # laid out like the staff's own sheet; only what they type is open, on every row of the year
+    assert [c.value for c in ws[1]][:7]==['Date','Vehicle','Amount','RSP','Quantity','Amount in Tally','Round off']
+    assert d.value.suggested_filename.startswith('Invoices Sample Logistics') and [ws['I2'].value,ws['D2'].value]==[SHEET_CUSTOMER,100.74]
+    opened={c.coordinate for r in ws.iter_rows() for c in r if not c.protection.locked}
+    assert opened=={f'{c}{r}' for c in 'ABCD' for r in range(2,6002)}
+    assert all(w.protection.sheet for w in ws.parent) and ws.protection.selectLockedCells and ws.parent.security.lockStructure
+    ws['B2']='OD23A3710';ws['C2']=2800;ws.parent.save(tmp_path/'f.xlsx')
+    page.locator('#btCustomer').select_option('Other Buyer')  # the file knows its customer
+    page.locator('#btInput').set_input_files(tmp_path/'f.xlsx')
+    page.locator('#btSave').wait_for()
+    assert page.locator('#btSave').inner_text()=='Save 1 invoice · #12' and SHEET_CUSTOMER in page.locator('.bk-row').inner_text()
+    page.locator('#btCancel').click()
+    # with several customers their names, products and rates are open on every row as well
+    page.locator('#btCustomer').select_option('')
+    with page.expect_download() as d: page.locator('#btTemplate').click()
+    d.value.save_as(tmp_path/'s.xlsx');ws=openpyxl.load_workbook(tmp_path/'s.xlsx')['Invoices']
+    assert {c.column_letter for r in ws.iter_rows() for c in r if not c.protection.locked}==set('ABCDEF')
+    # yesterday's row left in the sheet
+    import datetime as dt
+    page.evaluate("()=>{const d=new Date();d.setDate(d.getDate()-1);customerPriceVouchers[0].date=d.toLocaleDateString('en-CA')}")
+    page.locator('#btInput').set_input_files(_sheet([(dt.date.today(),SHEET_CUSTOMER,'Diesel','OD01A1',None,100.74,2800),(dt.date.today(),SHEET_CUSTOMER,'Diesel','OD77',None,100.74,2000)]))
+    page.locator('#btRepeat',has_text='1 of 2 invoices has the same vehicle and amount as an earlier day').wait_for()
+    page.locator('.bk-row input').first.uncheck()
+    assert page.locator('#btRepeat').inner_text()==''
+    page.locator('#btCancel').click()
+    for sheet,why in ((_sheet([('a','b')],('Name','Phone')),'No headings were found'),(_sheet([]),'no filled rows')):
+        page.locator('#btInput').set_input_files(sheet)
+        page.locator('#btError',has_text=why).wait_for()
+    assert page.locator('#btReview').is_hidden() and not page.errors,page.errors
+    page.close()
+
+
+def test_the_same_file_grows_and_one_day_is_billed_at_a_time(browser,server):
+    import datetime as dt
+    page=_sheet_page(browser,server);page.on('dialog',lambda d:d.accept())
+    today=dt.date.today();day=lambda n:today-dt.timedelta(days=n);head=('Date','Vehicle','Amount','RSP','Quantity')
+    page.locator('#btCustomer').select_option(SHEET_CUSTOMER)
+    rows=[(day(3-i//40),f'OD{i}',3000,100.74,29.7796) for i in range(80)]            # old days
+    rows+=[(day(1),'OD1',3000,100.74,29.7796),(None,'OD2',2800,None,None)]           # yesterday, not entered yet
+    rows+=[(today,'OD01A1',2800,100.74,None),(None,'OD5',2000,None,None),(None,None,None,100.74,0)]  # today, begun
+    page.locator('#btInput').set_input_files(_sheet(rows,head));page.locator('#btSave').wait_for()
+    # yesterday's first, though today's are begun
+    assert page.locator('#btDay').input_value()==str(day(1)) and page.locator('.bk-row').count()==2
+    assert f'None of the 40 bills of {day(2):%d/%m/%Y} are in the app' in page.locator('#btReview').inner_text()
+    page.screenshot(path='/tmp/tally-bridge-sheet-day.png',full_page=True)
+    page.locator('#btSave').click();page.locator('#btDone h2').wait_for()
+    assert [(r['date'],r['vehicle'],r['qty'],r['party_amt']) for r in page.evaluate('saves[0].p_rows')]==[(str(day(1)),'OD1',29.78,3000),(str(day(1)),'OD2',27.8,2800)]
+    # the same file again: now today's, less the one already entered
+    page.locator('#btAgain').click()
+    page.locator('#btInput').set_input_files(_sheet(rows,head));page.locator('#btSave').wait_for()
+    assert page.locator('#btDay').input_value()==str(today)
+    assert 'None of the' not in page.locator('#btReview').inner_text()
+    assert [b.is_checked() for b in page.locator('.bk-row input').all()]==[False,True] and 'Save 1 invoice' in page.locator('#btSave').inner_text()
+    # another day can be looked at
+    page.locator('#btDay').select_option(str(day(1)))
+    assert 'Already entered' in page.locator('.bk-row').first.inner_text() and page.locator('#btSave').is_disabled()
+    assert not page.errors,page.errors
+    page.close()
+
+
+def test_a_trial_is_a_private_copy_that_never_reaches_the_real_records(browser,server):
+    import datetime as dt,xml.etree.ElementTree as ET
+    page=_sheet_page(browser,server);page.on('dialog',lambda d:d.accept())
+    page.locator('#btnBack').click();page.locator('#btnSettings').click()
+    assert page.locator('#trialBar').is_hidden() and page.locator('#btnTrialOpen').is_hidden()
+    page.locator('#btnTrial').click()
+    page.locator('#trialBar').wait_for();page.locator('#btnBatch').wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.screenshot(path='/tmp/tally-bridge-trial.png')
+    page.locator('#btnBatch').click()
+    row=lambda v,a:(dt.date.today(),SHEET_CUSTOMER,'Diesel',v,None,100.74,a)
+    page.locator('#btInput').set_input_files(_sheet([row('OD01A1',2800),row('OD2',2000),row('OD3',3000)]))
+    page.locator('#btSave').wait_for()
+    # the real records are known: OD01A1 is entered already, and the numbers go on from them
+    assert page.locator('#btSave').inner_text()=='Save 2 invoices · #12 to #13'
+    page.locator('#btSave').click();page.locator('#btDone h2').wait_for()
+    with page.expect_download() as d: page.locator('#btXml').click()
+    root=ET.parse(d.value.path()).getroot()
+    assert root.findtext('.//SVCURRENTCOMPANY')=='VRIDDHI FUELS TEST'
+    assert [(v.findtext('VOUCHERNUMBER'),v.findtext('.//ACTUALQTY').strip()) for v in root.iter('VOUCHER')]==[('12','19.860 LTR'),('13','29.780 LTR')]
+    # nothing was sent anywhere, and the company cannot be changed to the real one
+    assert page.evaluate('[typeof bridgeCalls,saves.length,customerPriceVouchers.length]')==['undefined',0,1]  # the cloud is not even connected
+    page.locator('#btnBack').click();page.locator('#btnSettings').click()
+    assert page.locator('#setCompany').input_value()=='VRIDDHI FUELS TEST' and page.locator('#setCompany').is_disabled() and page.locator('#trialCard').is_hidden()
+    page.reload();page.locator('#trialBar').wait_for()   # it is kept until it is ended
+    page.locator('#btnTrialEnd').click();page.wait_for_url(server+'/tally/');page.locator('#btnBatch').wait_for()
+    assert page.locator('#trialBar').is_hidden() and page.evaluate("localStorage.getItem('vf_tally_trial_v1')") is None
+    page.goto(server+'/tally/?trial');page.wait_for_url(server+'/tally/')   # an old link does not open an empty one
+    assert not page.errors,page.errors
+    page.close()

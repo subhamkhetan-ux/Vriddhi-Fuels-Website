@@ -94,6 +94,20 @@ create table if not exists public.tally_vouchers (
   unique (series, number)
 );
 
+-- Invoices saved together (tally_save_vouchers) keep their order: now() is one
+-- instant for the whole transaction, the clock is not.
+alter table public.tally_vouchers alter column created_at set default clock_timestamp();
+
+-- Sheets already saved, so a repeated request (lost answer, double tap) never
+-- creates the invoices twice.
+create table if not exists public.tally_batches (
+  id         uuid primary key,
+  saved      jsonb not null,
+  created_by uuid,
+  created_at timestamptz not null default now()
+);
+alter table public.tally_batches enable row level security;
+
 create index if not exists tally_vouchers_status_idx on public.tally_vouchers(status);
 create index if not exists tally_vouchers_series_idx on public.tally_vouchers(series);
 create index if not exists tally_vouchers_date_idx   on public.tally_vouchers(date desc);
@@ -269,6 +283,56 @@ begin
   insert into tally_parties (name) values (p_party) on conflict do nothing;
 
   return jsonb_build_object('id', rid, 'number', num);
+end $$;
+
+-- Save a sheet of new invoices, all or none, numbered one after another in the
+-- order given. p_first: {series: number} the operator was shown as the first
+-- number of each product; if someone saved an invoice since, nothing is saved
+-- and the message says what is next now. p_batch makes a repeat harmless.
+-- p_rows: [{series, date, party, vehicle, qty, rate, item_amt, party_amt, roff}]
+create or replace function public.tally_save_vouchers(p_batch uuid, p_first jsonb, p_rows jsonb)
+returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  r     jsonb;
+  s     text;
+  n     int := 0;
+  nxt   text;
+  saved jsonb := '[]'::jsonb;
+begin
+  perform _tally_auth();
+  if p_batch is null then raise exception 'Batch id is required'; end if;
+  if jsonb_typeof(p_rows) is distinct from 'array' or jsonb_array_length(p_rows) = 0 then
+    raise exception 'No invoices to save';
+  end if;
+  if jsonb_array_length(p_rows) > 200 then raise exception 'Save at most 200 invoices at a time'; end if;
+
+  perform pg_advisory_xact_lock(hashtext('tally_batch_' || p_batch));
+  select b.saved into saved from tally_batches b where id = p_batch;
+  if found then return jsonb_build_object('saved', saved, 'again', true); end if;
+  saved := '[]'::jsonb;
+
+  -- hold every series of the sheet (always in the same order) until all are saved
+  for s in select distinct x->>'series' from jsonb_array_elements(p_rows) x order by 1 loop
+    perform pg_advisory_xact_lock(hashtext('tally_series_' || s));
+    nxt := _tally_next_number(s);
+    if nxt is distinct from p_first->>s then
+      raise exception 'NUMBERS_MOVED: another invoice was saved meanwhile; the next number is now %', nxt;
+    end if;
+  end loop;
+
+  for r in select value from jsonb_array_elements(p_rows) with ordinality as t(value, at) order by at loop
+    n := n + 1;
+    begin
+      saved := saved || jsonb_build_array(tally_save_voucher(null, r->>'series', (r->>'date')::date, r->>'party', r->>'vehicle',
+        (r->>'qty')::numeric, (r->>'rate')::numeric, (r->>'item_amt')::numeric, (r->>'party_amt')::numeric, (r->>'roff')::numeric));
+    exception when others then
+      raise exception 'Invoice % of the sheet (%): % Nothing was saved.', n, coalesce(r->>'party',''), rtrim(sqlerrm,'.') || '.';
+    end;
+  end loop;
+
+  insert into tally_batches (id, saved, created_by) values (p_batch, saved, auth.uid());
+  return jsonb_build_object('saved', saved, 'again', false);
 end $$;
 
 -- Correct a voucher that already sits in old vouchers (moved there after a
@@ -728,6 +792,7 @@ begin
     end loop;
     grant execute on function
       public.tally_save_voucher(uuid, text, date, text, text, numeric, numeric, numeric, numeric, numeric),
+      public.tally_save_vouchers(uuid, jsonb, jsonb),
       public.tally_edit_history_voucher(uuid, date, text, text, numeric, numeric, numeric, numeric, numeric),
       public.tally_delete_voucher(uuid),
       public.tally_mark_exported(uuid[]),

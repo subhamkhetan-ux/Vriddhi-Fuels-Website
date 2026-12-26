@@ -123,6 +123,56 @@ def tally_object(guid, a, alter=1, **extra):
                 data={"voucher_type": vt, "number": a["number"], "app_voucher": a}, **extra)
 
 
+def sheet(db, first, rows, batch=None, **who):
+    rows = [dict(dict(series="hsd", date="2026-10-19", party="Test Debtor", vehicle="", qty=27.8, rate=100.74, item_amt=2800.57,
+                      party_amt=2800, roff=-0.57), **r) for r in rows]
+    return f"select tally_save_vouchers('{batch or uuid.uuid4()}',{lit(json.dumps(first))},{lit(json.dumps(rows))});"
+
+
+def following(db, series="hsd"):
+    return db.ok(f"select _tally_next_number('{series}')")
+
+
+def test_a_sheet_is_saved_whole_numbered_in_a_row_and_posted_in_that_order(db):
+    db.ok("update tally_bridge_jobs set state='superseded' where state in ('pending','leased','error')")
+    n, ms, batch = int(following(db)), following(db, "ms"), str(uuid.uuid4())
+    # a number already in use further on is stepped over, never given twice
+    db.ok(f"insert into tally_vouchers(series,number,date,party,qty,rate,item_amt,party_amt,status,source,bridge_state) "
+          f"values('hsd','{n + 2}','2026-10-19','Other',1,1,1,1,'history','tally','synced')")
+    db.ok("update tally_bridge_jobs set state='superseded' where state='pending'")
+    ask = sheet(db, {"hsd": str(n), "ms": ms}, [dict(vehicle=f"V{i}") for i in range(12)] + [dict(series="ms")], batch)
+    got = db.json(ask, user=OWNER)
+    assert [r["number"] for r in got["saved"]] == [str(x) for x in range(n, n + 13) if x != n + 2] + [ms] and not got["again"]
+    # the same request again (lost answer, double tap) changes nothing
+    again = db.json(ask, user=OWNER)
+    assert again["again"] and again["saved"] == got["saved"] and int(following(db)) == n + 13
+    assert db.ok(f"select count(*) from tally_vouchers where party='Test Debtor' and vehicle like 'V%'") == "12"
+    # the PC posts them in number order
+    posted = []
+    for _ in got["saved"]:
+        j = device(db, "claim"); posted.append(j["payload"]["number"])
+        db.ok(f"update tally_bridge_jobs set state='superseded' where id='{j['id']}'")
+    assert posted == [r["number"] for r in got["saved"]]
+
+
+def test_a_sheet_is_refused_whole_if_the_numbers_moved_or_a_row_is_wrong(db):
+    n = following(db)
+    count = lambda: db.ok("select count(*) from tally_vouchers")
+    before = count()
+    create(db)  # another person saves an invoice after the numbers were shown
+    message = db.fails(sheet(db, {"hsd": n}, [{}, {}]), user=OWNER)
+    assert "NUMBERS_MOVED" in message and str(int(n) + 1) in message
+    n = following(db)
+    assert "Invoice 2 of the sheet (Test Debtor): Totals do not balance. Nothing was saved." in db.fails(sheet(db, {"hsd": n}, [{}, dict(party_amt=5)]), user=OWNER)
+    assert "at most 200" in db.fails(sheet(db, {"hsd": n}, [{}] * 201), user=OWNER)
+    assert "No invoices" in db.fails(sheet(db, {}, []), user=OWNER)
+    assert "NUMBERS_MOVED" in db.fails(sheet(db, {}, [{}]), user=OWNER)
+    assert "permission denied" in db.fails(sheet(db, {"hsd": n}, [{}]), anon=True)
+    assert db.ok("select count(*) from tally_batches", user=OWNER) == "0"  # no one reads it directly (row level security)
+    assert int(count()) == int(before) + 1 and following(db) == n
+    db.ok("update tally_bridge_jobs set state='superseded' where state in ('pending','leased')")
+
+
 def test_inbound_and_conflict_do_not_overwrite_pending_edit(db):
     a = dict(series="ms", number="MS9999", date="2026-10-19", party="A", vehicle="", qty=10, rate=100, item_amt=1000, party_amt=1000, roff=0)
     daybook(db, dict(number="MS9999"))

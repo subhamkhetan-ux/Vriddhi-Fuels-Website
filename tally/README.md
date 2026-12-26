@@ -282,6 +282,67 @@ exports from its Day Book — made in the app by [`daybook.js`](./daybook.js):
   such an export with every name, address, GSTIN, PAN, vehicle and GUID made up.
 - Vouchers deleted or changed in Tally are left out (the count is shown).
 
+## Invoices from Excel
+
+**Invoices from Excel** (home, under *Records & imports*) makes many new
+invoices from one sheet, for customers with many bills a day.
+
+1. Once per customer: pick it and **Download template**. It is laid out like the
+   staff's own sheets (Date, Vehicle, Amount, RSP, Quantity) and keeps growing:
+   nobody clears old days. They type **Vehicle** and **Amount** in the next empty
+   row, the **Date** in the first bill of a new day and the **RSP** where the
+   price changes; the rows below follow. The rest is locked (no password:
+   *Review → Unprotect Sheet*), and Excel refuses a future or earlier date and
+   text in a number cell. *Bills* and *Day total* are there to compare with the
+   slips. A file holds 6,000 bills. For *Several customers* every row has its own
+   customer, product and rate.
+2. **Choose Excel file.** One day is billed at a time (**Bills of**): yesterday
+   if it still has bills not in the app, else the last day. Older days are
+   ignored; correct a bill already uploaded in Tally, not in the sheet. Every
+   invoice is shown with the number it will get; nothing is saved yet. Other
+   sheets work if their headings are similar (Date, Vehicle, Litres, RSP, Amount).
+3. **Save.** The invoices are saved together and, with the bridge on, posted
+   to Tally in that order; the screen shows how many are confirmed.
+
+- **Numbers.** Invoices are numbered one after another by date, then in the
+  order of the sheet, all in one step (`tally_save_vouchers`): all are saved
+  or none. If someone saves another invoice meanwhile, nothing is saved and
+  the new numbers are shown first. Used numbers are never changed or reused,
+  and a repeated Save never creates the invoices twice. Invoices typed in
+  Tally itself must wait until all are confirmed, or they take the same numbers.
+- **Amount and round off.** The amount is always what Tally itself calculates,
+  Litres × Rate to the paisa, so Tally never changes the rate. The round off is
+  always less, never added:
+  - *Bill amount only*: the fewest litres (2 decimals) that reach it. ₹2,000 at
+    100.74 is 19.86 L = 2000.70, round off −0.70. None if it divides exactly.
+  - *Litres and bill amount*: those litres. If they fall just short, 0.01 L is
+    added and shown: for ₹2,800, 27.79 L is only 2799.56, so 27.80 L = 2800.57,
+    round off −0.57. Litres further off are an error naming the right figure.
+  - *Litres only*: whole litres are billed as they are (30 L = 3022.20).
+    Otherwise paise are dropped, unless the customer's latest such invoice kept
+    them. Typing the exact amount as Bill amount keeps them too.
+  The template's grey columns show the same result while typing (from the amount).
+- **Checks.** Rows that look already entered (same customer, product, date,
+  vehicle and amount) are not ticked. Unknown customers are asked for once. Future dates, another financial
+  year, a date going back and unreadable figures are errors. A truck whose bill
+  was corrected in Tally that day is not ticked. Old dates, a changed rate, a
+  previous day that was never uploaded and a customer missing from the Master
+  import are pointed out.
+- Up to 200 invoices at a time. Cloud mode: re-run `supabase/tally-schema.sql`,
+  then `supabase/tally-bridge.sql`, once.
+
+## Trial
+
+**Settings → Trial → Start a trial** opens a private copy of today's customers,
+prices and invoice numbers in this browser (`?trial`), to try anything, e.g.
+Invoices from Excel. It has no cloud and no bridge, and its XML files name the
+company `VRIDDHI FUELS TEST`, so Tally cannot import them into the real one.
+
+To see the invoices in Tally, use a copy of the company. A copy keeps the same
+name and GUID, so the bridge would take it for the real company: **stop the
+bridge first**, open only the copy, and rename it to `VRIDDHI FUELS TEST` before
+the bridge starts again. **End trial** removes the copy from the browser.
+
 ## Bulk bills & slips
 
 **Bulk bills & slips** (home, under *Records & imports*) prints the tanker
