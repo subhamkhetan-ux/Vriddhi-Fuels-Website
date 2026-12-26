@@ -115,6 +115,15 @@ test('a sheet uploaded twice is noticed, but real repeats are kept', () => {
   assert.match(r[1].warnings[0], /as row 2/);
 });
 
+test('an earlier day’s rows left in the sheet are pointed out', () => {
+  const vouchers = [{ seriesKey: 'hsd', number: '5001', dateISO: '2026-12-25', party: S, vehicle: 'OD1', partyAmt: 2800 }, { seriesKey: 'hsd', number: '5002', dateISO: '2026-12-25', party: S, vehicle: '', partyAmt: 2800 }];
+  const row = (v, amt) => ['26/12/2026', S, 'Diesel', v, null, 100.74, amt];
+  const r = check([row('OD1', 2800), row('OD1', 3000), row('', 2800)], { vouchers }).rows;
+  assert.deepEqual(r.map(x => [x.repeat, x.pick]), [['2026-12-25', true], [undefined, true], [undefined, true]]);
+  assert.match(r[0].warnings.join(), /Same vehicle and amount as #5001 of 25\/12\/2026/);
+  assert.match(one(['26/12/2026', S, '', 'A', 1, 101.5, null]).warnings.join(), /Rate ₹101\.50; the last was ₹100\.74/);
+});
+
 test('numbers run on without a gap, by date and then in the order of the sheet', () => {
   const rows = check([['26/12/2026', S, 'Diesel', 'C', 1, 100.74, null], ['25/12/2026', S, 'Diesel', 'A', 1, 100.74, null], ['26/12/2026', S, 'Petrol', 'P', 1, 100.74, null],
     ['26/12/2026', S, 'Diesel', 'BAD', 28, 100.74, 2800], ['25/12/2026', S, 'Diesel', 'B', 1, 100.74, null]]);
@@ -139,7 +148,7 @@ test('the template opens in Excel’s own format and reads back as filled', () =
   assert.deepEqual(book.SheetNames, ['Invoices', 'How to fill', 'Lists']);
   const read = () => B.readSheet(X.utils.sheet_to_json(ws, { header: 1, raw: true, blankrows: true, defval: null }));
   assert.equal(read().rows.length, 0);  // nothing filled yet: no invoices
-  X.utils.sheet_add_aoa(ws, [['OD23A3710', 27.8, 100.74, 2800]], { origin: 'D2' });
+  X.utils.sheet_add_aoa(ws, [['OD23A3710', 27.8, 2800]], { origin: 'E2' });
   const r = check([], {}).rows.concat(B.check({ sheet: read(), party: '', date: '', names: {}, today: '2026-12-26', customers: CUSTOMERS, hasMaster: () => true, vouchers: [], rate: () => ({ rate: 1 }) }).rows);
   assert.deepEqual([r.length, r[0].error, r[0].party, r[0].dateISO, r[0].roff], [1, '', S, '2026-12-26', -0.57]);
 });

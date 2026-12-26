@@ -1089,7 +1089,7 @@ def test_a_sheet_of_invoices_is_checked_numbered_and_saved_together(browser,serv
     asked=[];page.on('dialog',lambda d:(asked.append(d.message),d.accept()))
     page.locator('#btSave').click()
     page.locator('#btDone h2').wait_for()
-    assert asked==['Save 2 invoices?\n\nDiesel #12 to #13 (2)\n\nThey are then posted to Tally.']
+    assert asked==['Save 2 invoices?\n\nDiesel #12 to #13 (2)\nTotal ₹3,807.40\n\nThey are then posted to Tally.']
     save,=page.evaluate('saves')
     assert save['p_first']=={'hsd':'12'} and len(save['p_batch'])==36
     assert [(r['party'],r['vehicle'],r['qty'],r['rate'],r['item_amt'],r['roff'],r['party_amt']) for r in save['p_rows']]==[
@@ -1136,12 +1136,29 @@ def test_the_template_is_made_for_the_customer_and_other_files_are_refused_clear
     with page.expect_download() as d: page.locator('#btTemplate').click()
     d.value.save_as(tmp_path/'t.xlsx')
     ws=openpyxl.load_workbook(tmp_path/'t.xlsx')['Invoices']
-    assert d.value.suggested_filename.startswith('Invoices Sample Logistics') and [ws['B2'].value,ws['F2'].value]==[SHEET_CUSTOMER,100.74]
-    assert ws['A3'].value=='=IF(A2="","",A2)' and ws['F61'].value=='=IF(F60="","",F60)'  # one change at the top is enough
-    ws['D2']='OD23A3710';ws['E2']=27.8;ws['G2']=2800;ws.parent.save(tmp_path/'f.xlsx')
+    assert d.value.suggested_filename.startswith('Invoices Sample Logistics') and [ws['B2'].value,ws['D2'].value]==[SHEET_CUSTOMER,100.74]
+    assert ws['A3'].value=='=IF(A2="","",A2)' and ws['D101'].value=='=IF(D100="","",D100)'  # one change at the top is enough
+    # only the cells to type in are open; the rest cannot even be selected
+    opened={c.coordinate for r in ws.iter_rows() for c in r if not c.protection.locked}
+    assert opened=={'A2','D2'}|{f'{c}{r}' for c in 'EFG' for r in range(2,102)}
+    assert all(w.protection.sheet for w in ws.parent) and ws.protection.selectLockedCells and ws.parent.security.lockStructure
+    ws['E2']='OD23A3710';ws['F2']=27.8;ws['G2']=2800;ws.parent.save(tmp_path/'f.xlsx')
     page.locator('#btInput').set_input_files(tmp_path/'f.xlsx')
     page.locator('#btSave').wait_for()
     assert page.locator('#btSave').inner_text()=='Save 1 invoice · #12'
+    page.locator('#btCancel').click()
+    # with several customers their names, products and rates are open on every row as well
+    page.locator('#btCustomer').select_option('')
+    with page.expect_download() as d: page.locator('#btTemplate').click()
+    d.value.save_as(tmp_path/'s.xlsx');ws=openpyxl.load_workbook(tmp_path/'s.xlsx')['Invoices']
+    assert {c.column_letter for r in ws.iter_rows() for c in r if not c.protection.locked}==set('ABCDEFG')
+    # yesterday's row left in the sheet
+    import datetime as dt
+    page.evaluate("()=>{const d=new Date();d.setDate(d.getDate()-1);customerPriceVouchers[0].date=d.toLocaleDateString('en-CA')}")
+    page.locator('#btInput').set_input_files(_sheet([(dt.date.today(),SHEET_CUSTOMER,'Diesel','OD01A1',None,100.74,2800),(dt.date.today(),SHEET_CUSTOMER,'Diesel','OD77',None,100.74,2000)]))
+    page.locator('#btRepeat',has_text='1 of 2 invoices has the same vehicle and amount as an earlier day').wait_for()
+    page.locator('.bk-row input').first.uncheck()
+    assert page.locator('#btRepeat').inner_text()==''
     page.locator('#btCancel').click()
     for sheet,why in ((_sheet([('a','b')],('Name','Phone')),'No headings were found'),(_sheet([]),'no filled rows')):
         page.locator('#btInput').set_input_files(sheet)

@@ -13,7 +13,7 @@
 "use strict";
 
 var MAX = 200;           // invoices saved at a time (tally_save_vouchers)
-var TEMPLATE_ROWS = 60;  // rows the template offers filled with date, customer and rate
+var TEMPLATE_ROWS = 100;  // rows the template offers filled with date, customer and rate
 var PRODUCTS = [["hsd", "Diesel"], ["ms", "Petrol"], ["xg", "XtraGreen"]];
 
 /* ---------------- reading cells ---------------- */
@@ -187,10 +187,15 @@ function check(o){
     if (o.names && o.names[name]) return o.names[name];
     return byExact[name.toLowerCase()] || byNorm[norm(name)] || "";
   }
-  var had = {}, latest = {};
+  var had = {}, latest = {}, before = {};
   o.vouchers.forEach(function(v){
     var k = sameInvoice(v);
     had[k] = (had[k] || 0) + 1;
+    // the customer's bills by vehicle and amount, to notice an earlier day's rows left in the sheet
+    if (readVehicle(v.vehicle)){
+      var b = sameInvoice(Object.assign({}, v, { dateISO: "" }));
+      if (!before[b] || v.dateISO > before[b].dateISO) before[b] = v;
+    }
     if (!latest[v.seriesKey] || v.dateISO > latest[v.seriesKey].dateISO) latest[v.seriesKey] = v;
   });
   var unknown = {}, inSheet = {};
@@ -215,7 +220,7 @@ function check(o){
     var last = o.rate(r.party, r.seriesKey, r.dateISO);
     r.rate = Math.round((s.rate === null ? last.rate : s.rate) * 100) / 100;
     if (s.rate === null) r.warnings.push("Rate ₹" + money(r.rate) + " from " + last.from);
-    else if (last.known && Math.abs(r.rate - last.rate) / last.rate > 0.05) r.warnings.push("Rate ₹" + money(r.rate) + "; the last was ₹" + money(last.rate));
+    else if (last.known && Math.abs(r.rate - last.rate) >= 0.005) r.warnings.push("Rate ₹" + money(r.rate) + "; the last was ₹" + money(last.rate));
     var qty = s.qty === null ? null : Math.round(s.qty * 1000) / 1000, bill = s.bill === null ? null : Math.round(s.bill * 100) / 100;
     var a = amounts(qty, r.rate, bill, s.bill === null && o.habit ? o.habit(r.party) : "");
     if (a.error || !(a.qty > 0 && a.itemAmt > 0)){ fail(a.error || "The amount is too small"); return finish(r); }
@@ -224,6 +229,11 @@ function check(o){
     if (!o.hasMaster(r.party)) r.warnings.push("Not in the Master import: Tally gets it only after the next Master import");
     var k = sameInvoice(r);
     if (had[k] > 0){ had[k]--; r.already = true; r.pick = false; r.warnings.unshift("Already entered: same customer, date, vehicle and amount"); }
+    var old = r.vehicle && before[sameInvoice(Object.assign({}, r, { dateISO: "" }))];
+    if (!r.already && old && old.dateISO < r.dateISO && daysBetween(old.dateISO, r.dateISO) <= 7){
+      r.repeat = old.dateISO;
+      r.warnings.push("Same vehicle and amount as #" + old.number + " of " + dmy(old.dateISO));
+    }
     if (r.vehicle && inSheet[k]) r.warnings.push("Same customer, date, vehicle and amount as row " + inSheet[k]);
     inSheet[k] = inSheet[k] || s.line;
     return finish(r);
@@ -268,74 +278,91 @@ function num(ref, style, n){ return '<c r="' + ref + '" s="' + style + '"><v>' +
 function none(ref, style){ return '<c r="' + ref + '" s="' + style + '"/>'; }
 
 // o: {customers: [names], customer, date (ISO), rate, habit} -> {path: text} of the .xlsx (daybook.js zips it).
-// Vehicle, litres and bill amount are left to fill; the rest is filled for the customer. The
-// grey columns work out what the invoice will be, by the rules of amounts().
+// Only the yellow cells can be selected and typed in: vehicle, litres and bill amount, and the first
+// row's date and rate, which the rows below follow. With no customer chosen, the date, customer,
+// product and rate of every row are open too. The rest is locked (no password: Review > Unprotect
+// Sheet). The grey columns work out what the invoice will be, by the rules of amounts().
 function templateParts(o){
-  var serial = Date.parse(o.date) / 86400000 + 25569, last = TEMPLATE_ROWS + 1, r;
-  var rows = ['<row r="1" ht="30" customHeight="1">' + ["Date", "Customer", "Product", "Vehicle No", "Litres", "Rate", "Bill amount", "Litres in Tally", "Amount in Tally", "Round off", "Final bill"]
-    .map(function(t, i){ return str("ABCDEFGHIJK"[i] + 1, i > 6 ? 7 : 1, t); }).join("") + "</row>"];
+  var serial = Date.parse(o.date) / 86400000 + 25569, last = TEMPLATE_ROWS + 1, r, free = !o.customer;
+  var DATE = 2, TEXT = 3, MONEY = 5, IN = 8;   // a style + IN is the same cell, yellow and open for typing
+  var rows = ['<row r="1" ht="30" customHeight="1">' + ["Date", "Customer", "Product", "Rate", "Vehicle No", "Litres", "Bill amount", "Litres in Tally", "Amount in Tally", "Round off", "Final bill"]
+    .map(function(t, i){ return str("ABCDEFGHIJK"[i] + 1, i > 6 ? 7 : 1, t); }).join("") + str("M1", 7, "Number of bills") + str("N1", 7, "Total of bills") + "</row>"];
   for (r = 2; r <= last; r++)
-    rows.push('<row r="' + r + '">' + (r === 2 ? num("A2", 2, serial) : above("A", 2, serial))
-      + (o.customer ? str("B" + r, 3, o.customer) : none("B" + r, 3)) + str("C" + r, 3, "Diesel") + none("D" + r, 3) + none("E" + r, 4)
-      + (r > 2 ? above("F", 5, o.rate) : o.rate ? num("F2", 5, o.rate) : none("F2", 5)) + none("G" + r, 5)
-      + results(r) + "</row>");
+    rows.push('<row r="' + r + '">' + (r === 2 ? num("A2", DATE + IN, serial) : above("A", free ? DATE + IN : DATE, serial))
+      + (free ? none("B" + r, TEXT + IN) : str("B" + r, TEXT, o.customer)) + str("C" + r, free ? TEXT + IN : TEXT, "Diesel")
+      + (r > 2 ? above("D", free ? MONEY + IN : MONEY, o.rate) : o.rate ? num("D2", MONEY + IN, o.rate) : none("D2", MONEY + IN))
+      + none("E" + r, TEXT + IN) + none("F" + r, 4 + IN) + none("G" + r, MONEY + IN) + results(r)
+      + (r === 2 ? '<c r="M2" s="14"><f>COUNT(K2:K' + last + ')</f><v>0</v></c><c r="N2" s="6"><f>SUM(K2:K' + last + ")</f><v>0</v></c>" : "") + "</row>");
   // the date and rate follow the row above, so the same file is used again by changing the first row
   function above(col, style, value){
     var up = col + (r - 1);
-    return '<c r="' + col + r + '" s="' + style + '"' + (value ? "" : ' t="str"') + "><f>" + esc('IF(' + up + '="","",' + up + ")") + "</f><v>" + (value || "") + "</v></c>";
+    return '<c r="' + col + r + '" s="' + style + '"' + (value ? "" : ' t="str"') + "><f>" + esc("IF(" + up + '="","",' + up + ")") + "</f><v>" + (value || "") + "</v></c>";
   }
   function calc(ref, style, f){ return '<c r="' + ref + '" s="' + style + '" t="str"><f>' + esc(f) + "</f><v></v></c>"; }
   function results(r){
-    var need = "ROUNDUP(ROUND((G#-0.005)/F#,8),2)", empty = 'OR(F#="",AND(E#="",G#=""))';
+    var need = "ROUNDUP(ROUND((G#-0.005)/D#,8),2)", empty = 'OR(NOT(ISNUMBER(D#)),AND(F#="",G#=""))';
     // paise with no bill amount: known for one customer; with several the app decides
     var auto = o.habit === "none" ? "0" : o.customer ? "ROUND(INT(I#)-I#,2)" : '"see app"';
-    return [["H", 4, "IF(" + empty + ',"",IF(G#="",E#,IF(E#="",' + need + ",IF(AND(ROUND(E#*F#,2)<G#,ROUND(" + need + "-E#,3)<=0.01)," + need + ",E#))))"],
-      ["I", 5, 'IF(H#="","",ROUND(H#*F#,2))'],
-      ["J", 5, 'IF(H#="","",IF(G#="",IF(INT(E#)=E#,0,' + auto + '),IF(OR(I#<G#,ROUND(I#-G#,2)>MAX(1,ROUND(F#/100+0.01,2))),"check litres",ROUND(G#-I#,2))))'],
-      ["K", 5, 'IF(H#="","",IF(ISNUMBER(J#),I#+J#,""))']]
-      .map(function(c){ return calc(c[0] + r, c[1] === 4 ? 8 : 6, c[2].replace(/#/g, r)); }).join("");
+    return [["H", 8, "IF(" + empty + ',"",IF(G#="",F#,IF(F#="",' + need + ",IF(AND(ROUND(F#*D#,2)<G#,ROUND(" + need + "-F#,3)<=0.01)," + need + ",F#))))"],
+      ["I", 6, 'IF(H#="","",ROUND(H#*D#,2))'],
+      ["J", 6, 'IF(H#="","",IF(G#="",IF(INT(F#)=F#,0,' + auto + '),IF(OR(I#<G#,ROUND(I#-G#,2)>MAX(1,ROUND(D#/100+0.01,2))),"check litres",ROUND(G#-I#,2))))'],
+      ["K", 6, 'IF(H#="","",IF(ISNUMBER(J#),I#+J#,""))']]
+      .map(function(c){ return calc(c[0] + r, c[1], c[2].replace(/#/g, r)); }).join("");
   }
+  var checks = [];
+  function check(type, more, cells, title, text, f1, f2){
+    checks.push('<dataValidation type="' + type + '" ' + more + 'allowBlank="1" showErrorMessage="1" errorTitle="' + title + '" error="' + text + '" sqref="' + cells + '"><formula1>' + esc(f1) + "</formula1>" + (f2 ? "<formula2>" + esc(f2) + "</formula2>" : "") + "</dataValidation>");
+  }
+  function col(c){ return c + "2:" + c + last; }
+  check("date", 'operator="between" ', col("A"), "Date", "Type the date of the bills as dd/mm/yyyy: not a future date, and not more than 60 days old.", "TODAY()-60", "TODAY()");
+  if (o.customers.length) check("list", "", col("B"), "Customer", "Pick the customer from the list.", "Lists!$A$1:$A$" + o.customers.length);
+  check("list", "", col("C"), "Product", "Pick Diesel, Petrol or XtraGreen.", '"' + PRODUCTS.map(function(p){ return p[1]; }).join(",") + '"');
+  check("decimal", 'operator="between" ', col("D"), "Rate", "Type the price per litre, for example 100.74.", "50", "200");
+  check("decimal", 'operator="between" ', col("F"), "Litres", "Type only the number of litres, for example 27.80.", "0.01", "50000");
+  check("decimal", 'operator="between" ', col("G"), "Bill amount", "Type only the amount in rupees, for example 2800.", "1", "10000000");
+  // locked cells cannot even be selected; column widths can still be changed
+  var LOCK = '<sheetProtection sheet="1" objects="1" scenarios="1" formatColumns="0" selectLockedCells="1"/>';
   var sheet = X + "<worksheet " + NS + '><sheetPr><tabColor rgb="FFF4511E"/></sheetPr><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
-    + '<selection pane="bottomLeft" activeCell="D2" sqref="D2"/></sheetView></sheetViews><cols>'
-    + [12, 42, 12, 16, 11, 10, 14, 11, 13, 13, 13].map(function(w, i){ return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join("")
-    + "</cols><sheetData>" + rows.join("") + "</sheetData>"
-    + '<dataValidations count="' + (o.customers.length ? 2 : 1) + '">'
-    + (o.customers.length ? '<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Customer" error="Pick the customer from the list." sqref="B2:B' + (MAX + 1) + '"><formula1>Lists!$A$1:$A$' + o.customers.length + "</formula1></dataValidation>" : "")
-    + '<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Product" error="Diesel, Petrol or XtraGreen." sqref="C2:C' + (MAX + 1) + '"><formula1>"' + PRODUCTS.map(function(p){ return p[1]; }).join(",") + '"</formula1></dataValidation></dataValidations>'
+    + '<selection pane="bottomLeft" activeCell="E2" sqref="E2"/></sheetView></sheetViews><cols>'
+    + [12, 42, 11, 10, 16, 11, 14, 11, 13, 13, 13, 3, 11, 15].map(function(w, i){ return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join("")
+    + "</cols><sheetData>" + rows.join("") + "</sheetData>" + LOCK
+    + '<conditionalFormatting sqref="' + col("J") + '"><cfRule type="expression" dxfId="0" priority="1"><formula>J2="check litres"</formula></cfRule></conditionalFormatting>'
+    + '<dataValidations count="' + checks.length + '">' + checks.join("") + "</dataValidations>"
     + '<pageMargins left="0.5" right="0.5" top="0.5" bottom="0.5" header="0.3" footer="0.3"/></worksheet>';
-  var help = ["One row is one invoice. Fill Vehicle No, then Litres, Bill amount or both; change the date, customer or rate where needed.",
-    "Use this file again every day: clear Vehicle No, Litres and Bill amount, then change the date (and the rate, if the price changed) in the first row. The rows below follow it.",
-    "The grey columns show what Tally will have: Litres × Rate to the paisa, the round off and the final bill. The rate is never changed.",
-    "A bill for a round amount (₹2,000): type the Bill amount. Litres can be left empty: they are worked out to 2 decimals (19.86 L × 100.74 = 2000.70, round off −0.70).",
-    "The round off is always less, never added. If your litres fall just short, 0.01 L is added: for ₹2,800, 27.79 L is only 2799.56, so 27.80 L = 2800.57 and round off −0.57. 'check litres' means the litres and the bill amount do not belong together.",
+  var help = ["Type only in the yellow cells. One row is one bill: Vehicle No, then the Bill amount. The other cells are locked.",
+    "Every day: 1) select yesterday's Vehicle No, Litres and Bill amount and press Delete; 2) change the Date in the first row, the rows below follow it; 3) if the price changed, change the Rate in the first row; 4) type today's bills.",
+    "Before uploading, compare Number of bills and Total of bills (on the right) with your slips.",
+    "Litres can be left empty: they are worked out from the bill amount to 2 decimals (₹2,000 is 19.86 L × 100.74 = 2000.70, round off −0.70). The rate is never changed.",
+    "The round off is always less, never added. If your litres fall just short, 0.01 L is added: for ₹2,800, 27.79 L is only 2799.56, so 27.80 L = 2800.57 and round off −0.57.",
+    "'check litres' in red: the litres and the bill amount do not belong together. Correct one of them.",
     "Bill amount empty: whole litres are billed as they are (30 L = 3022.20, no round off); otherwise the paise are dropped, unless this customer's earlier bills kept them. To keep the paise, type the exact amount as Bill amount.",
-    "Rows with no vehicle, litres or amount are ignored. Up to " + MAX + " invoices at a time.",
-    "Do not type invoice numbers. The app shows the numbers before saving and gives them one after another, by date, then in the order of the rows.",
+    "Rows with no vehicle, litres or amount are ignored. Do not type invoice numbers: the app shows them before saving, by date, then in the order of the rows.",
     "Upload the file in the Tally app: Records & imports → Invoices from Excel."];
   function simple(lines, width, style){
     return X + "<worksheet " + NS + '><cols><col min="1" max="1" width="' + width + '" customWidth="1"/></cols><sheetData>'
-      + lines.map(function(t, i){ return '<row r="' + (i + 1) + '">' + str("A" + (i + 1), style, t) + "</row>"; }).join("") + "</sheetData></worksheet>";
+      + lines.map(function(t, i){ return '<row r="' + (i + 1) + '">' + str("A" + (i + 1), style, t) + "</row>"; }).join("") + "</sheetData>" + LOCK + "</worksheet>";
   }
   function font(more, color){ return "<font>" + more + '<sz val="11"/><color rgb="' + color + '"/><name val="Calibri"/><family val="2"/></font>'; }
-  function xf(fmt, f, fill, align){ return '<xf numFmtId="' + fmt + '" fontId="' + f + '" fillId="' + fill + '" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">' + align + "</xf>"; }
+  function xf(fmt, f, fill, align, open){ return '<xf numFmtId="' + fmt + '" fontId="' + f + '" fillId="' + fill + '" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"' + (open ? ' applyProtection="1">' + align + '<protection locked="0"/>' : ">" + align) + "</xf>"; }
   var edge = ["left", "right", "top", "bottom"].map(function(s){ return "<" + s + ' style="thin"><color rgb="FFD9D9D9"/></' + s + ">"; }).join("");
   var styles = X + "<styleSheet " + NS + '><numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="0.0##"/></numFmts>'
     + '<fonts count="3">' + font("", "FF000000") + font("<b/>", "FFFFFFFF") + font("<i/>", "FF7F7F7F") + "</fonts>"
-    + '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
-    + '<fill><patternFill patternType="solid"><fgColor rgb="FFF4511E"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/></patternFill></fill></fills>'
+    + '<fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFF4511E"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFFF7CC"/></patternFill></fill></fills>'
     + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>' + edge + "<diagonal/></border></borders>"
-    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="15"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
     + xf(0, 1, 2, '<alignment horizontal="center" vertical="center" wrapText="1"/>') + xf(164, 0, 0, '<alignment horizontal="center"/>') + xf(0, 0, 0, "") + xf(165, 0, 0, "") + xf(2, 0, 0, "")
     + xf(2, 2, 3, "") + xf(0, 2, 3, '<alignment horizontal="center" vertical="center" wrapText="1"/>') + xf(165, 2, 3, "")
-    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>'
-    + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
+    + xf(164, 0, 4, '<alignment horizontal="center"/>', 1) + xf(49, 0, 4, "", 1) + xf(165, 0, 4, "", 1) + xf(2, 0, 4, "", 1) + xf(1, 2, 3, "") + "</cellXfs>"
+    + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles><dxfs count="1"><dxf><font><b/><color rgb="FFFFFFFF"/></font><fill><patternFill patternType="solid"><fgColor rgb="FFC62828"/><bgColor rgb="FFC62828"/></patternFill></fill></dxf></dxfs></styleSheet>';
   var sheets = [["Invoices", "sheet1"], ["How to fill", "sheet2"], ["Lists", "sheet3"]];
   return {
     "[Content_Types].xml": X + '<Types xmlns="' + PKG + 'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
       + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
       + sheets.map(function(s){ return '<Override PartName="/xl/worksheets/' + s[1] + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'; }).join("") + "</Types>",
     "_rels/.rels": X + '<Relationships xmlns="' + PKG + 'relationships"><Relationship Id="rId1" Type="' + OFFICE + '/officeDocument" Target="xl/workbook.xml"/></Relationships>',
-    "xl/workbook.xml": X + "<workbook " + NS + ' xmlns:r="' + OFFICE + '"><sheets>'
+    "xl/workbook.xml": X + "<workbook " + NS + ' xmlns:r="' + OFFICE + '"><workbookProtection lockStructure="1"/><sheets>'
       + sheets.map(function(s, i){ return '<sheet name="' + s[0] + '" sheetId="' + (i + 1) + '"' + (s[0] === "Lists" ? ' state="hidden"' : "") + ' r:id="rId' + (i + 1) + '"/>'; }).join("") + '</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>',
     "xl/_rels/workbook.xml.rels": X + '<Relationships xmlns="' + PKG + 'relationships">'
       + sheets.map(function(s, i){ return '<Relationship Id="rId' + (i + 1) + '" Type="' + OFFICE + '/worksheet" Target="worksheets/' + s[1] + '.xml"/>'; }).join("") + '<Relationship Id="rId4" Type="' + OFFICE + '/styles" Target="styles.xml"/></Relationships>',

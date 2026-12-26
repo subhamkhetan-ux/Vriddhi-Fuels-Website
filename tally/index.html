@@ -610,7 +610,7 @@ details.sl-head summary{cursor:pointer;font-size:14px;font-weight:650}
   <div id="btStart">
     <div class="card">
       <h2 class="cardtitle">1 · Get the template</h2>
-      <div class="hint" style="margin-top:2px">One row is one invoice. The date, customer and rate are filled in; you type the vehicle and the litres, the bill amount or both. The sheet shows what Tally will calculate.</div>
+      <div class="hint" style="margin-top:2px">One row is one invoice. Type only in its yellow cells: the vehicle and the bill amount. The rest is filled in and locked. Use the same file every day.</div>
       <div class="frow">
         <div class="field">
           <label for="btCustomer">Customer</label>
@@ -4416,6 +4416,11 @@ function checkBatch(){
   batch.result.rows.forEach(function(r){ if (r.line in batch.picks && !r.error) r.pick = batch.picks[r.line]; });
   batch.plan = VFBatch.plan(batch.result.rows, freeNumbers, batch.result.latest);
 }
+// rows that look like an earlier day's, left in a sheet that is used again
+function batchRepeats(rows){
+  var n = rows.filter(function(r){ return r.repeat; }).length;
+  return n ? n + " of " + plural(rows.length, "invoice") + (n === 1 ? " has" : " have") + " the same vehicle and amount as an earlier day. If they were left over in the sheet, untick them." : "";
+}
 function spanText(s){ return "#" + s[1] + (s[3] > 1 ? " to #" + s[2] : ""); }
 
 function renderBatch(){
@@ -4425,7 +4430,7 @@ function renderBatch(){
     + '<div class="bt-sum" id="btSum"></div>'
     + (bad ? '<div class="bt-note">' + plural(bad, "row") + (bad === 1 ? " needs" : " need") + " correction and will be left out. Correct the sheet and upload it again, or save the others now.</div>" : "")
     + (already ? '<div class="bt-note">' + plural(already, "invoice") + (already === 1 ? " looks" : " look") + " already entered and " + (already === 1 ? "is" : "are") + " not ticked. Tick only if it is really another sale.</div>" : "")
-    + '<div id="btLate"></div>'
+    + '<div id="btRepeat"></div><div id="btLate"></div>'
     + batch.result.unknown.map(function(n, i){
       return '<div class="field"><label for="btN' + i + '">“' + escHtml(n) + '” in the sheet is</label><select id="btN' + i + '" data-name="' + escHtml(n) + '"><option value="">— pick the customer —</option>'
         + state.parties.map(function(p){ return "<option>" + escHtml(p) + "</option>"; }).join("") + "</select></div>";
@@ -4455,6 +4460,8 @@ function paintBatch(){
   });
   $("btSum").innerHTML = "<div><b>" + (p.spans.map(spanText).map(escHtml).join(", ") || "—") + "</b><span>" + plural(p.rows.length, "invoice") + " to save</span></div>"
     + "<div><b>" + escHtml(fmtLitres(litres)) + " L</b><span>Litres</span></div><div><b>" + inr(value) + "</b><span>Bill total</span></div>";
+  var left = batchRepeats(p.rows);
+  $("btRepeat").innerHTML = left ? '<div class="bt-note">' + left + "</div>" : "";
   $("btLate").innerHTML = p.late.map(function(l){
     return '<div class="bt-note">' + escHtml(TALLY.series[l.seriesKey].label) + " invoice #" + escHtml(l.number) + " is already dated " + escHtml(VFBatch.dmy(l.dateISO))
       + ". These get later numbers with an earlier date, because used numbers are never changed.</div>";
@@ -4486,7 +4493,7 @@ $("btReview").addEventListener("click", function(e){
 function saveBatch(){
   if (batch.saving) return;
   var again = batch.retry, p = again || batch.plan, spans = p.spans.map(function(s){ return TALLY.series[s[0]].label + " " + spanText(s) + " (" + s[3] + ")"; }).join("\n");
-  if (!again && !confirm("Save " + plural(p.rows.length, "invoice") + "?\n\n" + spans + (bridgeActive() ? "\n\nThey are then posted to Tally." : ""))) return;
+  if (!again && !confirm("Save " + plural(p.rows.length, "invoice") + "?\n\n" + spans + "\nTotal " + inr(p.rows.reduce(function(t, r){ return t + r.partyAmt; }, 0)) + (batchRepeats(p.rows) ? "\n\n" + batchRepeats(p.rows) : "") + (bridgeActive() ? "\n\nThey are then posted to Tally." : ""))) return;
   batch.saving = true; $("btSaveError").hidden = true; paintBatch();
   backend.saveVouchers(batch.id, p.first, p.rows).then(function(res){
     batch.saved = res.saved; batch.sheet = batch.retry = null; batch.saving = false;

@@ -289,7 +289,10 @@ invoices from one sheet, for customers with many bills a day.
 
 1. Pick the customer and date and **Download template**: one row is one
    invoice, with the date, customer, product and rate filled in. Type the
-   vehicle, litres and bill amount. The same file can be used every day: clear
+   vehicle, litres and bill amount in the **yellow cells**; everything else is
+   locked (no password: *Review → Unprotect Sheet*), and Excel refuses a future
+   date or text in a number cell. For *Several customers* the date, customer,
+   product and rate of every row are open too. The same file can be used every day: clear
    those three columns and change the date (and the rate, if it changed) in the
    first row; the rows below follow it.
 2. **Choose Excel file.** Every invoice is shown with the number it will get;
@@ -318,7 +321,8 @@ invoices from one sheet, for customers with many bills a day.
   The template's grey columns show the same result while typing.
 - **Checks.** Rows that look already entered (same customer, product, date,
   vehicle and amount) are not ticked. Unknown customers are asked for once. Future dates, another financial
-  year and unreadable figures are errors; old dates, an unusual rate and a
+  year and unreadable figures are errors; old dates, an unusual rate rows with the same
+  vehicle and amount as an earlier day (left in the sheet?) and a
   customer missing from the Master import are pointed out.
 - Up to 200 invoices at a time. Cloud mode: re-run `supabase/tally-schema.sql`,
   then `supabase/tally-bridge.sql`, once.
