@@ -113,22 +113,49 @@ function readSheet(cells, date1904){
 
 /* ---------------- one invoice's amounts ---------------- */
 
-// calc = the app's computeVoucher(mode, value, rate, roundOff), so an invoice from a
-// sheet has exactly the amounts the voucher screen gives. The round-off is the bill
-// amount less litres × rate, so the rate is never changed to fit the amount, as Tally's own
-// screen does (27.79 L × 100.74 = 2799.56, billed 2800: round off +0.44).
-// Litres noted to one decimal can be up to 0.05 L off: such a round-off is questioned
-// ("large"), a larger one means a wrong figure.
-function amounts(qty, rate, bill, calc){
-  if (qty != null && bill != null){
-    var c = calc("qty", qty, rate, 0), roff = Math.round((bill - c.itemAmt) * 100) / 100;
-    if (Math.abs(roff) >= 1 && Math.abs(roff) > rate * 0.05 + 0.01)
-      return { error: money(qty, 3) + " L × ₹" + money(rate) + " is ₹" + money(c.itemAmt) + ", but the bill amount says ₹" + money(bill) };
-    c = calc("qty", qty, rate, roff);
-    c.large = Math.abs(roff) >= 1;
-    return c;
+// What Tally's invoice entry calculates: litres (3 decimals) × rate, rounded to the paisa.
+// Whole numbers throughout, so no binary fraction ever tips a half paisa the wrong way.
+function lineAmount(qty, rate){ return Math.round(Math.round(qty * 1000) * Math.round(rate * 100) / 1000) / 100; }
+// The fewest litres, to the pump's 2 decimals, whose amount reaches the bill.
+function litresFor(bill, rate){ return Math.ceil((Math.round(bill * 100) * 100 - 50) / Math.round(rate * 100)) / 100; }
+
+// The amount is always Tally's own litres × rate, so Tally has no reason to change the rate.
+// The round-off is what is left above the bill: always less, never added.
+// - Bill amount only: litresFor() (₹2,000 at 100.74 is 19.86 L = 2000.70, round off −0.70).
+// - Litres and bill amount: those litres; 0.01 L is added when they fall just short
+//   (27.79 L is 2799.56; 27.80 L is 2800.57, round off −0.57, as billed in Tally by hand).
+//   Litres further off are a wrong figure.
+// - Litres only: whole litres (30 L = 3022.20) are billed as they are; otherwise paise are
+//   dropped unless `habit` is "none" (this customer's bills are kept with paise).
+function amounts(qty, rate, bill, habit){
+  var out = { qty: qty, note: "" };
+  if (bill != null){
+    var need = litresFor(bill, rate), step = Math.max(1, rate / 100 + 0.01);
+    if (qty == null) out.qty = need;
+    else if (lineAmount(qty, rate) < bill && Math.round((need - qty) * 1000) <= 10){
+      out.qty = need;
+      out.note = "Litres " + money(qty, 3) + " → " + money(need, 3) + ": " + money(qty, 3) + " L is only ₹" + money(lineAmount(qty, rate)) + ", and the round off is never added";
+    }
+    out.itemAmt = lineAmount(out.qty, rate);
+    if (out.itemAmt < bill || out.itemAmt - bill > step)
+      return { error: money(qty, 3) + " L × ₹" + money(rate) + " is ₹" + money(out.itemAmt) + ", but the bill amount says ₹" + money(bill) + " (that is " + money(need, 3) + " L)" };
+    out.partyAmt = bill;
+  } else {
+    out.itemAmt = lineAmount(qty, rate);
+    out.partyAmt = Number.isInteger(qty) || habit === "none" ? out.itemAmt : Math.floor(out.itemAmt);
   }
-  return qty != null ? calc("qty", qty, rate, 0) : calc("amount", bill, rate, 0);
+  out.roff = Math.round((out.partyAmt - out.itemAmt) * 100) / 100;
+  return out;
+}
+// How a customer's bills by part litres were made: "down" (paise dropped), "none" (kept) or "" (not known).
+// vouchers: [{dateISO, party, qty, itemAmt, roff}]; the latest one that shows it decides.
+function habit(vouchers, party){
+  var best = null;
+  vouchers.forEach(function(v){
+    if (v.party !== party || !(v.qty > 0) || Number.isInteger(Number(v.qty)) || (!v.roff && Number.isInteger(Number(v.itemAmt)))) return;
+    if (!best || v.dateISO >= best.dateISO) best = v;
+  });
+  return !best ? "" : best.roff ? "down" : "none";
 }
 function money(n, places){
   return Number(n).toLocaleString("en-IN", { minimumFractionDigits: places ? 0 : 2, maximumFractionDigits: places || 2 });
@@ -144,7 +171,7 @@ function sameInvoice(v){
    o: {sheet: readSheet(), party (for rows without a customer), date (for rows without a date),
        names: {name in the sheet: customer chosen}, today, customers: [names], hasMaster(name),
        vouchers: [{seriesKey, number, dateISO, party, vehicle, partyAmt}] (already in the app),
-       rate(party, seriesKey, date) -> {rate, from}, calc: computeVoucher, normName}
+       rate(party, seriesKey, date) -> {rate, from}, habit(party): see habit(), normName}
    -> {rows (in invoice order), unknown: [customer names not found], notes: []}
    A row: {line, seriesKey, dateISO, party, vehicle, qty, rate, itemAmt, partyAmt, roff,
            error ("" when it can be saved), warnings: [], pick} */
@@ -189,10 +216,11 @@ function check(o){
     r.rate = Math.round((s.rate === null ? last.rate : s.rate) * 100) / 100;
     if (s.rate === null) r.warnings.push("Rate ₹" + money(r.rate) + " from " + last.from);
     else if (last.known && Math.abs(r.rate - last.rate) / last.rate > 0.05) r.warnings.push("Rate ₹" + money(r.rate) + "; the last was ₹" + money(last.rate));
-    var a = amounts(s.qty, r.rate, s.bill, o.calc);
+    var qty = s.qty === null ? null : Math.round(s.qty * 1000) / 1000, bill = s.bill === null ? null : Math.round(s.bill * 100) / 100;
+    var a = amounts(qty, r.rate, bill, s.bill === null && o.habit ? o.habit(r.party) : "");
     if (a.error || !(a.qty > 0 && a.itemAmt > 0)){ fail(a.error || "The amount is too small"); return finish(r); }
     r.qty = a.qty; r.itemAmt = a.itemAmt; r.partyAmt = a.partyAmt; r.roff = a.roff;
-    if (a.large){ r.pick = false; r.warnings.push("Round off ₹" + money(Math.abs(a.roff)) + " is large: check the litres, then tick it if it is right"); }
+    if (a.note) r.warnings.push(a.note);
     if (!o.hasMaster(r.party)) r.warnings.push("Not in the Master import: Tally gets it only after the next Master import");
     var k = sameInvoice(r);
     if (had[k] > 0){ had[k]--; r.already = true; r.pick = false; r.warnings.unshift("Already entered: same customer, date, vehicle and amount"); }
@@ -239,28 +267,42 @@ function str(ref, style, t){ return '<c r="' + ref + '" s="' + style + '" t="inl
 function num(ref, style, n){ return '<c r="' + ref + '" s="' + style + '"><v>' + n + "</v></c>"; }
 function none(ref, style){ return '<c r="' + ref + '" s="' + style + '"/>'; }
 
-// o: {customers: [names], customer, date (ISO), rate} -> {path: text} of the .xlsx (daybook.js zips it).
-// Vehicle, litres and bill amount are left to fill; the rest is filled for the customer.
+// o: {customers: [names], customer, date (ISO), rate, habit} -> {path: text} of the .xlsx (daybook.js zips it).
+// Vehicle, litres and bill amount are left to fill; the rest is filled for the customer. The
+// grey columns work out what the invoice will be, by the rules of amounts().
 function templateParts(o){
   var serial = Date.parse(o.date) / 86400000 + 25569, last = TEMPLATE_ROWS + 1, r;
-  var rows = ['<row r="1" ht="30" customHeight="1">' + ["Date", "Customer", "Product", "Vehicle No", "Litres", "Rate", "Bill amount", "Round off (automatic)"]
-    .map(function(t, i){ return str("ABCDEFGH"[i] + 1, i === 7 ? 7 : 1, t); }).join("") + "</row>"];
+  var rows = ['<row r="1" ht="30" customHeight="1">' + ["Date", "Customer", "Product", "Vehicle No", "Litres", "Rate", "Bill amount", "Litres in Tally", "Amount in Tally", "Round off", "Final bill"]
+    .map(function(t, i){ return str("ABCDEFGHIJK"[i] + 1, i > 6 ? 7 : 1, t); }).join("") + "</row>"];
   for (r = 2; r <= last; r++)
     rows.push('<row r="' + r + '">' + num("A" + r, 2, serial)
       + (o.customer ? str("B" + r, 3, o.customer) : none("B" + r, 3)) + str("C" + r, 3, "Diesel") + none("D" + r, 3) + none("E" + r, 4)
       + (o.rate ? num("F" + r, 5, o.rate) : none("F" + r, 5)) + none("G" + r, 5)
-      + '<c r="H' + r + '" s="6" t="str"><f>IF(OR(E' + r + '="",F' + r + '="",G' + r + '=""),"",ROUND(G' + r + "-ROUND(E" + r + "*F" + r + ',2),2))</f><v></v></c></row>');
+      + results(r) + "</row>");
+  function calc(ref, style, f){ return '<c r="' + ref + '" s="' + style + '" t="str"><f>' + esc(f) + "</f><v></v></c>"; }
+  function results(r){
+    var need = "ROUNDUP(ROUND((G#-0.005)/F#,8),2)", empty = 'OR(F#="",AND(E#="",G#=""))';
+    // paise with no bill amount: known for one customer; with several the app decides
+    var auto = o.habit === "none" ? "0" : o.customer ? "ROUND(INT(I#)-I#,2)" : '"see app"';
+    return [["H", 4, "IF(" + empty + ',"",IF(G#="",E#,IF(E#="",' + need + ",IF(AND(ROUND(E#*F#,2)<G#,ROUND(" + need + "-E#,3)<=0.01)," + need + ",E#))))"],
+      ["I", 5, 'IF(H#="","",ROUND(H#*F#,2))'],
+      ["J", 5, 'IF(H#="","",IF(G#="",IF(INT(E#)=E#,0,' + auto + '),IF(OR(I#<G#,ROUND(I#-G#,2)>MAX(1,ROUND(F#/100+0.01,2))),"check litres",ROUND(G#-I#,2))))'],
+      ["K", 5, 'IF(H#="","",IF(ISNUMBER(J#),I#+J#,""))']]
+      .map(function(c){ return calc(c[0] + r, c[1] === 4 ? 8 : 6, c[2].replace(/#/g, r)); }).join("");
+  }
   var sheet = X + "<worksheet " + NS + '><sheetPr><tabColor rgb="FFF4511E"/></sheetPr><sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
     + '<selection pane="bottomLeft" activeCell="D2" sqref="D2"/></sheetView></sheetViews><cols>'
-    + [12, 42, 12, 16, 11, 10, 14, 14].map(function(w, i){ return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join("")
+    + [12, 42, 12, 16, 11, 10, 14, 11, 13, 13, 13].map(function(w, i){ return '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + w + '" customWidth="1"/>'; }).join("")
     + "</cols><sheetData>" + rows.join("") + "</sheetData>"
     + '<dataValidations count="' + (o.customers.length ? 2 : 1) + '">'
     + (o.customers.length ? '<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Customer" error="Pick the customer from the list." sqref="B2:B' + (MAX + 1) + '"><formula1>Lists!$A$1:$A$' + o.customers.length + "</formula1></dataValidation>" : "")
     + '<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Product" error="Diesel, Petrol or XtraGreen." sqref="C2:C' + (MAX + 1) + '"><formula1>"' + PRODUCTS.map(function(p){ return p[1]; }).join(",") + '"</formula1></dataValidation></dataValidations>'
     + '<pageMargins left="0.5" right="0.5" top="0.5" bottom="0.5" header="0.3" footer="0.3"/></worksheet>';
-  var help = ["One row is one invoice. Fill Vehicle No, Litres and Bill amount; change the date, customer or rate where needed.",
-    "Bill amount is what the customer pays. The rate stays as typed; the difference from Litres × Rate becomes the round off (27.79 L × 100.74 = 2799.56, billed 2800: round off +0.44). A round off of ₹1 or more is shown for you to check.",
-    "Leave Bill amount empty for Litres × Rate exactly, or leave Litres empty to work it out from the amount.",
+  var help = ["One row is one invoice. Fill Vehicle No, then Litres, Bill amount or both; change the date, customer or rate where needed.",
+    "The grey columns show what Tally will have: Litres × Rate to the paisa, the round off and the final bill. The rate is never changed.",
+    "A bill for a round amount (₹2,000): type the Bill amount. Litres can be left empty: they are worked out to 2 decimals (19.86 L × 100.74 = 2000.70, round off −0.70).",
+    "The round off is always less, never added. If your litres fall just short, 0.01 L is added: for ₹2,800, 27.79 L is only 2799.56, so 27.80 L = 2800.57 and round off −0.57. 'check litres' means the litres and the bill amount do not belong together.",
+    "Bill amount empty: whole litres are billed as they are (30 L = 3022.20, no round off); otherwise the paise are dropped, unless this customer's earlier bills kept them. To keep the paise, type the exact amount as Bill amount.",
     "Rows with no vehicle, litres or amount are ignored. Up to " + MAX + " invoices at a time.",
     "Do not type invoice numbers. The app shows the numbers before saving and gives them one after another, by date, then in the order of the rows.",
     "Upload the file in the Tally app: Records & imports → Invoices from Excel."];
@@ -276,9 +318,9 @@ function templateParts(o){
     + '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFF4511E"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/></patternFill></fill></fills>'
     + '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>' + edge + "<diagonal/></border></borders>"
-    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
     + xf(0, 1, 2, '<alignment horizontal="center" vertical="center" wrapText="1"/>') + xf(164, 0, 0, '<alignment horizontal="center"/>') + xf(0, 0, 0, "") + xf(165, 0, 0, "") + xf(2, 0, 0, "")
-    + xf(2, 2, 3, "") + xf(0, 2, 3, '<alignment horizontal="center" vertical="center" wrapText="1"/>')
+    + xf(2, 2, 3, "") + xf(0, 2, 3, '<alignment horizontal="center" vertical="center" wrapText="1"/>') + xf(165, 2, 3, "")
     + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>'
     + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
   var sheets = [["Invoices", "sheet1"], ["How to fill", "sheet2"], ["Lists", "sheet3"]];
@@ -293,12 +335,12 @@ function templateParts(o){
       + sheets.map(function(s, i){ return '<Relationship Id="rId' + (i + 1) + '" Type="' + OFFICE + '/worksheet" Target="worksheets/' + s[1] + '.xml"/>'; }).join("") + '<Relationship Id="rId4" Type="' + OFFICE + '/styles" Target="styles.xml"/></Relationships>',
     "xl/styles.xml": styles,
     "xl/worksheets/sheet1.xml": sheet,
-    "xl/worksheets/sheet2.xml": simple(help, 110, 8),
+    "xl/worksheets/sheet2.xml": simple(help, 110, 9),
     "xl/worksheets/sheet3.xml": simple(o.customers.length ? o.customers : [""], 50, 0)
   };
 }
 
-var api = { MAX: MAX, PRODUCTS: PRODUCTS, readDate: readDate, readNumber: readNumber, readProduct: readProduct, readSheet: readSheet, amounts: amounts,
+var api = { MAX: MAX, PRODUCTS: PRODUCTS, readDate: readDate, readNumber: readNumber, readProduct: readProduct, readSheet: readSheet, amounts: amounts, lineAmount: lineAmount, litresFor: litresFor, habit: habit,
   check: check, plan: plan, saveRow: saveRow, templateParts: templateParts, dmy: dmy, money: money };
 if (typeof module !== "undefined" && module.exports) module.exports = api;
 else global.VFBatch = api;

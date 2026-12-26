@@ -302,12 +302,18 @@ invoices from one sheet, for customers with many bills a day.
   the new numbers are shown first. Used numbers are never changed or reused,
   and a repeated Save never creates the invoices twice. Invoices typed in
   Tally itself must wait until all are confirmed, or they take the same numbers.
-- **Round off.** The rate is never changed to fit the amount. Bill amount less
-  Litres × Rate goes to round off: 27.79 L × 100.74 = 2799.56, billed 2800, is
-  +0.44. A round off of ₹1 or more is not ticked by itself (litres noted to one
-  decimal can give it); beyond 0.05 L worth, the row is an error. With no bill
-  amount the invoice is Litres × Rate; with no litres they are worked out from
-  the amount, as on the voucher screen.
+- **Amount and round off.** The amount is always what Tally itself calculates,
+  Litres × Rate to the paisa, so Tally never changes the rate. The round off is
+  always less, never added:
+  - *Bill amount only*: the fewest litres (2 decimals) that reach it. ₹2,000 at
+    100.74 is 19.86 L = 2000.70, round off −0.70. None if it divides exactly.
+  - *Litres and bill amount*: those litres. If they fall just short, 0.01 L is
+    added and shown: for ₹2,800, 27.79 L is only 2799.56, so 27.80 L = 2800.57,
+    round off −0.57. Litres further off are an error naming the right figure.
+  - *Litres only*: whole litres are billed as they are (30 L = 3022.20).
+    Otherwise paise are dropped, unless the customer's latest such invoice kept
+    them. Typing the exact amount as Bill amount keeps them too.
+  The template's grey columns show the same result while typing.
 - **Checks.** Rows that look already entered (same customer, product, date,
   vehicle and amount) are not ticked. Unknown customers are asked for once. Future dates, another financial
   year and unreadable figures are errors; old dates, an unusual rate and a

@@ -1068,7 +1068,7 @@ def test_a_sheet_of_invoices_is_checked_numbered_and_saved_together(browser,serv
     page=_sheet_page(browser,server,width,theme)
     page.locator('#btInput').set_input_files(_sheet([
         (today,c,'Diesel','OD01A1',27.8,100.74,2800),      # already in the app: not ticked
-        (today,c,'Diesel','OD 02 B 2',27.79,100.74,2800),  # rate stays, +0.44 round off
+        (today,c,'Diesel','OD 02 B 2',27.79,100.74,2800),  # a hundredth short: 27.80 L, never a + round off
         (today,'Sample Logistics Pvt. Ltd','Diesel','OD03C3',27.8,100.74,2800),
         (today,c,'Diesel','OD04D4',28,100.74,2800),        # litres and bill disagree
         (today,'Unknown Roadways','Diesel','OD05E5',10,100.74,None),
@@ -1077,7 +1077,7 @@ def test_a_sheet_of_invoices_is_checked_numbered_and_saved_together(browser,serv
     text=page.locator('#btReview').inner_text()
     assert '5 invoices in the sheet' in text and '#12 to #13' in page.locator('#btSum').inner_text() and '₹5,600.00' in page.locator('#btSum').inner_text()
     assert 'but the bill amount says ₹2,800.00' in text and '“Unknown Roadways” is not in the customer list' in text and 'Already entered' in text
-    assert 'round off +0.44' in page.locator('.bk-row',has_text='OD02B2').inner_text() and '@ 100.74' in page.locator('.bk-row',has_text='OD02B2').inner_text()
+    assert 'round off -0.57' in page.locator('.bk-row',has_text='OD02B2').inner_text() and '27.8 L @ 100.74' in page.locator('.bk-row',has_text='OD02B2').inner_text()
     assert [b.is_checked() for b in page.locator('.bk-row input').all()]==[False,True,True,False,False]
     page.screenshot(path=f'/tmp/tally-bridge-sheet-{width}.png',full_page=True)
     # the unknown name is chosen once for all its rows; the numbers follow
@@ -1093,7 +1093,7 @@ def test_a_sheet_of_invoices_is_checked_numbered_and_saved_together(browser,serv
     save,=page.evaluate('saves')
     assert save['p_first']=={'hsd':'12'} and len(save['p_batch'])==36
     assert [(r['party'],r['vehicle'],r['qty'],r['rate'],r['item_amt'],r['roff'],r['party_amt']) for r in save['p_rows']]==[
-        (c,'OD02B2',27.79,100.74,2799.56,0.44,2800),('Other Buyer','OD05E5',10,100.74,1007.4,0,1007.4)]
+        (c,'OD02B2',27.8,100.74,2800.57,-0.57,2800),('Other Buyer','OD05E5',10,100.74,1007.4,0,1007.4)]
     done=page.locator('#btDone').inner_text()
     assert '1 of 2 confirmed in Tally' in done and 'Confirmed in Tally' in done and 'Queued for Tally' in done
     page.screenshot(path=f'/tmp/tally-bridge-sheet-done-{width}.png',full_page=True)

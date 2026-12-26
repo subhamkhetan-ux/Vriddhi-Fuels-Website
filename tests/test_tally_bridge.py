@@ -1377,14 +1377,14 @@ def test_a_read_back_is_not_retried_while_the_export_script_drives_tally(store):
     assert 50 <= clock[0] <= 110 and not any(n == "tally_bridge_finish" for n, _ in cloud.calls)
 
 
-def test_a_round_bill_keeps_the_rate_and_carries_the_difference_as_round_off():
-    """27.79 L at 100.74 billed 2800: Tally gets the rate as it is, with +0.44 round off."""
-    p = dict(PAYLOAD, qty=27.79, rate=100.74, item_amt=2799.56, party_amt=2800, roff=0.44)
+def test_a_round_bill_keeps_the_rate_and_tallys_own_amount():
+    """₹2,000 at 100.74: Tally gets 19.86 L, the rate as it is, its own 2000.70 and −0.70 round off."""
+    p = dict(PAYLOAD, qty=19.86, rate=100.74, item_amt=2000.7, party_amt=2000, roff=-0.7)
     v = parse(voucher_xml("Test Company", p)).find(".//VOUCHER")
     line, (customer, roff) = v.find("ALLINVENTORYENTRIES.LIST"), v.findall("LEDGERENTRIES.LIST")
-    assert (line.findtext("RATE"), line.findtext("ACTUALQTY"), line.findtext("AMOUNT")) == ("100.74/LTR", "27.790 LTR", "2799.56")
-    assert (roff.findtext("LEDGERNAME"), roff.findtext("AMOUNT"), roff.findtext("ISDEEMEDPOSITIVE")) == ("R/off", "0.44", "No")
-    assert customer.findtext("AMOUNT") == "-2800.00" and business_equal(fuel_voucher(v), p)
+    assert (line.findtext("RATE"), line.findtext("ACTUALQTY"), line.findtext("AMOUNT")) == ("100.74/LTR", "19.860 LTR", "2000.70")
+    assert (roff.findtext("LEDGERNAME"), roff.findtext("AMOUNT"), roff.findtext("ISDEEMEDPOSITIVE")) == ("R/off", "-0.70", "No")
+    assert customer.findtext("AMOUNT") == "-2000.00" and business_equal(fuel_voucher(v), p)
 
 
 def test_a_sheet_of_invoices_is_posted_in_one_go_and_in_order(store):

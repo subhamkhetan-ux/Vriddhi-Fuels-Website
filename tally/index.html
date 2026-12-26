@@ -610,7 +610,7 @@ details.sl-head summary{cursor:pointer;font-size:14px;font-weight:650}
   <div id="btStart">
     <div class="card">
       <h2 class="cardtitle">1 · Get the template</h2>
-      <div class="hint" style="margin-top:2px">One row is one invoice. The date, customer and rate are filled in; you type the vehicle, litres and bill amount.</div>
+      <div class="hint" style="margin-top:2px">One row is one invoice. The date, customer and rate are filled in; you type the vehicle and the litres, the bill amount or both. The sheet shows what Tally will calculate.</div>
       <div class="frow">
         <div class="field">
           <label for="btCustomer">Customer</label>
@@ -891,7 +891,7 @@ function computeVoucher(mode, value, rate, roffInput){
     qty = rate > 0 ? trunc3(itemAmt / rate) : 0;
   } else {
     qty = r3(value);
-    itemAmt = r2(qty * rate);
+    itemAmt = Math.round(Math.round(qty * 1000) * Math.round(rate * 10000) / 100000) / 100; // exact to the paisa, as Tally
   }
   var roff = r2(roffInput || 0);
   var partyAmt = r2(itemAmt + roff);
@@ -4338,6 +4338,12 @@ function batchRate(party, seriesKey, dateISO){
   var last = lastCustomerInvoice(party, seriesKey, dateISO);
   return last ? { rate: Number(last.rate), known: true, from: "invoice #" + last.number } : { rate: Number(state.series[seriesKey].rate), known: false, from: "Settings (no earlier invoice)" };
 }
+function batchHabit(party){
+  return VFBatch.habit(state.queue.concat(state.history).filter(function(v){ return !bridgeUnsettled(v); }).map(function(v){
+    var item = v.itemAmt != null ? v.itemAmt : v.amount;
+    return { party: v.party, dateISO: v.dateISO, qty: v.qty, itemAmt: item, roff: v.roff != null ? v.roff : v.partyAmt != null ? r2(v.partyAmt - item) : 0 };
+  }), party);
+}
 function batchView(id){ ["btStart", "btReview", "btDone"].forEach(function(x){ $(x).hidden = x !== id; }); }
 function batchError(text){ $("btError").textContent = text || ""; $("btError").hidden = !text; }
 
@@ -4357,7 +4363,7 @@ $("btCustomer").onchange = function(){ try { localStorage.setItem(LS_BATCH, this
 $("btTemplate").onclick = function(){
   var customer = $("btCustomer").value, day = $("btDate").value || todayISO();
   var file = VFDayBook.zip(VFBatch.templateParts({ customers: state.parties, customer: customer, date: day,
-    rate: customer ? batchRate(customer, "hsd", day).rate : null }));
+    rate: customer ? batchRate(customer, "hsd", day).rate : null, habit: customer ? batchHabit(customer) : "" }));
   var name = "Invoices " + (customer ? customer.replace(/[^A-Za-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 40) + " " : "") + VFSlips.dmy(day) + ".xlsx";
   if (VFSlips.download(new Blob([file], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), name)) toast("Downloaded " + name);
 };
@@ -4403,7 +4409,7 @@ $("btInput").addEventListener("change", function(){
 
 function checkBatch(){
   batch.result = VFBatch.check({ sheet: batch.sheet, party: $("btCustomer").value, date: $("btDate").value, names: batch.names, today: todayISO(),
-    customers: state.parties, normName: VFBilling.normName, calc: computeVoucher, rate: batchRate,
+    customers: state.parties, normName: VFBilling.normName, rate: batchRate, habit: batchHabit,
     hasMaster: function(p){ return !bridgeActive() || !!gstFor(p); },
     vouchers: state.queue.concat(state.history.map(function(v){ return Object.assign({}, v, { partyAmt: v.partyAmt == null ? v.amount : v.partyAmt }); }))
       .filter(function(v){ return v.bridgeState !== "deleted"; }) });

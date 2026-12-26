@@ -20,38 +20,67 @@ const { computeVoucher, nextNumber } = mod.exports;
 const CUSTOMERS = ['Sample Logistics Private Limited', 'Demo & Sons', 'Demo Steel Ltd', 'DEMO STEEL LIMITED'];
 const HEAD = ['Date', 'Customer', 'Product', 'Vehicle No', 'Litres', 'Rate', 'Bill amount'];
 const check = (rows, more = {}) => B.check({ sheet: B.readSheet([more.head || HEAD, ...rows]), party: '', date: '', names: {}, today: '2026-12-26',
-  customers: CUSTOMERS, hasMaster: () => true, vouchers: [], rate: () => ({ rate: 100.74, known: true, from: 'invoice #5000' }), calc: computeVoucher,
+  customers: CUSTOMERS, hasMaster: () => true, vouchers: [], rate: () => ({ rate: 100.74, known: true, from: 'invoice #5000' }),
   normName: s => s.toLowerCase().replace(/private/g, 'pvt').replace(/limited/g, 'ltd').replace(/&/g, 'and').replace(/[^a-z0-9]+/g, ' ').trim(), ...more });
 const one = (row, more) => check([row], more).rows[0];
 const S = 'Sample Logistics Private Limited';
+
+const bill = (qty, amount, rate = 100.74, habit) => { const a = B.amounts(qty, rate, amount, habit); return a.error || [a.qty, a.itemAmt, a.roff, a.partyAmt]; };
 
 test('litres, rate and bill amount give Tally’s own invoice, round-off included', () => {
   const r = one(['26/12/2026', S, 'Diesel', 'od 23-a 3710', 27.8, 100.74, 2800]);
   assert.deepEqual([r.error, r.dateISO, r.seriesKey, r.vehicle, r.qty, r.itemAmt, r.partyAmt, r.roff], ['', '2026-12-26', 'hsd', 'OD23A3710', 27.8, 2800.57, 2800, -0.57]);
   assert.deepEqual(B.saveRow(r), { series: 'hsd', date: '2026-12-26', party: S, vehicle: 'OD23A3710', qty: 27.8, rate: 100.74, item_amt: 2800.57, party_amt: 2800, roff: -0.57 });
-  // no bill amount: litres × rate; no litres: worked out from the amount, as on the voucher screen
-  assert.deepEqual((({ partyAmt, roff }) => [partyAmt, roff])(one(['26/12/2026', S, '', 'A', 27.8, 100.74, null])), [2800.57, 0]);
-  assert.deepEqual((({ qty, partyAmt, roff }) => [qty, partyAmt, roff])(one(['26/12/2026', S, '', 'A', null, 100.74, 20000])), [198.53, 20000, 0]);
 });
 
-test('the rate is never changed to fit the amount: the difference is the round-off', () => {
-  // Tally's own screen changes the rate when litres and amount are typed; the sheet never does
+test('the amount alone gives the same invoices as were made in Tally by hand', () => {
+  assert.deepEqual(bill(null, 2800), [27.8, 2800.57, -0.57, 2800]);
+  assert.deepEqual(bill(null, 4000), [39.71, 4000.39, -0.39, 4000]);
+  assert.deepEqual(bill(null, 300, 109.01), [2.76, 300.87, -0.87, 300]);
+  assert.deepEqual(bill(null, 222, 109.01), [2.04, 222.38, -0.38, 222]);
+  assert.deepEqual(bill(null, 110, 109.01), [1.01, 110.1, -0.1, 110]);
+  assert.deepEqual(bill(20.11, 2025), [20.11, 2025.88, -0.88, 2025]);
+  assert.deepEqual(bill(null, 2000), [19.86, 2000.7, -0.7, 2000]);
+});
+
+test('the paisa is rounded as Tally rounds it, never cut off', () => {
+  for (const [q, rate, item] of [[39.71, 100.74, 4000.39], [1526.31, 100.74, 153760.47], [2.76, 109.01, 300.87], [33.94, 109.01, 3699.8], [1617.64, 100.74, 162961.05]]) assert.equal(B.lineAmount(q, rate), item);
+});
+
+test('no round-off where none is needed', () => {
+  assert.deepEqual(bill(null, 10074), [100, 10074, 0, 10074]);            // divides exactly
+  assert.deepEqual(bill(12000, 1194000, 99.5), [12000, 1194000, 0, 1194000]);
+  for (const [q, amt] of [[30, 3022.2], [35, 3525.9], [45, 4533.3], [321, 32337.54]]) assert.deepEqual(bill(q, null), [q, amt, 0, amt]);  // sold by whole litres
+  assert.deepEqual(bill(33.63, 3387.89), [33.63, 3387.89, 0, 3387.89]);   // the exact amount typed
+  assert.deepEqual(bill(33.63, 3387.88), [33.63, 3387.89, -0.01, 3387.88]);  // the pump's receipt drops the fraction, Tally rounds
+  // litres only, part litres: as this customer's earlier bills were made, else paise dropped
+  assert.deepEqual(bill(27.8, null), [27.8, 2800.57, -0.57, 2800]);
+  assert.deepEqual(bill(27.8, null, 100.74, 'none'), [27.8, 2800.57, 0, 2800.57]);
+  const v = (dateISO, qty, itemAmt, roff, party = S) => ({ party, dateISO, qty, itemAmt, roff });
+  assert.equal(B.habit([v('2026-10-22', 33.63, 3387.88, 0), v('2026-10-23', 30, 3022.2, 0), v('2026-10-24', 807.03, 81300, 0)], S), 'none');
+  assert.equal(B.habit([v('2026-10-22', 33.63, 3387.88, 0), v('2026-10-23', 27.8, 2800.57, -0.57)], S), 'down');
+  assert.equal(B.habit([v('2026-10-23', 27.8, 2800.57, -0.57, 'Other')], S), '');
+  assert.equal(one(['26/12/2026', S, '', 'A', 27.8, 100.74, null], { habit: () => 'none' }).partyAmt, 2800.57);
+});
+
+test('litres a hundredth short are completed and said so; the round-off is never added', () => {
   const r = one(['26/12/2026', S, 'Diesel', 'A', 27.79, 100.74, 2800]);
-  assert.deepEqual([r.error, r.pick, r.qty, r.rate, r.itemAmt, r.roff, r.partyAmt], ['', true, 27.79, 100.74, 2799.56, 0.44, 2800]);
-  for (let i = 1; i <= 400; i++) {  // any whole-rupee bill with litres noted to two decimals fits
-    const bill = 500 + i * 37, x = one(['26/12/2026', S, 'Diesel', 'A', Number((bill / 100.74).toFixed(2)), 100.74, bill]);
-    assert.ok(!x.error && x.pick && x.rate === 100.74 && x.partyAmt === bill && Math.abs(x.itemAmt + x.roff - bill) < 0.001 && Math.abs(x.roff) < 0.52, JSON.stringify(x));
-  }
-  // litres noted to one decimal: ₹2.05 off is questioned, not ticked by itself
-  const big = one(['26/12/2026', S, 'Diesel', 'A', 29.8, 100.74, 3000]);
-  assert.deepEqual([big.error, big.pick, big.roff], ['', false, -2.05]);
-  assert.match(big.warnings.join(), /Round off ₹2\.05 is large/);
+  assert.deepEqual([r.error, r.pick, r.qty, r.rate, r.itemAmt, r.roff, r.partyAmt], ['', true, 27.8, 100.74, 2800.57, -0.57, 2800]);
+  assert.match(r.warnings[0], /Litres 27\.79 → 27\.8: 27\.79 L is only ₹2,799\.56/);
+  const bad = one(['26/12/2026', S, 'Diesel', 'A', 19.8, 100.74, 2000]);
+  assert.equal(bad.pick, false);
+  assert.match(bad.error, /19\.8 L × ₹100\.74 is ₹1,994\.65, but the bill amount says ₹2,000\.00 \(that is 19\.86 L\)/);
+  assert.match(one(['26/12/2026', S, 'Diesel', 'A', 28, 100.74, 2800]).error, /28 L × ₹100\.74 is ₹2,820\.72, but the bill amount says ₹2,800\.00/);
 });
 
-test('a bill amount that does not match the litres is never forced through', () => {
-  const r = one(['26/12/2026', S, 'Diesel', 'A', 28, 100.74, 2800]);
-  assert.match(r.error, /28 L × ₹100\.74 is ₹2,820\.72, but the bill amount says ₹2,800\.00/);
-  assert.equal(r.pick, false);
+test('every whole-rupee bill at any rate: exact to the paisa, fewest litres, never added', () => {
+  const exact = (q3, r2) => Number((BigInt(q3) * BigInt(r2) + 500n) / 1000n);  // paise, half up, no fractions
+  for (let rate = 8501; rate <= 12999; rate += 173) for (let rs = 50; rs <= 60000; rs = Math.ceil(rs * 1.013)) {
+    const a = B.amounts(null, rate / 100, rs), item = Math.round(a.itemAmt * 100), q = Math.round(a.qty * 100);
+    assert.ok(!a.error && item === exact(q * 10, rate) && item >= rs * 100 && exact(q * 10 - 10, rate) < rs * 100
+      && a.partyAmt === rs && a.roff <= 0 && Math.round(a.roff * 100) === rs * 100 - item, `${rate} ${rs} ${JSON.stringify(a)}`);
+    assert.equal(computeVoucher('qty', a.qty, rate / 100, 0).itemAmt, a.itemAmt);  // the voucher screen calculates the same
+  }
 });
 
 test('dates are read day first, as typed or as Excel dates', () => {
@@ -111,6 +140,6 @@ test('the template opens in Excel’s own format and reads back as filled', () =
   const read = () => B.readSheet(X.utils.sheet_to_json(ws, { header: 1, raw: true, blankrows: true, defval: null }));
   assert.equal(read().rows.length, 0);  // nothing filled yet: no invoices
   X.utils.sheet_add_aoa(ws, [['OD23A3710', 27.8, 100.74, 2800]], { origin: 'D2' });
-  const r = check([], {}).rows.concat(B.check({ sheet: read(), party: '', date: '', names: {}, today: '2026-12-26', customers: CUSTOMERS, hasMaster: () => true, vouchers: [], rate: () => ({ rate: 1 }), calc: computeVoucher }).rows);
+  const r = check([], {}).rows.concat(B.check({ sheet: read(), party: '', date: '', names: {}, today: '2026-12-26', customers: CUSTOMERS, hasMaster: () => true, vouchers: [], rate: () => ({ rate: 1 }) }).rows);
   assert.deepEqual([r.length, r[0].error, r[0].party, r[0].dateISO, r[0].roff], [1, '', S, '2026-12-26', -0.57]);
 });
