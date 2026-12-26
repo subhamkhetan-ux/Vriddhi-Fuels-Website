@@ -275,10 +275,15 @@ function templateParts(o){
   var rows = ['<row r="1" ht="30" customHeight="1">' + ["Date", "Customer", "Product", "Vehicle No", "Litres", "Rate", "Bill amount", "Litres in Tally", "Amount in Tally", "Round off", "Final bill"]
     .map(function(t, i){ return str("ABCDEFGHIJK"[i] + 1, i > 6 ? 7 : 1, t); }).join("") + "</row>"];
   for (r = 2; r <= last; r++)
-    rows.push('<row r="' + r + '">' + num("A" + r, 2, serial)
+    rows.push('<row r="' + r + '">' + (r === 2 ? num("A2", 2, serial) : above("A", 2, serial))
       + (o.customer ? str("B" + r, 3, o.customer) : none("B" + r, 3)) + str("C" + r, 3, "Diesel") + none("D" + r, 3) + none("E" + r, 4)
-      + (o.rate ? num("F" + r, 5, o.rate) : none("F" + r, 5)) + none("G" + r, 5)
+      + (r > 2 ? above("F", 5, o.rate) : o.rate ? num("F2", 5, o.rate) : none("F2", 5)) + none("G" + r, 5)
       + results(r) + "</row>");
+  // the date and rate follow the row above, so the same file is used again by changing the first row
+  function above(col, style, value){
+    var up = col + (r - 1);
+    return '<c r="' + col + r + '" s="' + style + '"' + (value ? "" : ' t="str"') + "><f>" + esc('IF(' + up + '="","",' + up + ")") + "</f><v>" + (value || "") + "</v></c>";
+  }
   function calc(ref, style, f){ return '<c r="' + ref + '" s="' + style + '" t="str"><f>' + esc(f) + "</f><v></v></c>"; }
   function results(r){
     var need = "ROUNDUP(ROUND((G#-0.005)/F#,8),2)", empty = 'OR(F#="",AND(E#="",G#=""))';
@@ -299,6 +304,7 @@ function templateParts(o){
     + '<dataValidation type="list" allowBlank="1" showErrorMessage="1" errorTitle="Product" error="Diesel, Petrol or XtraGreen." sqref="C2:C' + (MAX + 1) + '"><formula1>"' + PRODUCTS.map(function(p){ return p[1]; }).join(",") + '"</formula1></dataValidation></dataValidations>'
     + '<pageMargins left="0.5" right="0.5" top="0.5" bottom="0.5" header="0.3" footer="0.3"/></worksheet>';
   var help = ["One row is one invoice. Fill Vehicle No, then Litres, Bill amount or both; change the date, customer or rate where needed.",
+    "Use this file again every day: clear Vehicle No, Litres and Bill amount, then change the date (and the rate, if the price changed) in the first row. The rows below follow it.",
     "The grey columns show what Tally will have: Litres × Rate to the paisa, the round off and the final bill. The rate is never changed.",
     "A bill for a round amount (₹2,000): type the Bill amount. Litres can be left empty: they are worked out to 2 decimals (19.86 L × 100.74 = 2000.70, round off −0.70).",
     "The round off is always less, never added. If your litres fall just short, 0.01 L is added: for ₹2,800, 27.79 L is only 2799.56, so 27.80 L = 2800.57 and round off −0.57. 'check litres' means the litres and the bill amount do not belong together.",

@@ -289,7 +289,9 @@ invoices from one sheet, for customers with many bills a day.
 
 1. Pick the customer and date and **Download template**: one row is one
    invoice, with the date, customer, product and rate filled in. Type the
-   vehicle, litres and bill amount.
+   vehicle, litres and bill amount. The same file can be used every day: clear
+   those three columns and change the date (and the rate, if it changed) in the
+   first row; the rows below follow it.
 2. **Choose Excel file.** Every invoice is shown with the number it will get;
    nothing is saved yet. A sheet of your own works if its headings are similar
    (Date, Customer, Vehicle, Litres, Rate, Amount).

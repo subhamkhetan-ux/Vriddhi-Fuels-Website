@@ -1137,6 +1137,7 @@ def test_the_template_is_made_for_the_customer_and_other_files_are_refused_clear
     d.value.save_as(tmp_path/'t.xlsx')
     ws=openpyxl.load_workbook(tmp_path/'t.xlsx')['Invoices']
     assert d.value.suggested_filename.startswith('Invoices Sample Logistics') and [ws['B2'].value,ws['F2'].value]==[SHEET_CUSTOMER,100.74]
+    assert ws['A3'].value=='=IF(A2="","",A2)' and ws['F61'].value=='=IF(F60="","",F60)'  # one change at the top is enough
     ws['D2']='OD23A3710';ws['E2']=27.8;ws['G2']=2800;ws.parent.save(tmp_path/'f.xlsx')
     page.locator('#btInput').set_input_files(tmp_path/'f.xlsx')
     page.locator('#btSave').wait_for()
