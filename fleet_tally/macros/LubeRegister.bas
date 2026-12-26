@@ -635,6 +635,439 @@ Private Function PickFile(ByVal prompt As String) As String
     If VarType(v) = vbBoolean Then PickFile = "" Else PickFile = CStr(v)
 End Function
 
+Public Function PackOf(ByVal prodName As String, ByRef perPiece As Double, ByRef isKg As Boolean) As Boolean
+    ' The pack size in a Tally product name: "Pride NXT CK4 15W40- 3Ltr" -> 3 litres, "ADON D 100ML BOTTLE" -> 0.1,
+    ' "Break Fluid DOT 4 - 1/4Ltr" -> 0.25, "MP3 Grease - 1KG" -> 1 kg, "Tru4 Craft 10w30 -10x1ltr" -> 10 (a carton),
+    ' "Servo Hypersport F5 -Ltr Pto" -> 1. The LAST size in the name counts (15w-40 is a grade, not a size).
+    Dim s As String, n As Long, i As Long, u As Long, j As Long, e As Long, k As Long
+    Dim units As Variant, tok As String, numS As String, denS As String, v As Double, mult As Double
+    Dim c As String, before As String, after As String, gotOne As Boolean, best As Double, bestKg As Boolean, isK As Boolean
+    s = UCase$(prodName) & " "
+    n = Len(s)
+    units = Array("LTRS", "LTR", "LTS", "KGS", "KG", "ML", "L")
+    For i = 1 To n
+        For u = 0 To UBound(units)
+            tok = units(u)
+            If Mid$(s, i, Len(tok)) = tok Then
+                after = Mid$(s, i + Len(tok), 1)
+                before = " "
+                If i > 1 Then before = Mid$(s, i - 1, 1)
+                If Not IsLetter(after) And Not IsLetter(before) Then
+                    j = i - 1
+                    If j >= 1 Then
+                        If Mid$(s, j, 1) = " " Then j = j - 1
+                    End If
+                    e = j
+                    Do While j >= 1
+                        c = Mid$(s, j, 1)
+                        If (c >= "0" And c <= "9") Or c = "." Then j = j - 1 Else Exit Do
+                    Loop
+                    numS = Mid$(s, j + 1, e - j)
+                    v = 0
+                    If Len(numS) > 0 Then
+                        v = Val(numS)
+                        If j >= 1 Then
+                            If Mid$(s, j, 1) = "/" Then                     ' a fraction: 1/4, 1/2
+                                denS = numS: j = j - 1: e = j
+                                Do While j >= 1
+                                    c = Mid$(s, j, 1)
+                                    If c >= "0" And c <= "9" Then j = j - 1 Else Exit Do
+                                Loop
+                                If e > j And Val(denS) > 0 Then v = Val(Mid$(s, j + 1, e - j)) / Val(denS)
+                            ElseIf Mid$(s, j, 1) = "X" Then                 ' a carton: 10x1ltr
+                                k = j - 1: e = k
+                                Do While k >= 1
+                                    c = Mid$(s, k, 1)
+                                    If c >= "0" And c <= "9" Then k = k - 1 Else Exit Do
+                                Loop
+                                If e > k Then v = v * Val(Mid$(s, k + 1, e - k))
+                            End If
+                        End If
+                    ElseIf tok = "LTR" Or tok = "LTRS" Or tok = "LTS" Then
+                        v = 1                                              ' "-Ltr Pto": one litre
+                    End If
+                    If v > 0 Then
+                        isK = (Left$(tok, 2) = "KG")
+                        If tok = "ML" Then v = v / 1000
+                        best = v: bestKg = isK: gotOne = True
+                    End If
+                End If
+                Exit For
+            End If
+        Next u
+    Next i
+    If gotOne Then
+        perPiece = best
+        isKg = bestKg
+        PackOf = True
+    End If
+End Function
+
+Public Function PackText(ByVal prodName As String) As String
+    ' "3 L", "0.25 L", "1 kg" - or "" when the name has no size.
+    Dim v As Double, k As Boolean
+    If PackOf(prodName, v, k) Then PackText = Format$(v, "0.0##") & IIf(k, " kg", " L")
+End Function
+
+Private Function IsLetter(ByVal c As String) As Boolean
+    IsLetter = (c >= "A" And c <= "Z") Or (c >= "a" And c <= "z")
+End Function
+
+Private Function PackFor(ByVal prodName As String, ByRef perPiece As Double, ByRef isKg As Boolean) As Boolean
+    ' The size from the name; failing that, a product counted in litres on its own (unit LTR, e.g. SYSTEM 68).
+    Dim wsP As Worksheet, r As Long
+    If PackOf(prodName, perPiece, isKg) Then
+        PackFor = True
+        Exit Function
+    End If
+    Set wsP = Host().Worksheets("Products")
+    For r = 2 To LastRow(wsP, 1)
+        If Norm(CStr(wsP.Cells(r, 1).Value)) = Norm(prodName) Then
+            If UCase$(Trim$(CStr(wsP.Cells(r, 2).Value))) = "LTR" Then
+                perPiece = 1: isKg = False: PackFor = True
+            End If
+            Exit For
+        End If
+    Next r
+End Function
+
+'-------------------------------------------------------------------- the sale report
+
+Private Sub RepHead(ByVal ws As Worksheet, ByVal r As Long, ByVal labels As Variant)
+    Dim i As Long
+    For i = 0 To UBound(labels)
+        ws.Cells(r, i + 1).Value = labels(i)
+        ws.Cells(r, i + 1).Font.Bold = True
+        ws.Cells(r, i + 1).Interior.Color = RGB(31, 78, 120)
+        ws.Cells(r, i + 1).Font.Color = RGB(255, 255, 255)
+        ws.Cells(r, i + 1).HorizontalAlignment = IIf(i < 2, xlLeft, xlRight)
+    Next i
+End Sub
+
+Private Sub RepMoney(ByVal ws As Worksheet, ByVal r1 As Long, ByVal r2 As Long, ByVal c1 As Long, ByVal c2 As Long)
+    If r2 >= r1 Then ws.Range(ws.Cells(r1, c1), ws.Cells(r2, c2)).NumberFormat = "#,##0.00;-#,##0.00;-"
+End Sub
+
+Private Function Bar(ByVal v As Double, ByVal mx As Double) As String
+    If mx <= 0 Or v <= 0 Then Exit Function
+    Bar = String$(CLng(v / mx * 24) + 1, ChrW(9608))
+End Function
+
+Public Function SaleReportCore() As String
+    ' A detailed report of the month so far, built from the bills on the Sales sheet (imported or not):
+    ' totals, day by day, product by product, and every bill. Replaces the 'Sale Report' sheet.
+    Dim wsS As Worksheet, wsT As Worksheet, ws As Worksheet, r As Long, o As Long, i As Long, k As Long, d As Long
+    Dim ms As Date, nm As Date, dt As Date, lastD As Date, firstD As Date, t As String, key As String
+    Dim nBills As Long, nSkip As Long, nOther As Long, nDone As Long, aDone As Double, aPend As Double
+    Dim dL(1 To 31) As Double, dK(1 To 31) As Double, pL(1 To 300) As Double, pK(1 To 300) As Double
+    Dim pPer(1 To 300) As Double, pKgF(1 To 300) As Boolean, pKnown(1 To 300) As Boolean, sL As Double, sK As Double, noSize As String, lit As Double
+    Dim dB(1 To 31) As Long, dQ(1 To 31) As Double, dTx(1 To 31) As Double, dGs(1 To 31) As Double, dRo(1 To 31) As Double, dTo(1 To 31) As Double
+    Dim pN(1 To 300) As String, pB(1 To 300) As Long, pQ(1 To 300) As Double, pTx(1 To 300) As Double, pGs(1 To 300) As Double
+    Dim pRo(1 To 300) As Double, pTo(1 To 300) As Double, np As Long, idx As New Collection, pi As Long
+    Dim qty As Double, tx As Double, gs As Double, ro As Double, tot As Double
+    Dim sQ As Double, sTx As Double, sGs As Double, sRo As Double, sTo As Double, mxD As Double, mxDay As Long, cum As Double
+
+    Set wsS = Host().Worksheets("Sales")
+    Set wsT = Host().Worksheets("Stock")
+    ms = DateSerial(Year(wsS.Range("B2").Value), Month(wsS.Range("B2").Value), 1)
+    nm = DateAdd("m", 1, ms)
+    Dim rowOf() As Long, nr As Long
+    ReDim rowOf(1 To SALES_LAST)
+
+    For r = SALES_FIRST To SALES_LAST
+        If Len(CStr(wsS.Cells(r, 2).Value)) > 0 Then
+            t = CStr(wsS.Cells(r, 17).Value)
+            If Not DateOfCell(wsS.Cells(r, 1).Value, dt) Or (Len(t) > 0 And Left$(t, 5) <> "paise") Then
+                nSkip = nSkip + 1
+            Else
+                If dt < ms Or dt >= nm Then
+                    nOther = nOther + 1
+                Else
+                    nr = nr + 1
+                    rowOf(nr) = r
+                    d = Day(dt)
+                    qty = wsS.Cells(r, 3).Value
+                    tx = wsS.Cells(r, 8).Value
+                    gs = wsS.Cells(r, 9).Value + wsS.Cells(r, 10).Value
+                    ro = wsS.Cells(r, 11).Value
+                    tot = wsS.Cells(r, 12).Value
+                    dB(d) = dB(d) + 1: dQ(d) = dQ(d) + qty: dTx(d) = dTx(d) + tx: dGs(d) = dGs(d) + gs: dRo(d) = dRo(d) + ro: dTo(d) = dTo(d) + tot
+                    key = Norm(CStr(wsS.Cells(r, 2).Value))
+                    pi = 0
+                    On Error Resume Next
+                    pi = idx(key)
+                    On Error GoTo 0
+                    If pi = 0 Then
+                        np = np + 1
+                        pi = np
+                        idx.Add pi, key
+                        pN(pi) = CStr(wsS.Cells(r, 2).Value)
+                        pKnown(pi) = PackFor(pN(pi), pPer(pi), pKgF(pi))
+                        If Not pKnown(pi) Then noSize = noSize & IIf(Len(noSize) > 0, "; ", "") & pN(pi)
+                    End If
+                    If pKnown(pi) Then
+                        lit = qty * pPer(pi)
+                        If pKgF(pi) Then
+                            pK(pi) = pK(pi) + lit: dK(d) = dK(d) + lit: sK = sK + lit
+                        Else
+                            pL(pi) = pL(pi) + lit: dL(d) = dL(d) + lit: sL = sL + lit
+                        End If
+                    End If
+                    pB(pi) = pB(pi) + 1: pQ(pi) = pQ(pi) + qty: pTx(pi) = pTx(pi) + tx: pGs(pi) = pGs(pi) + gs: pRo(pi) = pRo(pi) + ro: pTo(pi) = pTo(pi) + tot
+                    nBills = nBills + 1
+                    sQ = sQ + qty: sTx = sTx + tx: sGs = sGs + gs: sRo = sRo + ro: sTo = sTo + tot
+                    If CStr(wsS.Cells(r, 6).Value) = "Yes" Then
+                        nDone = nDone + 1: aDone = aDone + tot
+                    Else
+                        aPend = aPend + tot
+                    End If
+                    If firstD = 0 Or dt < firstD Then firstD = dt
+                    If dt > lastD Then lastD = dt
+                End If
+            End If
+        End If
+    Next r
+
+    If nBills = 0 Then
+        SaleReportCore = "There are no bills in " & Format$(ms, "mmmm yyyy") & " on the Sales sheet yet, so there is no report to make."
+        Exit Function
+    End If
+    For d = 1 To Day(lastD)
+        If dTo(d) > mxD Then mxD = dTo(d): mxDay = d
+    Next d
+
+    ' ---- the sheet ----
+    Application.DisplayAlerts = False
+    On Error Resume Next
+    Host().Worksheets("Sale Report").Delete
+    On Error GoTo 0
+    Application.DisplayAlerts = True
+    Set ws = Host().Worksheets.Add(After:=Host().Worksheets("Summary"))
+    ws.Name = "Sale Report"
+    ws.Cells.Font.Name = "Calibri"
+    ws.Cells.Font.Size = 10
+
+    ws.Range("A1").Value = "LUBE SALE REPORT - " & UCase$(Format$(ms, "mmmm yyyy"))
+    ws.Range("A1").Font.Size = 15
+    ws.Range("A1").Font.Bold = True
+    ws.Range("A2").Value = "Bills from " & Format$(firstD, "dd-mm-yyyy") & " to " & Format$(lastD, "dd-mm-yyyy") & " (the last day with a bill) - " & _
+        Day(lastD) & " day(s) of the month, " & CountDays(dB, Day(lastD)) & " with sales."
+    ws.Range("A3").Value = "Made on " & Format$(Now, "dd-mm-yyyy hh:mm") & " from the Sales sheet. Run SaleReport again to refresh it. " & _
+        "Litres and kg come from the pack size in each product's name (2 x 'Pride NXT CK4 15W40- 3Ltr' = 6 L)."
+    ws.Range("A3").Font.Italic = True
+
+    o = 5
+    ws.Cells(o, 1).Value = "TOTALS"
+    ws.Cells(o, 1).Font.Bold = True
+    o = o + 1
+    ws.Cells(o, 1).Value = "Bills": ws.Cells(o, 2).Value = nBills
+    ws.Cells(o + 1, 1).Value = "Pieces sold": ws.Cells(o + 1, 2).Value = sQ
+    ws.Cells(o + 2, 1).Value = "Litres sold": ws.Cells(o + 2, 2).Value = sL
+    ws.Cells(o + 3, 1).Value = "Kg sold (grease)": ws.Cells(o + 3, 2).Value = sK
+    ws.Cells(o + 4, 1).Value = "Taxable value": ws.Cells(o + 4, 2).Value = sTx
+    ws.Cells(o + 5, 1).Value = "CGST + SGST": ws.Cells(o + 5, 2).Value = sGs
+    ws.Cells(o + 6, 1).Value = "Round off": ws.Cells(o + 6, 2).Value = sRo
+    ws.Cells(o + 7, 1).Value = "BILL TOTAL (all bills)": ws.Cells(o + 7, 2).Value = sTo
+    ws.Cells(o + 7, 1).Font.Bold = True: ws.Cells(o + 7, 2).Font.Bold = True
+    ws.Cells(o, 4).Value = "Average bill": ws.Cells(o, 6).Value = sTo / nBills
+    ws.Cells(o + 1, 4).Value = "Average per day": ws.Cells(o + 1, 6).Value = sTo / Day(lastD)
+    ws.Cells(o + 2, 4).Value = "Best day": ws.Cells(o + 2, 6).Value = Format$(DateSerial(Year(ms), Month(ms), mxDay), "dd-mm-yyyy") & "  (" & Format$(mxD, "#,##0.00") & ")"
+    ws.Cells(o + 3, 4).Value = "Imported in Tally": ws.Cells(o + 3, 6).Value = nDone & " bill(s)  " & Format$(aDone, "#,##0.00")
+    ws.Cells(o + 4, 4).Value = "Waiting to import": ws.Cells(o + 4, 6).Value = (nBills - nDone) & " bill(s)  " & Format$(aPend, "#,##0.00")
+    ws.Cells(o + 5, 4).Value = "Products sold": ws.Cells(o + 5, 6).Value = np
+    ws.Range(ws.Cells(o + 1, 2), ws.Cells(o + 1, 2)).NumberFormat = "#,##0.##"
+    ws.Range(ws.Cells(o + 2, 2), ws.Cells(o + 3, 2)).NumberFormat = "#,##0.0##"
+    RepMoney ws, o + 4, o + 7, 2, 2
+    ws.Range(ws.Cells(o, 6), ws.Cells(o + 1, 6)).NumberFormat = "#,##0.00"
+    ws.Range(ws.Cells(o, 6), ws.Cells(o + 5, 6)).HorizontalAlignment = xlLeft
+    If nSkip + nOther > 0 Then
+        ws.Cells(o + 9, 1).Value = "Not counted: " & nSkip & " row(s) with a problem (see 'Check' on Sales)" & _
+            IIf(nOther > 0, ", " & nOther & " row(s) dated outside " & Format$(ms, "mmmm yyyy"), "") & "."
+        ws.Cells(o + 9, 1).Font.Color = RGB(192, 0, 0)
+    End If
+    If Len(noSize) > 0 Then
+        ws.Cells(o + 10, 1).Value = "No pack size in the name, so not in litres / kg: " & noSize
+        ws.Cells(o + 10, 1).Font.Color = RGB(192, 0, 0)
+    End If
+
+    ' ---- day by day ----
+    o = o + 12
+    ws.Cells(o, 1).Value = "DAY BY DAY"
+    ws.Cells(o, 1).Font.Bold = True
+    o = o + 1
+    RepHead ws, o, Array("Date", "", "Bills", "Pieces", "Litres", "Kg", "Taxable", "CGST + SGST", "Round off", "Bill total", "Total so far")
+    For d = 1 To Day(lastD)
+        o = o + 1
+        dt = DateSerial(Year(ms), Month(ms), d)
+        cum = cum + dTo(d)
+        ws.Cells(o, 1).Value = Format$(dt, "ddd  dd-mm-yyyy")
+        ws.Cells(o, 2).Value = Bar(dTo(d), mxD)
+        ws.Cells(o, 2).Font.Color = RGB(46, 117, 182)
+        ws.Cells(o, 3).Value = dB(d)
+        ws.Cells(o, 4).Value = dQ(d)
+        ws.Cells(o, 5).Value = dL(d)
+        ws.Cells(o, 6).Value = dK(d)
+        ws.Cells(o, 7).Value = dTx(d)
+        ws.Cells(o, 8).Value = dGs(d)
+        ws.Cells(o, 9).Value = dRo(d)
+        ws.Cells(o, 10).Value = dTo(d)
+        ws.Cells(o, 11).Value = cum
+        If dB(d) = 0 Then ws.Range(ws.Cells(o, 1), ws.Cells(o, 11)).Font.Color = RGB(150, 150, 150)
+    Next d
+    o = o + 1
+    ws.Cells(o, 1).Value = "Total"
+    ws.Cells(o, 3).Value = nBills: ws.Cells(o, 4).Value = sQ: ws.Cells(o, 5).Value = sL: ws.Cells(o, 6).Value = sK
+    ws.Cells(o, 7).Value = sTx: ws.Cells(o, 8).Value = sGs: ws.Cells(o, 9).Value = sRo: ws.Cells(o, 10).Value = sTo
+    ws.Range(ws.Cells(o, 1), ws.Cells(o, 11)).Font.Bold = True
+    ws.Range(ws.Cells(o, 1), ws.Cells(o, 11)).Borders(xlEdgeTop).LineStyle = xlContinuous
+    RepMoney ws, o - Day(lastD), o, 7, 11
+    ws.Range(ws.Cells(o - Day(lastD), 5), ws.Cells(o, 6)).NumberFormat = "#,##0.0##;-#,##0.0##;-"
+
+    ' ---- product by product, best seller first ----
+    Dim ord() As Long, j As Long, tmp As Long
+    ReDim ord(1 To np)
+    For i = 1 To np: ord(i) = i: Next i
+    For i = 1 To np - 1
+        k = i
+        For j = i + 1 To np
+            If pTo(ord(j)) > pTo(ord(k)) Then k = j
+        Next j
+        tmp = ord(i): ord(i) = ord(k): ord(k) = tmp
+    Next i
+    o = o + 3
+    ws.Cells(o, 1).Value = "PRODUCT BY PRODUCT (best seller first)"
+    ws.Cells(o, 1).Font.Bold = True
+    o = o + 1
+    RepHead ws, o, Array("Tally product", "Register line", "Bills", "Pieces", "Litres", "Kg", "Taxable", "CGST + SGST", "Round off", "Bill total", "% of sales", "Stock now")
+    Dim p1 As Long, ln As String, stk As Variant
+    p1 = o + 1
+    For i = 1 To np
+        pi = ord(i)
+        o = o + 1
+        ln = "": stk = ""
+        For r = LINE_FIRST To LINE_LAST
+            If Norm(CStr(wsT.Cells(r, 4).Value)) = Norm(pN(pi)) Then
+                ln = Trim$(CStr(wsT.Cells(r, 2).Value) & " " & CStr(wsT.Cells(r, 3).Value))
+                stk = wsT.Cells(r, 11).Value
+                Exit For
+            End If
+        Next r
+        ws.Cells(o, 1).Value = pN(pi)
+        ws.Cells(o, 2).Value = ln
+        ws.Cells(o, 3).Value = pB(pi)
+        ws.Cells(o, 4).Value = pQ(pi)
+        ws.Cells(o, 5).Value = pL(pi)
+        ws.Cells(o, 6).Value = pK(pi)
+        ws.Cells(o, 7).Value = pTx(pi)
+        ws.Cells(o, 8).Value = pGs(pi)
+        ws.Cells(o, 9).Value = pRo(pi)
+        ws.Cells(o, 10).Value = pTo(pi)
+        ws.Cells(o, 11).Value = pTo(pi) / sTo
+        ws.Cells(o, 11).NumberFormat = "0.0%"
+        ws.Cells(o, 12).Value = stk
+    Next i
+    o = o + 1
+    ws.Cells(o, 1).Value = "Total"
+    ws.Cells(o, 3).Value = nBills: ws.Cells(o, 4).Value = sQ: ws.Cells(o, 5).Value = sL: ws.Cells(o, 6).Value = sK
+    ws.Cells(o, 7).Value = sTx: ws.Cells(o, 8).Value = sGs: ws.Cells(o, 9).Value = sRo: ws.Cells(o, 10).Value = sTo: ws.Cells(o, 11).Value = 1
+    ws.Cells(o, 11).NumberFormat = "0.0%"
+    ws.Range(ws.Cells(o, 1), ws.Cells(o, 12)).Font.Bold = True
+    ws.Range(ws.Cells(o, 1), ws.Cells(o, 12)).Borders(xlEdgeTop).LineStyle = xlContinuous
+    RepMoney ws, p1, o, 7, 10
+    ws.Range(ws.Cells(p1, 5), ws.Cells(o, 6)).NumberFormat = "#,##0.0##;-#,##0.0##;-"
+
+    ' ---- every bill, in date order ----
+    o = o + 3
+    ws.Cells(o, 1).Value = "EVERY BILL"
+    ws.Cells(o, 1).Font.Bold = True
+    o = o + 1
+    RepHead ws, o, Array("Date", "Product", "Pieces", "Litres / kg", "Amount entered", "Taxable", "CGST", "SGST", "Round off", "Bill total", "In Tally?", "Remarks")
+    Dim b1 As Long
+    b1 = o + 1
+    For d = 1 To Day(lastD)
+        For i = 1 To nr
+            r = rowOf(i)
+            If Day(Int(CDbl(wsS.Cells(r, 1).Value))) = d Then
+                o = o + 1
+                ws.Cells(o, 1).Value = Format$(Int(CDbl(wsS.Cells(r, 1).Value)), "ddd  dd-mm-yyyy")
+                ws.Cells(o, 2).Value = wsS.Cells(r, 2).Value
+                ws.Cells(o, 3).Value = wsS.Cells(r, 3).Value
+                pi = idx(Norm(CStr(wsS.Cells(r, 2).Value)))
+                If pKnown(pi) Then
+                    lit = wsS.Cells(r, 3).Value * pPer(pi)
+                    ws.Cells(o, 4).Value = Format$(lit, "#,##0.0##") & IIf(pKgF(pi), " kg", " L")
+                End If
+                ws.Cells(o, 4).HorizontalAlignment = xlRight
+                ws.Cells(o, 5).Value = wsS.Cells(r, 4).Value
+                ws.Cells(o, 6).Value = wsS.Cells(r, 8).Value
+                ws.Cells(o, 7).Value = wsS.Cells(r, 9).Value
+                ws.Cells(o, 8).Value = wsS.Cells(r, 10).Value
+                ws.Cells(o, 9).Value = wsS.Cells(r, 11).Value
+                ws.Cells(o, 10).Value = wsS.Cells(r, 12).Value
+                ws.Cells(o, 11).Value = IIf(CStr(wsS.Cells(r, 6).Value) = "Yes", "Yes", "waiting")
+                ws.Cells(o, 12).Value = CStr(wsS.Cells(r, 5).Value)
+                ws.Cells(o, 11).HorizontalAlignment = xlCenter
+            End If
+        Next i
+    Next d
+    RepMoney ws, b1, o, 5, 10
+    ws.Cells(b1 - 1, 4).HorizontalAlignment = xlRight
+    ws.Cells(b1 - 1, 11).HorizontalAlignment = xlCenter
+    ws.Cells(b1 - 1, 12).HorizontalAlignment = xlLeft
+
+    ws.Columns(1).ColumnWidth = 40
+    ws.Columns(2).ColumnWidth = 34
+    For i = 3 To 12
+        ws.Columns(i).ColumnWidth = 13
+    Next i
+    ws.Columns(12).ColumnWidth = 40
+    ws.Tab.Color = RGB(46, 117, 182)
+    On Error Resume Next
+    ws.PageSetup.Orientation = xlLandscape
+    ws.PageSetup.Zoom = False
+    ws.PageSetup.FitToPagesWide = 1
+    ws.PageSetup.FitToPagesTall = False
+    On Error GoTo 0
+    ws.Activate
+    ws.Range("A1").Select
+
+    SaleReportCore = "Sale report for " & Format$(ms, "mmmm yyyy") & ", " & Format$(firstD, "dd-mm-yyyy") & " to " & Format$(lastD, "dd-mm-yyyy") & ": " & _
+        nBills & " bill(s), " & Format$(sQ, "#,##0.##") & " pcs (" & Format$(sL, "#,##0.0##") & " L, " & Format$(sK, "#,##0.0##") & " kg), total " & Format$(sTo, "#,##0.00") & "." & _
+        IIf(nSkip > 0, vbCrLf & nSkip & " row(s) with a problem were left out.", "") & vbCrLf & "It is on the 'Sale Report' sheet."
+End Function
+
+Private Function DateOfCell(ByVal v As Variant, ByRef d As Date) As Boolean
+    ' A date typed in a cell is a Date, a serial number a Double - and IsNumeric says False for a Date.
+    Select Case VarType(v)
+        Case vbDate
+            d = Int(CDbl(v))
+            DateOfCell = True
+        Case vbDouble, vbLong, vbInteger, vbCurrency, vbSingle
+            d = Int(CDbl(v))
+            DateOfCell = (CDbl(v) > 0)
+    End Select
+End Function
+
+Private Function CountDays(ByRef b() As Long, ByVal n As Long) As Long
+    Dim i As Long
+    For i = 1 To n
+        If b(i) > 0 Then CountDays = CountDays + 1
+    Next i
+End Function
+
+Public Sub SaleReport()
+    Dim msg As String
+    On Error GoTo Fail
+    Busy True
+    msg = SaleReportCore()
+    Busy False
+    MsgBox msg, vbInformation, TITLE
+    Exit Sub
+Fail:
+    Busy False
+    MsgBox "The report could not be made: " & Err.Description, vbExclamation, TITLE
+End Sub
+
 Private Sub Busy(ByVal on_ As Boolean)
     Application.ScreenUpdating = Not on_
     Application.Calculation = IIf(on_, xlCalculationManual, xlCalculationAutomatic)
@@ -753,9 +1186,9 @@ Public Sub Setup()
         If Left$(ws.Shapes(i).Name, 4) = "btn_" Then ws.Shapes(i).Delete
     Next i
     names = Array("ImportTallyMaster", "ImportTallyStock", "AddProduct", "AddMissingProducts", "UseTallyStockAsOpening", _
-                  "CheckSales", "MarkBillsImported", "NewMonth", "SortSales")
+                  "CheckSales", "MarkBillsImported", "SaleReport", "NewMonth", "SortSales")
     caps = Array("Import Tally master", "Import Tally stock", "Add product", "Add missing products", "Tally stock -> opening", _
-                 "Check bills", "Mark bills imported", "New month", "Sort bills by date")
+                 "Check bills", "Mark bills imported", "Sale report", "New month", "Sort bills by date")
     x = ws.Range("B33").Left
     y = ws.Range("B33").Top
     For i = 0 To UBound(names)
