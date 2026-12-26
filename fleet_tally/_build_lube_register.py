@@ -542,9 +542,10 @@ def build(out: str, old: str | None = None, blank: bool = False,
               "UseTallyStockAsOpening — copy 'Tally stock' into 'Opening Stock'",
               "CheckSales — find the first row with a problem",
               "MarkBillsImported — put Yes against every bill you have just imported into Tally",
+              "SaleReport — a detailed report of the month so far: pieces, litres and kg (worked out from the pack size in each name), totals, day by day, product by product, every bill",
               "NewMonth — archive the month, carry the stock forward, start the next month",
               "SortSales — put the bill rows in date order"]
-    for i, m in enumerate(macros, 22):
+    for i, m in enumerate(macros, 22):      # (the buttons start at B33)
         ctl[f"B{i}"] = m
     ctl.column_dimensions["A"].width = 3
     ctl.column_dimensions["B"].width = 74
@@ -555,6 +556,20 @@ def build(out: str, old: str | None = None, blank: bool = False,
 
     # ---------------- Help ----------------
     text = [
+        "MAKING ENTRIES - EVERY DAY",
+        "  1. Go to the Sales sheet, the first empty row under the last bill (the sheet takes up to 1,000 bills a month).",
+        "  2. Date  ·  Product (pick it from the drop-down - it is the Tally name)  ·  Qty  ·  Amount the customer paid for the whole row, GST included.",
+        "     Remarks (vehicle no.) is optional and goes on the bill as its narration. Leave 'In Tally?' empty.",
+        "  3. Look at the grey columns: unit price, taxable value, CGST, SGST, round off and bill total are what Tally will show.",
+        "     A row that goes red has a problem - the 'Check' column (far right) says what (wrong name, qty, amount too small ...).",
+        "  4. That is all for the register: Stock (Sale, Stock) and Daily Report fill themselves in. Never type in Daily Report.",
+        "  5. Stock came in?  Type the quantity in Stock ▸ Received on that product's line (a damaged / returned piece: a negative number).",
+        "  6. When you want the bills in Tally: upload this file on the website (Fleet ▸ Tally ▸ Lube bills, give the next LUBE number), import the",
+        "     XML in Tally, then run MarkBillsImported - the bills get Yes and are skipped next time.",
+        "  7. A bill to a party that needs an e-invoice is made in Tally itself. Still enter it here (so the stock is right) with Yes in 'In Tally?'",
+        "     and the party and LUBE number in Remarks - the website skips it.",
+        "  8. Any time: run SaleReport for the detailed month-to-date report (sheet 'Sale Report'). At the month end: SaleReport, then NewMonth.",
+        "",
         "HOW THIS REGISTER WORKS",
         "",
         "1. Sales — one row per cash bill: Date, Product (drop-down of Tally names), Qty, Amount the customer pays (GST included).",
@@ -580,7 +595,7 @@ def build(out: str, old: str | None = None, blank: bool = False,
     ]
     for i, t in enumerate(text, 1):
         helps[f"A{i}"] = t
-        if t.isupper() or t.startswith(("HOW", "MACROS", "GETTING")):
+        if t.isupper() or t.startswith(("HOW", "MACROS", "GETTING", "MAKING")):
             helps[f"A{i}"].font = BOLD
     helps.column_dimensions["A"].width = 150
 
