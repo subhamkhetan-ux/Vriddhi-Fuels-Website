@@ -483,6 +483,7 @@
     },
     open() { mount(); refreshStatus(); },
     active() { return !!(status && status.config.active); },
+    connected() { return !!(status && status.config.active && online() && status.device.health !== 'needs_attention'); },
     async assertManual() {
       try {status=await rpc('tally_bridge_status');}
       catch(e) {if(['PGRST202','42883'].includes(e.code))return;throw new Error('Could not verify the Tally connection. Manual XML export is blocked until the connection can be checked.');}

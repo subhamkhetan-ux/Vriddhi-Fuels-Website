@@ -1345,10 +1345,11 @@ def test_a_just_posted_invoice_is_confirmed_as_soon_as_the_day_book_returns_it(s
         def rpc(self, name, **args):
             r = super().rpc(name, **args)
             return job() if name == "tally_bridge_claim" else r
-    cloud, tally, waits = Cloud(), Lagging(), []
-    w = Worker(cloud, tally, store)
-    w.sleep = waits.append
+    cloud, tally, waits, clock = Cloud(), Lagging(), [], [1000.0]
+    w = Worker(cloud, tally, store, clock=lambda: clock[0])
+    w.sleep = lambda s: (waits.append(s), clock.__setitem__(0, clock[0] + s))
     assert w.claim()
+    w.confirm_waiting(linger=True)
     finish = [a for n, a in cloud.calls if n == "tally_bridge_finish"]
     assert finish[0]["p_state"] == "done" and tally.imports == 1  # in the same pass, never posted twice
     assert waits == [2, 3]
@@ -1369,9 +1370,65 @@ def test_a_read_back_is_not_retried_while_the_export_script_drives_tally(store):
     assert w.claim() and waits == [] and not any(n == "tally_bridge_finish" for n, _ in cloud.calls)
     # nor beyond about 100 seconds, well inside the job's three-minute lease
     w = Worker(cloud, Slow(), store, clock=lambda: clock[0])
-    w.sleep = lambda s: (waits.append(s), clock.__setitem__(0, clock[0] + s + 20))
     w.claim()
-    assert sum(waits) + 20 * len(waits) <= 100 + 20
+    assert len(w.unconfirmed) == 1
+    while w.unconfirmed:
+        w.confirm_waiting(); clock[0] += 5
+    assert 50 <= clock[0] <= 110 and not any(n == "tally_bridge_finish" for n, _ in cloud.calls)
+
+
+def test_a_round_bill_keeps_the_rate_and_carries_the_difference_as_round_off():
+    """27.79 L at 100.74 billed 2800: Tally gets the rate as it is, with +0.44 round off."""
+    p = dict(PAYLOAD, qty=27.79, rate=100.74, item_amt=2799.56, party_amt=2800, roff=0.44)
+    v = parse(voucher_xml("Test Company", p)).find(".//VOUCHER")
+    line, (customer, roff) = v.find("ALLINVENTORYENTRIES.LIST"), v.findall("LEDGERENTRIES.LIST")
+    assert (line.findtext("RATE"), line.findtext("ACTUALQTY"), line.findtext("AMOUNT")) == ("100.74/LTR", "27.790 LTR", "2799.56")
+    assert (roff.findtext("LEDGERNAME"), roff.findtext("AMOUNT"), roff.findtext("ISDEEMEDPOSITIVE")) == ("R/off", "0.44", "No")
+    assert customer.findtext("AMOUNT") == "-2800.00" and business_equal(fuel_voucher(v), p)
+
+
+def test_a_sheet_of_invoices_is_posted_in_one_go_and_in_order(store):
+    """Thirty queued invoices, one of them slow to come back from Tally: all are posted one after
+    another in number order, and the slow one is confirmed as soon as Tally returns it."""
+    from tally_bridge.tally import NotReadYet
+    clock = [1792411200.0]
+    class Office(FakeTally):
+        def __init__(self): super().__init__(); self.held, self.order, self.slow = {}, [], 3
+        def lookup(self, p):
+            if p["number"] == "103" and "103" in self.held and self.slow:
+                self.slow -= 1; raise NotReadYet("HSD CREDIT #103 is in Tally but could not be read yet")
+            return self.held.get(p["number"])
+        def import_voucher(self, p, existing=None):
+            clock[0] += 1; self.order.append(p["number"]); self.held[p["number"]] = voucher(p, 12)
+        def metadata(self, kind, after, since=None): return []
+    class Queue(FakeCloud):
+        jobs = [dict(job(dict(PAYLOAD, id=f"v{n}", number=str(n))), id=f"job-{n}") for n in range(101, 131)]
+        done = []
+        def rpc(self, name, **args):
+            r = super().rpc(name, **args)
+            if name == "tally_bridge_finish": self.done.append((args["p_job"], args["p_state"]))
+            return (self.jobs.pop(0) if self.jobs else None) if name == "tally_bridge_claim" else r
+    tally, cloud = Office(), Queue()
+    w = Worker(cloud, tally, store, clock=lambda: clock[0]); w.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+    start = clock[0]; w.step()
+    assert tally.order == [str(n) for n in range(101, 131)] and clock[0] - start < 60
+    assert sorted(cloud.done) == [(f"job-{n}", "done") for n in range(101, 131)] and not w.unconfirmed
+
+
+def test_a_job_offered_again_replaces_the_one_still_waited_for(store):
+    from tally_bridge.tally import NotReadYet
+    class Slow(FakeTally):
+        def lookup(self, p): raise NotReadYet("not yet")
+    class Again(FakeCloud):
+        def rpc(self, name, **args):
+            r = super().rpc(name, **args)
+            return job() if name == "tally_bridge_claim" else r
+    clock = [1000.0]
+    w = Worker(Again(), Slow(), store, clock=lambda: clock[0])
+    w.claim(); w.claim()
+    assert len(w.unconfirmed) == 1
+    clock[0] += 200; w.confirm_waiting()  # the PC slept: its lease ran out, the web app offers it again
+    assert w.unconfirmed == []
 
 
 # ---- 1.5.0: updates from inside the app -----------------------------------------------------
@@ -1940,24 +1997,26 @@ def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
 
     class Desk(FakeCloud):
         """The web app's queue: a job not finished is offered again, for recovery only once written."""
-        def __init__(self): super().__init__(); self.jobs = {}
-        def add(self, number): self.jobs[number] = dict(state="pending", started=False)
+        def __init__(self, clock): super().__init__(); self.jobs, self.clock = {}, clock
+        def add(self, number): self.jobs[number] = dict(state="pending", started=False, until=0)
         def rpc(self, name, **a):
             super().rpc(name, **a)
             if name == "tally_bridge_heartbeat": return dict(ready=True)
             if name == "tally_bridge_claim":
                 for n, j in self.jobs.items():
-                    if j["state"] == "pending":
+                    if j["state"] == "pending" and j["until"] < self.clock[0]:
+                        j["until"] = self.clock[0] + 180  # leased, as in tally-bridge.sql
                         return dict(job(dict(PAYLOAD, id="app-" + n, number=n)), id="job-" + n, recover_only=j["started"], attempts=1)
             if name == "tally_bridge_begin_write": self.jobs[a["p_job"][4:]]["started"] = True
             if name == "tally_bridge_finish":
                 j = self.jobs[a["p_job"][4:]]
                 if a["p_state"] in ("done", "conflict"): j["state"] = a["p_state"]
-                elif a["p_result"].get("not_written"): j["started"] = False  # back in the queue, as in tally-bridge.sql
+                elif a["p_result"].get("not_written"): j.update(started=False, until=0)  # back in the queue, as in tally-bridge.sql
 
     for seed in range(5):
-        rng = random.Random(seed); office, desk = Office(rng), Desk()
+        rng = random.Random(seed)
         clock = [dt.datetime(2026, 10, 19, 9).timestamp()]
+        office, desk = Office(rng), Desk(clock)
         path = tmp_path / f"{seed}.sqlite3"; db = Store(path)
         def start():
             tally = Tally(office, "Test Company", "test-company-guid", clock=lambda: clock[0]); tally.settle = 0
@@ -1972,7 +2031,8 @@ def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
         for _ in range(120):
             act = rng.random(); v = rng.choice(office.vouchers)
             if act < .15: made += 1; office.make(f"T{made}")
-            elif act < .25: made += 1; desk.add(f"A{made}")
+            elif act < .25:
+                for _ in range(rng.choice([1, 1, 1, 12])): made += 1; desk.add(f"A{made}")  # one, or a sheet of them
             elif act < .32 and v.findtext("VOUCHERNUMBER") not in desk.jobs: tag(v, "NARRATION", "edited"); office.touch(v)
             elif act < .35 and v.findtext("VOUCHERNUMBER") not in desk.jobs and len(office.vouchers) > 2:
                 office.vouchers.remove(v); office.top += 1

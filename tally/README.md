@@ -282,6 +282,39 @@ exports from its Day Book — made in the app by [`daybook.js`](./daybook.js):
   such an export with every name, address, GSTIN, PAN, vehicle and GUID made up.
 - Vouchers deleted or changed in Tally are left out (the count is shown).
 
+## Invoices from Excel
+
+**Invoices from Excel** (home, under *Records & imports*) makes many new
+invoices from one sheet, for customers with many bills a day.
+
+1. Pick the customer and date and **Download template**: one row is one
+   invoice, with the date, customer, product and rate filled in. Type the
+   vehicle, litres and bill amount.
+2. **Choose Excel file.** Every invoice is shown with the number it will get;
+   nothing is saved yet. A sheet of your own works if its headings are similar
+   (Date, Customer, Vehicle, Litres, Rate, Amount).
+3. **Save.** The invoices are saved together and, with the bridge on, posted
+   to Tally in that order; the screen shows how many are confirmed.
+
+- **Numbers.** Invoices are numbered one after another by date, then in the
+  order of the sheet, all in one step (`tally_save_vouchers`): all are saved
+  or none. If someone saves another invoice meanwhile, nothing is saved and
+  the new numbers are shown first. Used numbers are never changed or reused,
+  and a repeated Save never creates the invoices twice. Invoices typed in
+  Tally itself must wait until all are confirmed, or they take the same numbers.
+- **Round off.** The rate is never changed to fit the amount. Bill amount less
+  Litres × Rate goes to round off: 27.79 L × 100.74 = 2799.56, billed 2800, is
+  +0.44. A round off of ₹1 or more is not ticked by itself (litres noted to one
+  decimal can give it); beyond 0.05 L worth, the row is an error. With no bill
+  amount the invoice is Litres × Rate; with no litres they are worked out from
+  the amount, as on the voucher screen.
+- **Checks.** Rows that look already entered (same customer, product, date,
+  vehicle and amount) are not ticked. Unknown customers are asked for once. Future dates, another financial
+  year and unreadable figures are errors; old dates, an unusual rate and a
+  customer missing from the Master import are pointed out.
+- Up to 200 invoices at a time. Cloud mode: re-run `supabase/tally-schema.sql`,
+  then `supabase/tally-bridge.sql`, once.
+
 ## Bulk bills & slips
 
 **Bulk bills & slips** (home, under *Records & imports*) prints the tanker

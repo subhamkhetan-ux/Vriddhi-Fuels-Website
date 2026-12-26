@@ -44,6 +44,8 @@ create table if not exists public.tally_bridge_jobs (
   unique(voucher_id,revision)
 );
 alter table public.tally_bridge_jobs add column if not exists write_started boolean not null default false;
+-- Invoices saved together are posted in their number order (now() is the same for all of them).
+alter table public.tally_bridge_jobs alter column created_at set default clock_timestamp();
 create index if not exists tally_bridge_jobs_queue on public.tally_bridge_jobs(state,created_at);
 create table if not exists public.tally_bridge_objects (
   kind text not null, guid text not null, alter_id bigint not null,
