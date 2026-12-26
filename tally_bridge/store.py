@@ -17,6 +17,8 @@ class Store:
           create table if not exists uploads(id integer primary key, payload text not null);
           create table if not exists writes(job text primary key, phase text not null, result text);
           create table if not exists meta(key text primary key,value text not null);
+          create index if not exists objects_live on objects(kind,deleted,guid,alter_id,master_id);
+          create index if not exists objects_day on objects(kind,replace(json_extract(data,'$.date'),'-',''),guid,deleted);
         """)
 
     def get(self, key, default=None):
@@ -28,6 +30,15 @@ class Store:
             self.db.execute("insert into meta values(?,?) on conflict(key) do update set value=excluded.value",
                             (key, json.dumps(value)))
 
+    def note(self, key, value):
+        """set() for what may be lost in a power cut (the status shown on Home): unlike postings
+        and uploads it does not make the disk, which Tally shares, wait for every write."""
+        self.db.execute("pragma synchronous=NORMAL")
+        try:
+            self.set(key, value)
+        finally:
+            self.db.execute("pragma synchronous=FULL")
+
     def known(self, kind):
         return {r["guid"]: dict(r) for r in self.db.execute("select * from objects where kind=?", (kind,))}
 
@@ -38,11 +49,11 @@ class Store:
     def dated_from(self, kind, day):
         """GUIDs of live objects dated `day` (YYYYMMDD) or later: what a listing from that day must contain."""
         return [r[0] for r in self.db.execute(
-            "select guid from objects where kind=? and not deleted and replace(json_extract(data,'$.date'),'-','')>=?",
+            "select guid from objects where kind=? and deleted=0 and replace(json_extract(data,'$.date'),'-','')>=?",
             (kind, day))]
 
     def count(self, kind):
-        return self.db.execute("select count(*) from objects where kind=? and not deleted", (kind,)).fetchone()[0]
+        return self.db.execute("select count(*) from objects where kind=? and deleted=0", (kind,)).fetchone()[0]
 
     def reset_snapshot(self):
         """Forget the Tally snapshot and unsent uploads; keep the binding and write recovery."""
