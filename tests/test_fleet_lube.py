@@ -232,7 +232,7 @@ def test_the_shipped_template_is_readable_and_current(tmp_path):
     import os
     path = os.path.join(os.path.dirname(L.__file__), "samples", "lube_register_template.xlsx")
     wb = openpyxl.load_workbook(path)
-    assert wb.sheetnames == ["Sales", "Daily Report", "Stock", "Products"]
+    assert wb.sheetnames == ["Control", "Sales", "Daily Report", "Stock", "Products", "Summary", "History", "Help"]
     listed = [r[0].value for r in wb["Products"].iter_rows(min_row=2, max_col=1) if r[0].value]
     assert listed == [i["name"] for i in L.shipped_items()]              # the drop-down matches Tally
     ws = wb["Sales"]
