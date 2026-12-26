@@ -30,7 +30,7 @@ const bill = (qty, amount, rate = 100.74, habit) => { const a = B.amounts(qty, r
 test('litres, rate and bill amount give Tally’s own invoice, round-off included', () => {
   const r = one(['26/12/2026', S, 'Diesel', 'od 23-a 3710', 27.8, 100.74, 2800]);
   assert.deepEqual([r.error, r.dateISO, r.seriesKey, r.vehicle, r.qty, r.itemAmt, r.partyAmt, r.roff], ['', '2026-12-26', 'hsd', 'OD23A3710', 27.8, 2800.57, 2800, -0.57]);
-  assert.deepEqual(B.saveRow(r), { series: 'hsd', date: '2026-12-26', party: S, vehicle: 'OD23A3710', qty: 27.8, rate: 100.74, item_amt: 2800.57, party_amt: 2800, roff: -0.57 });
+  assert.deepEqual([r.seriesKey, r.dateISO, r.party, r.vehicle, r.qty, r.rate, r.itemAmt, r.partyAmt, r.roff], ['hsd', '2026-12-26', S, 'OD23A3710', 27.8, 100.74, 2800.57, 2800, -0.57]);
 });
 
 test('the amount alone gives the same invoices as were made in Tally by hand', () => {

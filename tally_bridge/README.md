@@ -25,7 +25,7 @@ The bridge runs in the background after this Windows user signs in. Closing the 
 The bridge is optional. **Tally connection & reports → Sync vouchers with Tally** switches it, and the choice is shared by everyone using the app.
 
 - **Off:** the app works exactly as before the bridge: the day's **Download XML**, **Move day**, **Import from Tally** (which then updates every voucher, linked ones too), free edits and deletes. The Windows PC does not read or start Tally; it only answers report requests. Vouchers that were still waiting to post go back into the day's XML. Nothing already in Tally changes.
-- **On:** new and edited vouchers post to Tally by themselves, and vouchers made or changed in Tally appear in the app. **Invoices from Excel** are the exception: they go to Tally as one XML file, and the bridge only confirms that they arrived. Vouchers saved while it was off are not posted again: the bridge links the ones it finds in Tally by type and number. Import the XML of any not yet in Tally first, or queue them from Sync activity.
+- **On:** new and edited vouchers post to Tally by themselves, and vouchers made or changed in Tally appear in the app. **Invoices from Excel** are the exception: they go to Tally as one XML file, and the bridge brings them into the app after the import. Vouchers saved while it was off are not posted again: the bridge links the ones it finds in Tally by type and number. Import the XML of any not yet in Tally first, or queue them from Sync activity.
 - **Disconnect PC** also switches the bridge off. Switching on needs a paired PC.
 
 ## Office setup: people open Tally themselves

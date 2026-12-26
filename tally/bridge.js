@@ -103,7 +103,7 @@
     toggle.setAttribute('aria-checked', String(on));
     toggle.disabled = modeBusy || !status || (!on && !status.device);
     $('bridgeModeHint').textContent = !status ? 'Checking…' : on
-      ? 'On: new and edited vouchers post to Tally by themselves, and vouchers made in Tally appear here. Invoices from Excel go by XML; the bridge checks that they arrived.'
+      ? 'On: new and edited vouchers post to Tally by themselves, and vouchers made in Tally appear here. Invoices from Excel go by XML, and the bridge brings them here after the import.'
       : status.device ? 'Off: the app works on its own. Download the day\'s XML and use Import from Tally, as before.'
         : 'Off: the app works on its own. Pair a PC under Connect PC to use the bridge.';
   }
