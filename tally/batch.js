@@ -245,7 +245,7 @@ function sameInvoice(v){
        rate(party, seriesKey, date) -> {rate, from}, habit(party): see habit(), normName}
    -> {rows (in invoice order), unknown: [customer names not found], notes: []}
    A row: {line, seriesKey, dateISO, party, vehicle, qty, rate, itemAmt, partyAmt, roff,
-           error ("" when it can be saved), warnings: [], pick} */
+           error ("" when it can be billed), warnings: [], pick} */
 function check(o){
   var norm = o.normName || plain, byExact = {}, byNorm = {};
   o.customers.forEach(function(n){
@@ -331,7 +331,7 @@ function check(o){
 }
 
 // The ticked rows with the numbers they will get: {rows, first: {series: number}, spans: [[series, first, last, count]], late}
-// free(seriesKey, howMany) -> the next free numbers, as the database will give them.
+// free(seriesKey, howMany) -> the next free numbers.
 function plan(rows, free, latest){
   var picked = rows.filter(function(r){ return r.pick && !r.error; }), out = { rows: picked, first: {}, spans: [], late: [] };
   rows.forEach(function(r){ r.number = ""; });
@@ -346,10 +346,6 @@ function plan(rows, free, latest){
     if (l && mine[0].dateISO < l.dateISO) out.late.push({ seriesKey: p[0], number: l.number, dateISO: l.dateISO });
   });
   return out;
-}
-function saveRow(r){
-  return { series: r.seriesKey, date: r.dateISO, party: r.party, vehicle: r.vehicle, qty: r.qty, rate: r.rate,
-    item_amt: r.itemAmt, party_amt: r.partyAmt, roff: r.roff };
 }
 
 /* ---------------- the template ---------------- */
@@ -492,7 +488,7 @@ function templateParts(o){
 }
 
 var api = { MAX: MAX, PRODUCTS: PRODUCTS, readDate: readDate, readNumber: readNumber, readProduct: readProduct, readSheet: readSheet, days: days, dayOf: dayOf, amounts: amounts, lineAmount: lineAmount, litresFor: litresFor, habit: habit, vehicleProblem: vehicleProblem,
-  check: check, plan: plan, saveRow: saveRow, templateParts: templateParts, dmy: dmy, money: money };
+  check: check, plan: plan, templateParts: templateParts, dmy: dmy, money: money };
 if (typeof module !== "undefined" && module.exports) module.exports = api;
 else global.VFBatch = api;
 
