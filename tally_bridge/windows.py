@@ -527,6 +527,29 @@ def tally_processes():
     return result
 
 
+def typing_in_tally(pause=2):
+    """True while Tally is the window in front and a key or the mouse was used within `pause`
+    seconds: the bridge then waits a moment. Only the time of the last input is read, never what."""
+    class LastInput(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+    try:
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.GetTickCount.restype = wintypes.DWORD
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        last = LastInput(); last.cbSize = ctypes.sizeof(last)
+        if not user32.GetLastInputInfo(ctypes.byref(last)):
+            return False
+        if (kernel.GetTickCount() - last.dwTime) & 0xffffffff >= pause * 1000:
+            return False
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+        return pid.value in {p["pid"] for p in tally_processes()}
+    except (OSError, AttributeError, RuntimeError):
+        return False
+
+
 def launch_tally(settings):
     info = subprocess.STARTUPINFO()
     info.dwFlags |= subprocess.STARTF_USESHOWWINDOW

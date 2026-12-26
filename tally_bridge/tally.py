@@ -180,6 +180,11 @@ def entries(v, *names):
     return next((found for name in names if (found := filled(v, name))), [])
 
 
+def complete(v):
+    """A voucher with its ledger lines (a cancelled one has none), not just its header."""
+    return yes(text(v, "ISCANCELLED")) or bool(entries(v, "LEDGERENTRIES.LIST", "ALLLEDGERENTRIES.LIST"))
+
+
 def series_of(v):
     vt = text(v, "VOUCHERTYPENAME", v.get("VCHTYPE", ""))
     return next((k for k, s in SERIES.items() if s[0] == vt), None)
@@ -513,27 +518,50 @@ def sanitize_report(raw):
     return result
 
 
+# Tally answers one request at a time and its screen waits meanwhile, so requests are kept small.
+CHUNK = 10          # vouchers asked for in one filtered Day Book read
+WHOLE_DAY = 40      # from this many vouchers of one date, the whole Day Book is the lighter read
+WHOLE_EVERY = 600   # seconds between whole Day Book reads for a voucher the filtered read lacks
+SLOW = 3            # an answer slower than this (seconds) is written to the Activity page
+
+
 class Tally:
     settle = 2  # seconds
+    breathe = 0.3  # seconds left to the person at the screen between the parts of a long read
 
-    def __init__(self, transport, company, guid=None, clock=None):
+    def __init__(self, transport, company, guid=None, clock=None, log=None):
         self.transport, self.company, self.guid = transport, company, guid
         self.clock = clock or time.monotonic
+        self.log = log or (lambda message: None)
         self.cache = {}  # masters seen present and party GST, for half an hour
+        self.spent = 0.0  # seconds Tally has spent answering, for the worker's pacing
+        self.mark = None  # (when, $AltVchId) read together with the last company check
+        self.counter = ["AltVchId"]
+        # Does this Tally honour the filter on its Day Book? None until seen, then True or False.
+        self.filters = None
+        self.whole_at = None  # when the whole Day Book was last read although the filter works
+
+    def ask(self, xml, what):
+        """One request to Tally, timed: a slow one is named on the Activity page."""
+        start = self.clock()
+        try:
+            return self.transport.post(xml)
+        finally:
+            took = self.clock() - start
+            self.spent += took
+            if took >= SLOW:
+                self.log(f"Tally took {took:.0f} seconds to answer: {what}")
 
     def voucher_mark(self):
-        """The company's voucher alteration counter ($AltVchId): one tiny request that
-        tells whether any voucher changed, so idle polls never scan the voucher list.
-        None when this Tally release does not report it."""
-        try:
-            root = parse(self.transport.post(export_request(None, "Company", ["Name", "AltVchId"])))
-        except TallyProblem:
-            return None
-        for c in root.findall(".//COMPANY"):
-            if text(c, "NAME", c.get("NAME", "")) == self.company:
-                raw = re.sub(r"[\s,]", "", text(c, "ALTVCHID"))
-                return int(raw) if raw.isdigit() else None
-        return None
+        """The company's voucher alteration counter ($AltVchId): it tells whether any voucher
+        changed, so idle polls never scan the voucher list. The company check just before
+        already brought it. None when this Tally release does not report it."""
+        if self.mark is None or self.clock() - self.mark[0] > 5:
+            try:
+                self.companies()
+            except TallyProblem:
+                return None
+        return self.mark[1] if self.mark else None
 
     def cached(self, key):
         hit = self.cache.get(key)
@@ -544,10 +572,22 @@ class Tally:
         return value
 
     def companies(self):
-        root = parse(self.transport.post(export_request(None, "Company", "Name,GUID,BooksFrom")))
+        """The open companies, with the paired one's $AltVchId in the same small answer."""
+        try:
+            root = parse(self.ask(export_request(None, "Company", ["Name", "GUID"] + self.counter), "the open company"))
+        except Rejected:
+            if not self.counter:
+                raise
+            self.counter = []  # a release without the counter: the company check must still work
+            return self.companies()
         if root.find(".//COLLECTION") is None:
             raise TallyProblem("Tally XML server did not return a company collection")
-        found = [{"name": text(c, "NAME", c.get("NAME", "")), "guid": text(c, "GUID")} for c in root.findall(".//COMPANY")]
+        found, self.mark = [], (self.clock(), None)
+        for c in root.findall(".//COMPANY"):
+            found.append({"name": text(c, "NAME", c.get("NAME", "")), "guid": text(c, "GUID")})
+            raw = re.sub(r"[\s,]", "", text(c, "ALTVCHID"))
+            if found[-1]["name"] == self.company and raw.isdigit():
+                self.mark = (self.clock(), int(raw))
         return [c for c in found if c["name"]]  # Tally can list a blank placeholder entry
 
     def startup_number(self):
@@ -555,7 +595,7 @@ class Tally:
         request = ET.fromstring(export_request(self.company, "Company", "Name,GUID"))
         col = request.find(".//COLLECTION")
         tag(col, "COMPUTE", "VFBRIDGECOMPANYNUMBER:@@SetCmpNumStr")
-        root = parse(self.transport.post(ET.tostring(request, encoding="unicode")))
+        root = parse(self.ask(ET.tostring(request, encoding="unicode"), "the company number"))
         for company in root.findall(".//COMPANY"):
             if text(company, "NAME", company.get("NAME", "")) == self.company and text(company, "GUID") == self.guid:
                 value = text(company, "VFBRIDGECOMPANYNUMBER").strip().strip("()").strip()
@@ -572,7 +612,8 @@ class Tally:
         return matches[0]
 
     def collection(self, kind, methods="*", formula=None, identities=True, since=None):
-        root = parse(self.transport.post(export_request(self.company, kind, methods, formula, since)))
+        what = "the voucher list" + ("" if since else " of the whole year") if kind == "Voucher" else "a " + kind + " check"
+        root = parse(self.ask(export_request(self.company, kind, methods, formula, since), what))
         col = root.find(".//COLLECTION")
         if col is None:
             raise TallyProblem("Tally did not return a complete collection")
@@ -607,16 +648,83 @@ class Tally:
         for k, val in (("SVCURRENTCOMPANY", self.company), ("SVFROMDATE", start.strftime("%Y%m%d")),
                        ("SVTODATE", end.strftime("%Y%m%d")), ("SVEXPORTFORMAT", "$$SysName:XML")):
             tag(sv, k, val)
-        return list(parse(self.transport.post(ET.tostring(env, encoding="unicode"))).iter("VOUCHER"))
+        return list(parse(self.ask(ET.tostring(env, encoding="unicode"), "a whole day's Day Book")).iter("VOUCHER"))
+
+    def daybook_only(self, day, masters):
+        """The same Day Book export holding just the vouchers with these MasterIDs: Tally's
+        documented report filter (Collection : Default : Add : Filter), scoped to this request."""
+        env = ET.Element("ENVELOPE")
+        h = ET.SubElement(env, "HEADER")
+        for k, val in (("VERSION", 1), ("TALLYREQUEST", "Export"), ("TYPE", "Data"), ("ID", "Day Book")):
+            tag(h, k, val)
+        desc = ET.SubElement(ET.SubElement(env, "BODY"), "DESC")
+        sv = ET.SubElement(desc, "STATICVARIABLES")
+        for k, val in (("SVCURRENTCOMPANY", self.company), ("SVFROMDATE", day.strftime("%Y%m%d")),
+                       ("SVTODATE", day.strftime("%Y%m%d")), ("SVEXPORTFORMAT", "$$SysName:XML")):
+            tag(sv, k, val)
+        msg = ET.SubElement(ET.SubElement(desc, "TDL"), "TDLMESSAGE")
+        report = ET.SubElement(msg, "REPORT", NAME="Day Book", ISMODIFY="Yes", ISFIXED="No",
+                               ISINITIALIZE="No", ISOPTION="No", ISINTERNAL="No")
+        tag(report, "LOCAL", "Collection : Default : Add : Filter : VFBridgeOnly")
+        tag(report, "LOCAL", "Collection : Default : Add : Fetch : MasterID")
+        tag(msg, "SYSTEM", " OR ".join("$MasterID = " + str(int(m)) for m in masters), TYPE="Formulae", NAME="VFBridgeOnly")
+        return list(parse(self.ask(ET.tostring(env, encoding="unicode"), "a few vouchers")).iter("VOUCHER"))
+
+    def filtered(self, day, wanted):
+        """Those of `wanted` {GUID: MasterID} the filtered Day Book returns complete."""
+        found, items = {}, list(wanted.items())
+        for n in range(0, len(items), CHUNK):
+            part = dict(items[n:n + CHUNK])
+            if n:
+                time.sleep(self.breathe)
+            try:
+                nodes = self.daybook_only(day, part.values())
+            except TallyProblem:
+                if self.filters is None:
+                    self.filters = False  # refused outright; once it has worked, it is just asked again later
+                break
+            if any(text(v, "GUID") not in part for v in nodes):
+                self.filters = False  # the filter was ignored: no lighter than the whole day
+            for v in nodes:
+                if text(v, "GUID") in part and complete(v):
+                    found[text(v, "GUID")] = v
+            if self.filters is False:
+                break
+        if found and self.filters is None:
+            self.filters = True
+        return found
+
+    def probe(self, entry):
+        """Settle, with a voucher read before, whether the filter works in this Tally."""
+        if self.filters is None and not self.filtered(voucher_date(entry), {identity(entry)[0]: identity(entry)[1]}):
+            self.filters = False
+        if self.filters is False:
+            self.log("This Tally does not filter its Day Book: changed vouchers are read with the whole day, less often")
 
     def details(self, entries):
-        """Complete vouchers for these metadata entries, one Day Book read per date."""
-        wanted = {identity(e)[0] for e in entries}
-        found = {}
-        for day in sorted({voucher_date(e) for e in entries}, reverse=True):
+        """Complete vouchers for these metadata entries, asking Tally for just those. The whole
+        Day Book of a date is read only if this Tally does not filter it, for a long list, or
+        (rarely) to make sure of a voucher the filtered read lacks."""
+        found, days = {}, {}
+        for e in entries:
+            guid, master, _ = identity(e)
+            days.setdefault(voucher_date(e), {})[guid] = master
+        for day, wanted in sorted(days.items(), reverse=True):
+            if self.filters is not False and len(wanted) < WHOLE_DAY:
+                found.update(self.filtered(day, wanted))
+                if all(g in found for g in wanted):
+                    continue
+                if self.filters:
+                    if self.whole_at is None:
+                        self.whole_at = self.clock()  # give the filtered read its time first
+                    if self.clock() - self.whole_at < WHOLE_EVERY:
+                        continue
+                    self.whole_at = self.clock()
             for v in self.daybook(day, day):
                 if text(v, "GUID") in wanted:
                     found[text(v, "GUID")] = v
+        if len(found) == sum(map(len, days.values())):
+            self.whole_at = None
         return list(found.values())
 
     def missing(self, kind, names, fresh=False):
@@ -641,22 +749,27 @@ class Tally:
                   "StockItem": [item], "VoucherType": [vt]}
         return [n for kind, names in wanted.items() for n in self.missing(kind, names)]
 
-    def lookup(self, p):
-        """The Tally invoice with this voucher's GUID, or the same type and number."""
+    def lookup(self, p, seen=None):
+        """The Tally invoice with this voucher's GUID, or the same type and number. `seen` is the
+        date Tally last had a linked one on: looked for from there before the whole year is."""
         vt = SERIES[p["series"]][0]
         clauses = ["($VoucherTypeName = " + literal(vt) + " AND $VoucherNumber = " + literal(p["number"]) + ")"]
         if p.get("guid"):
             clauses.append("$GUID = " + literal(p["guid"]))
         # A new invoice is looked for from its own date; a linked one, whose date may have
         # been edited, across the book.
-        since = None if p.get("guid") else dt.date.fromisoformat(p["date"])
+        since = dt.date.fromisoformat(p["date"])
+        if p.get("guid"):
+            since = min(since, seen) if seen else None
         candidates = self.collection("Voucher", META, " OR ".join(clauses), since=since)
+        if since and p.get("guid") and not any(identity(c)[0] == p["guid"] for c in candidates):
+            candidates = self.collection("Voucher", META, " OR ".join(clauses))
         if len(candidates) > 1:
             raise TallyProblem("Multiple invoices match " + vt + " #" + p["number"] + ". Review duplicates in Tally Prime.")
         if not candidates:
             return None
         records = self.details(candidates)
-        if not records:
+        if not records and self.filters is not False:
             time.sleep(self.settle)  # just after a posting Tally can list it a moment before its Day Book does
             records = self.details(candidates)
         if len(records) != 1:
@@ -666,13 +779,26 @@ class Tally:
             raise TallyProblem("Invoice identity or version changed during lookup; posting is blocked")
         return records[0]
 
+    def whole(self, v):
+        """The voucher as the whole Day Book holds it: an alteration sends back everything Tally
+        keeps on it, so it starts from that copy and never from a filtered read."""
+        if self.filters is False:
+            return v  # read that way already
+        day = voucher_date(v)
+        copy_ = next((x for x in self.daybook(day, day) if text(x, "GUID") == text(v, "GUID")), None)
+        if copy_ is None or identity(copy_) != identity(v):
+            raise NotSent(describe(v) + " is being saved in Tally")
+        return copy_
+
     def import_voucher(self, p, existing=None):
         try:
             self.verify()
+            if existing is not None:
+                existing = self.whole(existing)
             xml = voucher_xml(self.company, p, existing)
         except (CompanyNotOpen, ConnectionProblem) as e:
             raise NotSent(str(e) or "Tally did not answer") from None
-        root = parse(self.transport.post(xml))
+        root = parse(self.ask(xml, "posting a voucher"))
         if int(root.findtext(".//ERRORS") or "0") or int(root.findtext(".//CANCELLED") or "0"):
             raise Rejected("Tally rejected the voucher; review its ledgers and voucher type")
         expected = "ALTERED" if existing is not None else "CREATED"
@@ -700,4 +826,4 @@ class Tally:
         if p["report"] == "ledger":
             tag(sv, "LEDGERNAME", p["ledger"])
             tag(sv, "SVLEDGERNAME", p["ledger"])
-        return sanitize_report(self.transport.post(ET.tostring(env, encoding="unicode")))
+        return sanitize_report(self.ask(ET.tostring(env, encoding="unicode"), "the " + report + " report"))

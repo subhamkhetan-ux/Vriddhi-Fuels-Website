@@ -21,11 +21,22 @@ JOURNAL = 3
 # these pauses (under a minute in all) while the bridge still holds the job, rather than only
 # after the job's three-minute lease runs out.
 READ_AGAIN = (2, 3, 5, 5, 10, 10, 15)
-# A read-back Tally keeps missing is put up for review after this many tries (a few minutes apart).
-# A voucher Tally lists but its Day Book does not return is read again this often (seconds),
-# while everything else (uploads, postings, confirmations) carries on.
+# A voucher Tally lists but its Day Book does not return is read again after this many seconds,
+# then half as often each time (to five minutes), while uploads, postings and confirmations carry on.
 UNREAD_EVERY = 30
+# A read-back Tally keeps missing is put up for review after this many tries (a few minutes apart).
 READ_TRIES = 5
+# Tally's screen waits while it answers, so it is asked as little as possible: one small question
+# this often (seconds), and after a slow answer proportionally later, so that watching takes
+# about 3% of Tally's time at most (LEISURE), never waiting longer than SLOWEST.
+POLL_EVERY = 15
+LEISURE = 30
+SLOWEST = 300
+# Without $AltVchId every look means listing the two days' vouchers: then only this often.
+UNMARKED_EVERY = 60
+# While someone is typing in Tally, the bridge waits for a pause, at most this long (seconds).
+TYPING_READ = 60
+TYPING_POST = 15
 # A voucher the web app asks to read again is read at most once a minute.
 REFRESH_EVERY = 60
 
@@ -43,11 +54,15 @@ class Stopped(Exception):
 
 
 class Worker:
-    def __init__(self, cloud, tally, store, clock=time.time, recovery=None, paused=None, log=None):
+    def __init__(self, cloud, tally, store, clock=time.time, recovery=None, paused=None, log=None, busy=None):
         self.cloud, self.tally, self.store, self.clock = cloud, tally, store, clock
         self.sleep = time.sleep
         self.log = log or (lambda message: None)  # the app's Activity page
         self.unread, self.unread_at = {}, 0  # GUID -> label of vouchers the Day Book has not returned
+        self.unread_tries = 0
+        self.busy = busy or (lambda: False)  # True while someone is typing in Tally
+        self.typing = {}  # work held back by typing -> since when
+        self.every = POLL_EVERY
         self.cloud.instance = str(uuid.uuid4())
         self.last_pulse = 0
         self.config = {}
@@ -145,13 +160,18 @@ class Worker:
             gone = set()
         current, known = self.validate_snapshot(kind, meta)
         by_guid = {identity(m)[0]: m for m in meta}
-        changed = [i for g, i in current.items() if g in refresh or g not in known
-                   or i[2] != known[g]["alter_id"] or known[g]["deleted"]]
+        # An optional voucher is not a sale (and Tally's Day Book leaves it out): never read, it leaves the app.
+        optional = {g for g, m in by_guid.items() if yes(text(m, "ISOPTIONAL"))}
+        changed = [i for g, i in current.items() if g not in optional and (g in refresh or g not in known
+                   or i[2] != known[g]["alter_id"] or known[g]["deleted"])]
+        if getattr(self.tally, "filters", True) is None:
+            same = next((g for g, i in current.items() if g not in optional and g in known
+                         and not known[g]["deleted"] and i[2] == known[g]["alter_id"]), None)
+            if same:
+                self.tally.probe(by_guid[same])
         missing = self.read(kind, changed, by_guid, current)
-        # An optional voucher is not a sale (and Tally's Day Book leaves it out): it leaves the app.
-        optional = {i[0] for i in missing if yes(text(by_guid[i[0]], "ISOPTIONAL"))}
         self.stage_gone(kind, gone | (optional & set(known)), known)
-        self.waiting_for(kind, missing, optional, by_guid)
+        self.waiting_for(kind, missing, by_guid)
         if force_upload:
             # Pairing a replacement PC/cloud bootstrap must republish unchanged cached objects too.
             self.store.stage([dict(kind=kind, guid=g, master_id=i[1], alter_id=i[2], data=self.store.object_payload(kind, g))
@@ -186,23 +206,45 @@ class Worker:
             self.store.stage(objects)
         return missing
 
-    def waiting_for(self, kind, missing, optional, by_guid):
+    def waiting_for(self, kind, missing, by_guid):
         """Remember (and log once) the vouchers Tally lists but its Day Book did not return."""
         def label(i):
             m = by_guid[i[0]]
             return text(m, "VOUCHERTYPENAME") + " #" + text(m, "VOUCHERNUMBER") + " of " + voucher_date(m).strftime("%d-%b-%y")
-        unread = {i[0]: label(i) for i in missing if i[0] not in optional}
+        unread = {i[0]: label(i) for i in missing}
         for g in sorted(set(unread) - set(self.unread)):
-            self.log("Tally lists " + unread[g] + " but its Day Book did not return it; reading it again every "
+            self.log("Tally lists " + unread[g] + " but its Day Book did not return it; reading it again in "
                      + str(UNREAD_EVERY) + " seconds (other work carries on)")
-        known = self.store.known(kind)
+        self.unread_tries = self.unread_tries + 1 if set(unread) <= set(self.unread) else 0
+        known = self.store.identities(kind) if self.unread else {}
         for g in sorted(set(self.unread) - set(unread)):
             self.log(("Read " + self.unread[g] + " from Tally's Day Book") if g in known
                      else (self.unread[g] + " is no longer listed in Tally"))
         self.unread, self.unread_at = unread, self.clock()
 
     def unread_due(self):
-        return bool(self.unread) and self.clock() - self.unread_at >= UNREAD_EVERY
+        return bool(self.unread) and self.clock() - self.unread_at >= min(300, UNREAD_EVERY * 2 ** self.unread_tries)
+
+    def held(self, work, limit):
+        """True while this piece of work should wait because someone is typing in Tally: a pause
+        is looked for now, for a few seconds, then at the next step, `limit` seconds in all."""
+        for _ in range(6):
+            if not self.busy():
+                self.typing.pop(work, None)
+                return False
+            if self.clock() - self.typing.setdefault(work, self.clock()) >= limit:
+                break
+            self.rest(0.5)
+        else:
+            return True
+        self.typing.pop(work)  # waited long enough: do it now, and wait again next time
+        return False
+
+    def rest(self, seconds):
+        if self.stop is None:
+            self.sleep(seconds)
+        elif self.stop.wait(seconds):
+            raise Stopped() from None
 
     def stage_gone(self, kind, gone, known):
         """Vouchers Tally no longer has (deleted there). A reappearing one is read again."""
@@ -234,6 +276,17 @@ class Worker:
         self.finish(job, "done", {"guid": obj["guid"], "alter_id": obj["alter_id"]})
         self.store.stage([obj])
 
+    def seen_on(self, p):
+        """The date Tally had this linked voucher on when last read, if its number is unchanged
+        (a new number is checked against the whole year)."""
+        copy = (self.store.object_payload("Voucher", p["guid"]) or {}) if p.get("guid") else {}
+        if copy.get("number") != p["number"]:
+            return None
+        try:
+            return dt.datetime.strptime(str(copy.get("date", "")).replace("-", ""), "%Y%m%d").date()
+        except ValueError:
+            return None
+
     def voucher(self, job):
         p = job["payload"]
         label = SERIES[p["series"]][0] + " #" + p["number"]
@@ -242,7 +295,8 @@ class Worker:
         previous = self.store.written(job["id"])
         recovering = job.get("recover_only") or previous and previous["phase"] in ("writing", "done")
         self.tally.verify()
-        found = self.tally.lookup(p)
+        seen = self.seen_on(p)
+        found = self.tally.lookup(p, seen) if seen else self.tally.lookup(p)
         if found is not None:
             guid, _, alter = identity(found)
             if p.get("guid") and guid != p["guid"]:
@@ -286,12 +340,12 @@ class Worker:
             raise NotPosted(label + " waits: " + str(e), "retry") from None
         except Rejected as e:
             # Tally said no. Make sure it applied nothing before the voucher is offered for editing again.
-            after = self.tally.lookup(p)
+            after = self.tally.lookup(p, seen) if seen else self.tally.lookup(p)
             if (after is None) == (found is None) and (after is None or identity(after) == identity(found)):
                 raise NotPosted("Tally refused " + label + ": " + str(e).replace("Tally rejected the request: ", "")
                                 + ". Nothing was posted; correct it here or in Tally Prime. It is tried again by itself.") from None
             raise TallyProblem("Tally refused " + label + " but its copy changed. Review it in Tally Prime, then choose Recheck Tally.") from None
-        readback = self.tally.lookup(p)
+        readback = self.tally.lookup(p, seen) if seen else self.tally.lookup(p)
         if readback is None or not business_equal(fuel_voucher(readback), p):
             raise TallyProblem("Tally read-back of " + label + " does not match the submitted voucher. Review in Tally Prime.")
         self.confirmed(job, readback)
@@ -302,17 +356,15 @@ class Worker:
         never posted twice (the second pass finds it in Tally and only reads it). A recheck of an
         earlier posting reads once: it must not hold up the invoices queued behind it."""
         start = self.clock()
-        for wait in () if job.get("recover_only") else READ_AGAIN:
+        waits = READ_AGAIN if getattr(self.tally, "filters", None) is not False else (5, 15)  # whole-day reads: fewer
+        for wait in () if job.get("recover_only") else waits:
             try:
                 return self.voucher(job)
             except NotReadYet as e:
                 if self.paused() or self.clock() - start + wait > 100:
                     raise  # checked again once the job's lease (three minutes) runs out
                 self.progress(str(e))  # keeps the PC shown online meanwhile
-                if self.stop is None:
-                    self.sleep(wait)
-                elif self.stop.wait(wait):
-                    raise Stopped() from None
+                self.rest(wait)
         return self.voucher(job)
 
     def watching(self):
@@ -321,7 +373,7 @@ class Worker:
         notes = ("Not applied in the web app: " + "; ".join(self.notes) + ". ") if self.notes else ""
         if self.unread:
             notes += ("Waiting for Tally's Day Book to return " + ", ".join(sorted(self.unread.values()))[:200]
-                      + " (read again every " + str(UNREAD_EVERY) + " seconds). ")
+                      + " (read again by itself). ")
         return ((notice["text"] + " " if notice else "") + notes + "Watching " + format(count, ",") + " fuel voucher"
                 + ("" if count == 1 else "s") + " in Tally; new web vouchers are checked every 5 seconds")
 
@@ -329,7 +381,9 @@ class Worker:
         """An unchanged $AltVchId means no voucher changed, so the voucher list is not
         scanned (that scan is what slowed Tally for the people using it)."""
         self.pending_mark = self.tally.voucher_mark()
-        return self.pending_mark is None or self.pending_mark != self.store.get("mark")
+        if self.pending_mark is None:
+            return self.clock() - self.store.get("scan:Voucher", 0) >= UNMARKED_EVERY
+        return self.pending_mark != self.store.get("mark")
 
     def step(self):
         cloud_ok = True
@@ -353,10 +407,12 @@ class Worker:
         bootstrap = cloud_ok and not self.config.get("ready")
         # A manual conflict resolution requires a fresh read, even when AlterID has not changed.
         full = self.initial_scan or bootstrap or self.refresh_due()
-        # Tally is asked at most every 10 seconds; the cloud queue is still checked every 5.
-        if full or self.clock() - self.store.get("polled", 0) >= 10:
+        # Tally is asked every 15 seconds at most, later if it answers slowly or someone is
+        # typing in it; the cloud queue is still checked every 5.
+        if full or self.clock() - self.store.get("polled", 0) >= self.every and not self.held("read", TYPING_READ):
             self.store.set("polled", self.clock())
             self.tally_ready = False
+            spent = getattr(self.tally, "spent", 0)
             if self.recovery:
                 if self.recovery.ensure():
                     self.initial_scan = full = True
@@ -369,6 +425,7 @@ class Worker:
                 self.scan("Voucher", full, force_upload=bootstrap)
                 # The counter read BEFORE the scan: a change during it is seen next time.
                 self.store.set("mark", self.pending_mark)
+            self.every = POLL_EVERY if full else min(SLOWEST, max(POLL_EVERY, LEISURE * (getattr(self.tally, "spent", 0) - spent)))
         self.initial_scan = False
         if not cloud_ok:
             self.status("internet_offline", "Changes retained on this PC; uploads resume on reconnection.")
@@ -376,7 +433,8 @@ class Worker:
         self.flush()
         if not self.config.get("ready"):
             self.cloud.rpc("tally_bridge_ready")
-        self.claim()
+        if not self.held("post", TYPING_POST):
+            self.claim()
         detail = self.watching()
         self.heartbeat("online", detail)
         self.status("online", detail)

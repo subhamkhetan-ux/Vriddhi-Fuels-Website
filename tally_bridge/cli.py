@@ -20,14 +20,15 @@ def worker():
     try:
         c = windows.load_config()
         store = Store(windows.data_dir() / "journal.sqlite3")
-        tally = Tally(LocalTally(c["port"]), c["company"], c["guid"])
+        tally = Tally(LocalTally(c["port"]), c["company"], c["guid"], log=windows.log)
         recovery = Recovery(tally, c.get("tally_startup", {}), store, windows.tally_processes, windows.launch_tally,
                             show=windows.set_tally_visible)
         if c.get("keep_awake", False):
             windows.keep_awake(True)
             awake = True
         service = Worker(Cloud(c["url"], c["key"], c["token"]), tally, store, recovery=recovery,
-                         paused=windows.export_script_running, log=windows.log)
+                         paused=windows.export_script_running, log=windows.log,
+                         busy=windows.typing_in_tally)
         stop = windows.StopFlag()
         # Only a Tally the bridge opens itself can end up opened twice.
         if c.get("single_tally", False) and (c.get("tally_startup") or {}).get("enabled"):
