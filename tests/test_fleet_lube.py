@@ -356,3 +356,47 @@ def test_the_registers_formulas_give_the_same_bills(tmp_path):
         a = L.amounts(D(qty), D(str(amt)), GST)
         got = [ws.cell(5 + i, c).value for c in (8, 9, 10, 11, 12)]
         assert [round(x, 2) for x in got] == [float(a.taxable), float(a.cgst), float(a.sgst), float(a.roff), float(a.total)], (name, qty, amt)
+
+
+# ---- Tally's Stock Summary, as exported --------------------------------------------------
+
+STOCK_SUMMARY = """<ENVELOPE>
+ <DSPACCNAME><DSPDISPNAME>Lubricant</DSPDISPNAME></DSPACCNAME>
+ <DSPSTKINFO><DSPSTKCL><DSPCLQTY></DSPCLQTY><DSPCLRATE></DSPCLRATE><DSPCLAMTA>-499400.78</DSPCLAMTA></DSPSTKCL></DSPSTKINFO>
+ <DSPACCNAME><DSPDISPNAME>Kool Plus- 1Ltr</DSPDISPNAME></DSPACCNAME>
+ <DSPSTKINFO><DSPSTKCL><DSPCLQTY>15 pcs</DSPCLQTY><DSPCLRATE>209.29</DSPCLRATE></DSPSTKCL></DSPSTKINFO>
+ <DSPACCNAME><DSPDISPNAME>Gear HP 90- 1Ltr</DSPDISPNAME></DSPACCNAME>
+ <DSPSTKINFO><DSPSTKCL><DSPCLQTY></DSPCLQTY><DSPCLRATE></DSPCLRATE></DSPSTKCL></DSPSTKINFO>
+ <DSPACCNAME><DSPDISPNAME>Pride TC 15W40- 1Ltr</DSPDISPNAME></DSPACCNAME>
+ <DSPSTKINFO><DSPSTKCL><DSPCLQTY>-1 pcs</DSPCLQTY></DSPSTKCL></DSPSTKINFO>
+ <DSPACCNAME><DSPDISPNAME>Motor Spirit</DSPDISPNAME></DSPACCNAME>
+ <DSPSTKINFO><DSPSTKCL><DSPCLQTY>6,255.050 LTR</DSPCLQTY></DSPSTKCL></DSPSTKINFO>
+</ENVELOPE>"""
+
+
+def test_stock_summary_is_read_as_tally_exports_it(tmp_path):
+    from fleet_tally import _build_lube_register as B
+    f = tmp_path / "StkSum.xml"
+    f.write_text(STOCK_SUMMARY, encoding="utf-8")
+    got = B.read_stock_summary(str(f))
+    # groups and items with no quantity are left out (an empty quantity must not borrow the next item's)
+    assert got == {"Kool Plus- 1Ltr": 15, "Pride TC 15W40- 1Ltr": -1, "Motor Spirit": 6255.05}
+    g = tmp_path / "StkSum16.xml"
+    g.write_bytes(b"\xff\xfe" + STOCK_SUMMARY.encode("utf-16-le"))
+    assert B.read_stock_summary(str(g)) == got
+
+
+def test_items_missing_from_the_old_register_take_tallys_stock(tmp_path):
+    openpyxl = pytest.importorskip("openpyxl")
+    from fleet_tally import _build_lube_register as B
+    out = tmp_path / "r.xlsx"
+    day = dt.date(2026, 12, 25)
+    # Kool Plus was sold 2 since the 1st, so Tally's 15 on the 25th means 17 on the 1st
+    B.build(str(out), blank=False, month=dt.date(2026, 12, 1), stock={"Kool Plus- 1Ltr": 15, "Pride TC 15W40- 1Ltr": -1},
+            stock_date=day, sold=[(dt.date(2026, 12, 3), "Kool Plus- 1Ltr", 2, 700, "", "Yes")])
+    wb = openpyxl.load_workbook(str(out))
+    lines = {wb["Stock"].cell(r, 4).value: wb["Stock"].cell(r, 8).value for r in range(3, 100) if wb["Stock"].cell(r, 4).value}
+    assert lines["Kool Plus- 1Ltr"] == 17 and lines["Pride TC 15W40- 1Ltr"] == -1 and lines["Gear HP 90- 1Ltr"] == 0
+    prods = {wb["Products"].cell(r, 1).value: (wb["Products"].cell(r, 5).value, wb["Products"].cell(r, 6).value)
+             for r in range(2, 80) if wb["Products"].cell(r, 1).value}
+    assert prods["Kool Plus- 1Ltr"] == (15, dt.datetime(2026, 12, 25)) and prods["Gear HP 90- 1Ltr"] == (None, None)

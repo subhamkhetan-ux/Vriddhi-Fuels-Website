@@ -135,6 +135,7 @@ CHOOSE = {
 PICKED = {
     ("IOCL UREA 1300 Mrp", "20LTR"): ("IOCL CLEAR BLUE- 20Ltr", "Picked: your December log (day 19 × 2) = Tally LUBE/137. Change it in the drop-down if you wish."),
     ("IOCL UREA 1780 Mrp", "20LTR"): ("IOC CLEAR BLUE - 20 Ltr NPL", "Picked: your December log (8, 18 × 6, 24) = Tally LUBE/131, 134+135, 140. Change it in the drop-down if you wish."),
+    ("IOCL UREA 1550 Mrp", "20LTR"): ("IOC CLEAR BLUE - 20 LTR 1550 MRP", "Picked: you have 30 and Tally shows 30 of this item. Change it in the drop-down if you wish."),
 }
 UREA_FAMILY = ("CLEAR BLUE", "UREA")        # Tally items left for the owner's choice, not auto-added
 
@@ -150,6 +151,19 @@ NOTES = {
     ("PRIDE NXT CK4 15W40", "15LTR"): "Tally has two 15 Ltr Pride Nxt Ck4 (15w-40 and 10w-30); mapped to 15w-40.",
     ("SERVO HYPERSPORT F5", "1LTR"): "Tally name is 'Servo  Hypersport F5 -Ltr Pto'.",
 }
+
+
+def read_stock_summary(path: str) -> dict:
+    """Tally's Stock Summary export (XML) -> ``{item name: closing quantity}``; groups and
+    items with no quantity are left out. (The same reading the macro does.)"""
+    raw = open(path, "rb").read()
+    text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8", errors="replace")
+    out = {}
+    for name, qty in re.findall(r"<DSPDISPNAME>([^<]*)</DSPDISPNAME>.*?<DSPCLQTY>([^<]*)</DSPCLQTY>", text, re.S):
+        m = re.match(r"\s*(\(-\)|-)?\s*([\d,]*\.?\d+)", qty.replace("&amp;", "&"))
+        if m:
+            out[name.replace("&amp;", "&").strip()] = (-1 if m.group(1) else 1) * float(m.group(2).replace(",", ""))
+    return out
 
 
 def read_old_lines(path: str):
@@ -176,9 +190,16 @@ _PICKED = {(_norm(a), b): v for (a, b), v in PICKED.items()}
 
 
 def build(out: str, old: str | None = None, blank: bool = False,
-          month: dt.date | None = None, sold: list[tuple] | None = None) -> dict:
+          month: dt.date | None = None, sold: list[tuple] | None = None,
+          stock: dict | None = None, stock_date: dt.date | None = None) -> dict:
     """Write the register. ``sold`` = rows for the Sales sheet:
-    ``(date, tally name, qty, amount, remarks, in_tally)``."""
+    ``(date, tally name, qty, amount, remarks, in_tally)``. ``stock`` = Tally's closing quantities
+    (name -> qty) as at ``stock_date``: shown beside the register's own, and used as the opening
+    stock of the Tally items the old register did not have."""
+    stock_q = {_norm(k): v for k, v in (stock or {}).items()}
+    sold_q = {}
+    for _d, n, q, *_ in (sold or []):
+        sold_q[n] = sold_q.get(n, 0) + q
     items = L.shipped_items()
     by_name = {i["name"]: i for i in items}
     lines = []                                         # {"prod", "pack", "tally", "opening", "note"}
@@ -197,7 +218,13 @@ def build(out: str, old: str | None = None, blank: bool = False,
     for it in items:
         if it["name"] in used or (old and not blank and any(w in it["name"].upper() for w in UREA_FAMILY)):
             continue
-        lines.append({"prod": it["name"], "pack": "", "tally": it["name"], "opening": 0, "note": ""})
+        ln = {"prod": it["name"], "pack": "", "tally": it["name"], "opening": 0, "note": ""}
+        q = stock_q.get(_norm(it["name"]))
+        if q is not None and not blank:            # not in the old register: take Tally's figure,
+            ln["opening"] = v = q + sold_q.get(it["name"], 0)    # put back what was sold since the 1st
+            ln["opening"] = int(v) if v == int(v) else v
+            ln["note"] = "Not in your old register: opening taken from Tally's stock."
+        lines.append(ln)
     month = month or dt.date.today().replace(day=1)
     if len(lines) > LINE_LAST - LINE_FIRST + 1:
         raise ValueError("more register lines than the sheet has room for")
@@ -226,7 +253,8 @@ def build(out: str, old: str | None = None, blank: bool = False,
         c = prods.cell(1, j, h)
         c.font, c.fill, c.border = BOLD, HEAD, BOX
     for i, it in enumerate(items, 2):
-        for j, v in enumerate([it["name"], it["unit"], it["hsn"], it["gst"], None, None, "In Tally master"], 1):
+        q = stock_q.get(_norm(it["name"]))
+        for j, v in enumerate([it["name"], it["unit"], it["hsn"], it["gst"], q, stock_date if q is not None else None, "In Tally master"], 1):
             c = prods.cell(i, j, v)
             c.font, c.border = FONT, BOX
         prods.cell(i, 6).number_format = "dd-mm-yyyy"
@@ -594,10 +622,14 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--from", dest="old")
     ap.add_argument("--blank", action="store_true")
+    ap.add_argument("--stock", help="Tally Stock Summary export (XML)")
+    ap.add_argument("--stock-date", default="2026-12-25", help="the date that Stock Summary is as at")
     ap.add_argument("--december", action="store_true", help="fill the Sales sheet with the December bills already in Tally")
     a = ap.parse_args(argv)
     info = build(a.out, a.old, a.blank, month=dt.date(2026, 12, 1) if a.december else None,
-                 sold=DEC_2026 if a.december else None)
+                 sold=DEC_2026 if a.december else None,
+                 stock=read_stock_summary(a.stock) if a.stock else None,
+                 stock_date=dt.date.fromisoformat(a.stock_date) if a.stock else None)
     print(info)
 
 
