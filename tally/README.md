@@ -337,8 +337,9 @@ invoices from one sheet, for customers with many bills a day.
   The template's grey columns show the same result while typing (from the amount).
 - **Checks.** Rows that look already entered (same customer, product, date,
   vehicle and amount) are not ticked. Unknown customers are asked for once. Future dates, another financial
-  year, a date going back and unreadable figures are errors. A truck whose bill
-  was corrected in Tally that day is not ticked. Old dates, a changed rate, a
+  year, a date going back and unreadable figures are errors. A row whose bill has
+  another amount or another vehicle in Tally that day (corrected in only one of the
+  two) is not ticked, and is named above the list. Old dates, a changed rate, a
   previous day that was never uploaded and a customer missing from the Master
   import are pointed out.
 - **Vehicle numbers.** One that cannot be an Indian registration number (state,

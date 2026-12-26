@@ -238,6 +238,19 @@ function sameInvoice(v){
   return [v.seriesKey, plain(v.party), v.dateISO, readVehicle(v.vehicle), Number(v.partyAmt).toFixed(2)].join("|");
 }
 
+// How many letters differ between two vehicle numbers (added, left out or changed)
+function unlike(a, b){
+  var row = [], i, j, up, was;
+  for (j = 0; j <= b.length; j++) row[j] = j;
+  for (i = 1; i <= a.length; i++)
+    for (was = row[0], row[0] = i, j = 1; j <= b.length; j++){
+      up = row[j];
+      row[j] = Math.min(up + 1, row[j - 1] + 1, was + (a[i - 1] === b[j - 1] ? 0 : 1));
+      was = up;
+    }
+  return row[b.length];
+}
+
 /* ---------------- checking the sheet ----------------
    o: {sheet: readSheet(), party (for rows without a customer), date (for rows without a date),
        names: {name in the sheet: customer chosen}, today, customers: [names], hasMaster(name),
@@ -322,8 +335,30 @@ function check(o){
     var r = rows.filter(function(x){ return !x.error && !x.already && x.party === v.party && x.seriesKey === v.seriesKey && x.dateISO === v.dateISO
       && (x.vehicle && readVehicle(v.vehicle) ? x.vehicle === readVehicle(v.vehicle) : x.partyAmt === Number(v.partyAmt)); })[0];
     if (!r) return;
-    had[k]--; r.already = true; r.pick = false;
+    had[k]--; r.already = r.ask = true; r.pick = false;
     r.warnings.unshift("Has bill #" + v.number + " of ₹" + money(v.partyAmt) + " that day" + (readVehicle(v.vehicle) ? "" : " (no vehicle)") + ": tick only if this is another sale");
+  });
+  // A bill of the day that is still not in the sheet, and a row of the same amount for another truck: most
+  // likely one sale whose vehicle was corrected in only one of the two. The most alike numbers go together.
+  // A sheet with none of the customer's bills of that day holds only new ones: there one letter may differ.
+  var pairs = [], grown = {};
+  rows.forEach(function(r){ if (r.already && !r.ask) grown[r.party + "|" + r.dateISO] = true; });
+  o.vouchers.forEach(function(v){
+    var k = sameInvoice(v), truck = readVehicle(v.vehicle);
+    if (!(had[k] > 0)) return;
+    had[k]--;
+    rows.forEach(function(r){
+      if (!r.error && !r.already && r.party === v.party && r.seriesKey === v.seriesKey && r.dateISO === v.dateISO && r.partyAmt === Number(v.partyAmt)){
+        var off = unlike(truck, r.vehicle);
+        if (off < 2 || grown[r.party + "|" + r.dateISO]) pairs.push({ v: v, r: r, truck: truck, off: off, n: pairs.length });
+      }
+    });
+  });
+  var paired = [];
+  pairs.sort(function(a, b){ return a.off - b.off || a.n - b.n; }).forEach(function(p){
+    if (p.r.already || paired.indexOf(p.v) !== -1) return;
+    paired.push(p.v); p.r.already = p.r.ask = true; p.r.pick = false;
+    p.r.warnings.unshift("Bill #" + p.v.number + " has the same amount for " + p.truck + ", which is not in the sheet: tick only if this is another sale");
   });
   // Invoice numbers follow the date, then the order of the sheet.
   rows = rows.map(function(r, i){ return [r, i]; })
