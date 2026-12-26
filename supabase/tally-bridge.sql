@@ -184,6 +184,16 @@ begin
   if current_setting('vriddhi.tally_import',true)='yes' and TG_OP<>'DELETE' then
     -- Import from Tally: this data came from Tally, so nothing is posted back. While the
     -- bridge is on it keeps linked and in-flight vouchers current, so those are skipped.
+    if TG_OP='UPDATE' and old.bridge_state='xml' then
+      -- An invoice sent as XML is in Tally once Tally's own export has it. Another invoice under
+      -- its number is not it: with the bridge on, that is left for review.
+      if (new.date,lower(new.party),new.qty,new.rate) is not distinct from (old.date,lower(old.party),old.qty,old.rate) then
+        new := old; new.status := 'history'; new.source := 'tally'; new.exported_at := coalesce(old.exported_at,now());
+      elsif active then return null;
+      end if;
+      new.bridge_state := 'unlinked';
+      return new;
+    end if;
     if active and TG_OP='UPDATE' and (old.bridge_guid is not null or old.bridge_state<>'unlinked') then return null; end if;
     return new;
   end if;
@@ -203,6 +213,10 @@ begin
     update tally_bridge_jobs set state='superseded',voucher_id=null,updated_at=now() where voucher_id=old.id;
     return old;
   end if;
+  -- A sheet of invoices (tally_save_vouchers) goes to Tally as an XML file: such an invoice is
+  -- never queued for the bridge, also when edited, and is confirmed once Tally has it.
+  if TG_OP='INSERT' and current_setting('vriddhi.tally_xml',true)='yes' then new.bridge_state := 'xml'; return new; end if;
+  if TG_OP='UPDATE' and old.bridge_state='xml' and new.bridge_state='xml' then return new; end if;
   changed := TG_OP='INSERT';
   if TG_OP='UPDATE' then changed := _tb_business(new) is distinct from _tb_business(old); end if;
   if active and changed then
@@ -489,7 +503,7 @@ begin
       end if;
     end if;
     if exists(select 1 from tally_bridge_jobs where voucher_id=v.id and state='writing') then continue; end if;
-    pending := v.bridge_state in ('queued','conflict','confirming','needs_edit');
+    pending := v.bridge_state in ('queued','conflict','confirming','needs_edit','xml');
     if pending and not gone and a is not null and _tb_same(v,a) then
       -- Tally already holds exactly this voucher (a read-back that missed its fuel line, or
       -- an XML import): confirm it instead of posting again or asking for review.
@@ -499,6 +513,18 @@ begin
         result=jsonb_build_object('guid',g,'alter_id',incoming),updated_at=now()
         where voucher_id=v.id and state in ('pending','leased','conflict','error');
       perform _tally_bump_baselines(array[v.id]);
+      continue;
+    end if;
+    if v.bridge_state='xml' then
+      -- Tally has this number, but not this invoice (typed there by hand, or changed after the import).
+      if gone or coalesce((o->'data'->>'cancelled')::boolean,false) then continue; end if;
+      if light then unmatched := unmatched || to_jsonb(g); continue; end if;  -- the PC reads its details first
+      update tally_vouchers set bridge_state='needs_edit',bridge_revision=bridge_revision+1 where id=v.id returning * into v;
+      perform _tb_queue(v);
+      update tally_bridge_jobs set state='conflict',updated_at=now(),detail=left('Tally has another invoice #'||num
+          ||coalesce(': '||(a->>'party')||', '||coalesce(nullif(a->>'vehicle','')||', ','')||'Rs '||(a->>'party_amt'),'')
+          ||'. Do not import the earlier XML file. Use Tally version if it is the same sale, else assign the next number.',500)
+        where voucher_id=v.id and revision=v.bridge_revision;
       continue;
     end if;
     -- A web voucher waiting to post is reconciled by its own job, never overwritten here.

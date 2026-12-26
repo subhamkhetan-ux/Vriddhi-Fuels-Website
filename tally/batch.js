@@ -299,7 +299,7 @@ function check(o){
     r.qty = a.qty; r.itemAmt = a.itemAmt; r.partyAmt = a.partyAmt; r.roff = a.roff;
     if (vehicleProblem(r.vehicle)) r.warnings.push("Vehicle " + r.vehicle + ": " + vehicleProblem(r.vehicle));
     if (a.note) r.warnings.push(a.note);
-    if (!o.hasMaster(r.party)) r.warnings.push("Not in the Master import: Tally gets it only after the next Master import");
+    if (!o.hasMaster(r.party)) r.warnings.push("Not in the Master import: its address and GSTIN will be missing in Tally. Import the Master first");
     var k = sameInvoice(r);
     if (had[k] > 0){ had[k]--; r.already = true; r.pick = false; r.warnings.unshift("Already entered: same customer, date, vehicle and amount"); }
     var old = r.vehicle && before[sameInvoice(Object.assign({}, r, { dateISO: "" }))];

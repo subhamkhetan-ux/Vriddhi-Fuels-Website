@@ -150,7 +150,8 @@ nothing.
 - **Whole-day, repeatable export**: the home screen shows one day at a time
   (date picker, default today). "Download XML" always produces the complete
   file for that day — every app voucher of the date, including ones exported
-  earlier or already moved to old vouchers — and can be downloaded again and
+  earlier or already moved to old vouchers, but not those the bridge has seen in
+  Tally or those of an Excel sheet (they have their own file) — and can be downloaded again and
   again (`Sales_YYYY-MM-DD_Nvch.xml`, vouchers ordered by series + number).
   Duplicate-import management in Tally is deliberately left to the operator.
   After a day is confirmed imported, an optional "move day to old vouchers"
@@ -303,15 +304,28 @@ invoices from one sheet, for customers with many bills a day.
    ignored; correct a bill already uploaded in Tally, not in the sheet. Every
    invoice is shown with the number it will get; nothing is saved yet. Other
    sheets work if their headings are similar (Date, Vehicle, Litres, RSP, Amount).
-3. **Save.** The invoices are saved together and, with the bridge on, posted
-   to Tally in that order; the screen shows how many are confirmed.
+3. **Save.** The invoices are saved together and one XML file with just them is
+   downloaded (*Tally import 26-12-2026 No 7027 to 7030.xml*).
+4. In Tally Prime: **Import → Transactions** (Alt+O), pick the file, **once only**.
+   With the bridge on, the screen counts the invoices as Tally has them.
+
+- **The bridge never posts them**, it only checks. An invoice is *Waiting for the
+  XML import* until Tally holds the very same one (number, date, customer, vehicle,
+  litres, rate and amounts). If Tally has another sale under its number, it shows
+  under Sync activity (Use Tally version / Assign next invoice number) and nothing is
+  overwritten. The bridge watches today's and yesterday's bills; for older ones
+  use Import from Tally with that day's Day Book.
+- **Never twice.** The file holds only this sheet's invoices that Tally does not
+  have; fetching it again asks first, on every device. Not imported yet? *Not in
+  Tally yet* on the same screen has the file. The home screen's whole-day XML
+  leaves out these invoices and any the bridge has seen in Tally.
 
 - **Numbers.** Invoices are numbered one after another by date, then in the
   order of the sheet, all in one step (`tally_save_vouchers`): all are saved
   or none. If someone saves another invoice meanwhile, nothing is saved and
   the new numbers are shown first. Used numbers are never changed or reused,
   and a repeated Save never creates the invoices twice. Invoices typed in
-  Tally itself must wait until all are confirmed, or they take the same numbers.
+  Tally itself must wait until all are imported, or they take the same numbers.
 - **Amount and round off.** The amount is always what Tally itself calculates,
   Litres × Rate to the paisa, so Tally never changes the rate. The round off is
   always less, never added:
@@ -334,7 +348,7 @@ invoices from one sheet, for customers with many bills a day.
   2-digit district with 01 to 35 for Odisha, up to 3 letters without I and O, 4
   digits; BH series too) turns red in the template with the reason beside it, and
   is pointed out in the app. It can still be saved.
-- Up to 200 invoices at a time. Cloud mode: re-run `supabase/tally-schema.sql`,
+- Up to 200 invoices at a time. Cloud mode, also after updating to the XML flow: re-run `supabase/tally-schema.sql`,
   then `supabase/tally-bridge.sql`, once.
 
 ## Trial

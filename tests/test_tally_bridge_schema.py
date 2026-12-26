@@ -123,10 +123,10 @@ def tally_object(guid, a, alter=1, **extra):
                 data={"voucher_type": vt, "number": a["number"], "app_voucher": a}, **extra)
 
 
-def sheet(db, first, rows, batch=None, **who):
+def sheet(db, first, rows, batch=None, xml=False):
     rows = [dict(dict(series="hsd", date="2026-10-19", party="Test Debtor", vehicle="", qty=27.8, rate=100.74, item_amt=2800.57,
                       party_amt=2800, roff=-0.57), **r) for r in rows]
-    return f"select tally_save_vouchers('{batch or uuid.uuid4()}',{lit(json.dumps(first))},{lit(json.dumps(rows))});"
+    return f"select tally_save_vouchers('{batch or uuid.uuid4()}',{lit(json.dumps(first))},{lit(json.dumps(rows))}{',true' if xml else ''});"
 
 
 def following(db, series="hsd"):
@@ -171,6 +171,77 @@ def test_a_sheet_is_refused_whole_if_the_numbers_moved_or_a_row_is_wrong(db):
     assert db.ok("select count(*) from tally_batches", user=OWNER) == "0"  # no one reads it directly (row level security)
     assert int(count()) == int(before) + 1 and following(db) == n
     db.ok("update tally_bridge_jobs set state='superseded' where state in ('pending','leased')")
+
+
+def test_a_sheet_sent_as_xml_is_never_posted_by_the_bridge_and_is_confirmed_once_tally_has_it(db):
+    db.ok("update tally_bridge_jobs set state='superseded' where state in ('pending','leased','error')")
+    n = int(following(db))
+    got = db.json(sheet(db, {"hsd": str(n)}, [dict(vehicle=f"OD0{i}A1") for i in range(1, 7)], xml=True), user=OWNER)["saved"]
+    ids = [r["id"] for r in got]
+    row = lambda i: db.json(f"select to_jsonb(v) from tally_vouchers v where id='{ids[i]}'")
+    jobs = lambda: db.ok("select count(*) from tally_bridge_jobs where voucher_id in (" + ",".join(lit(i) for i in ids) + ")")
+    idle = lambda: db.ok(f"select tally_bridge_claim('{TOKEN}','{INSTANCE}') is null", anon=True) == "t"
+    assert {row(i)["bridge_state"] for i in range(6)} == {"xml"} and jobs() == "0" and idle()
+    # downloaded, edited: still the file's, never the bridge's
+    db.ok("select tally_mark_exported(array[" + ",".join(lit(i) for i in ids) + "]::uuid[])", user=OWNER)
+    assert row(0)["exported_at"] and int(following(db)) == n + 6
+    db.ok(f"select tally_save_voucher('{ids[1]}','hsd','2026-10-19','Test Debtor','OD02A9',27.8,100.74,2800.57,2800,-0.57)", user=OWNER)
+    assert (row(1)["bridge_state"], row(1)["exported_at"], row(1)["vehicle"]) == ("xml", None, "OD02A9") and jobs() == "0"
+    assert "Only unlinked" in db.fails(f"select tally_bridge_control('queue','{ids[1]}')", user=OWNER)
+    def seen(i, alter=1, **change):
+        v = row(i)
+        a = {k: v[k] for k in ("series", "number", "date", "party", "vehicle", "qty", "rate", "item_amt", "party_amt", "roff")}
+        o = tally_object(f"xml-guid-{i}", dict(a, **change), alter=alter)
+        return db.json(f"select tally_bridge_ingest('{TOKEN}','{INSTANCE}',{lit(json.dumps([o]))})", anon=True)
+    # Tally has the same invoice: confirmed
+    seen(0, party="TEST DEBTOR")
+    v = row(0)
+    assert (v["bridge_state"], v["status"], v["bridge_guid"], v["party"]) == ("synced", "history", "xml-guid-0", "Test Debtor") and jobs() == "0"
+    # someone typed another sale under the number: it is shown for review, nothing is overwritten or posted
+    seen(2, party="Other", party_amt=500, item_amt=500.57, vehicle="ELSE")
+    v = row(2)
+    assert (v["bridge_state"], v["party"], v["party_amt"]) == ("needs_edit", "Test Debtor", 2800)
+    j = db.json(f"select to_jsonb(j) from tally_bridge_jobs j where voucher_id='{ids[2]}'")
+    assert j["state"] == "conflict" and not j["write_started"] and "another invoice #" in j["detail"] and "Other, ELSE, Rs 500" in j["detail"]
+    db.ok("update tally_bridge_jobs set updated_at=now()-interval '1 hour' where state='conflict'")
+    assert idle()
+    # the other sale is corrected in Tally to this invoice: confirmed after all
+    seen(2, alter=2)
+    assert row(2)["bridge_state"] == "synced" and db.ok(f"select state from tally_bridge_jobs where voucher_id='{ids[2]}'") == "done"
+    # or it takes the next number (posted by the bridge, no longer the file's)
+    seen(3, party="Other")
+    db.ok(f"select tally_bridge_control('renumber','{ids[3]}')", user=OWNER)
+    assert row(3)["number"] == str(n + 6) and row(3)["bridge_state"] == "queued"
+    # metadata only: the PC is asked for its details, nothing is assumed
+    light = dict(kind="Voucher", guid="xml-guid-4", alter_id=1, master_id=1, data=dict(voucher_type="HSD CREDIT", number=row(4)["number"], light=True))
+    r = db.json(f"select tally_bridge_ingest('{TOKEN}','{INSTANCE}',{lit(json.dumps([light]))})", anon=True)
+    assert r["unmatched"] == ["xml-guid-4"] and row(4)["bridge_state"] == "xml"
+    # days the bridge does not watch: Tally's own Day Book confirms them, with the app's exact amounts
+    def book(i, **change):
+        d = dict(series="hsd", number=row(i)["number"], amount=2800.57); d.update(change)
+        rows = [dict(seriesKey="hsd", number=d["number"], dateISO="2026-10-19", party=d.get("party", "Test Debtor"), vehicle="", qty=27.8, rate=100.74, amount=2800.57)]
+        db.json(f"select tally_import_daybook({lit(json.dumps(rows))})", user=OWNER)
+    book(5, party="Other")
+    assert (row(5)["bridge_state"], row(5)["party"], row(5)["status"]) == ("xml", "Test Debtor", "exported")
+    book(5)
+    assert (row(5)["bridge_state"], row(5)["status"], row(5)["party_amt"], row(5)["vehicle"]) == ("unlinked", "history", 2800, "OD06A1")
+    # one not imported can be deleted; its number is not used again
+    db.ok(f"select tally_delete_voucher('{ids[1]}')", user=OWNER)
+    assert int(following(db)) == n + 7
+    db.ok("update tally_bridge_jobs set state='superseded' where state in ('pending','leased')")
+
+
+def test_a_sheet_for_xml_is_refused_while_the_older_bridge_sql_would_post_it_too(db):
+    old = """create or replace function public._tb_voucher_before() returns trigger language plpgsql as $$
+      begin new.bridge_state:='queued'; return new; end $$;"""
+    keep = db.ok("select pg_get_functiondef('public._tb_voucher_before()'::regprocedure)")
+    n = following(db)
+    db.ok(old)
+    try:
+        assert "Re-run supabase/tally-bridge.sql" in db.fails(sheet(db, {"hsd": n}, [{}], xml=True), user=OWNER)
+    finally:
+        db.ok(keep)
+    assert following(db) == n
 
 
 def test_inbound_and_conflict_do_not_overwrite_pending_edit(db):
