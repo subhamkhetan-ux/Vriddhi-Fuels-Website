@@ -4467,7 +4467,7 @@ function paintBatch(){
     $("btRow" + r.i).classList.toggle("bt-off", !r.pick);
     el.innerHTML = '<b class="bk-who">' + (r.number ? "#" + escHtml(r.number) + " · " : "") + escHtml(r.party || r.sheetParty || "Row " + r.line) + "</b>"
       + (r.error ? '<span class="bk-err">Row ' + r.line + ": " + escHtml(r.error) + "</span>"
-        : "<small>" + escHtml(VFBatch.dmy(r.dateISO)) + " · " + escHtml(TALLY.series[r.seriesKey].label) + (r.vehicle ? " · " + escHtml(r.vehicle) : " · no vehicle") + "</small>"
+        : "<small>" + escHtml(VFBatch.dmy(r.dateISO)) + " · " + escHtml(TALLY.series[r.seriesKey].label) + (r.vehicle ? " · " + escHtml(r.vehicle) : "") + "</small>"
           + "<small>" + escHtml(fmtLitres(r.qty)) + " L @ " + fmtAmt(r.rate) + " · <b>" + inr(r.partyAmt) + "</b>" + (r.roff ? " · round off " + (r.roff > 0 ? "+" : "") + fmtAmt(r.roff) : "") + "</small>"
           + r.warnings.map(function(w){ return '<span class="bk-warn">' + escHtml(w) + "</span>"; }).join(""));
   });
