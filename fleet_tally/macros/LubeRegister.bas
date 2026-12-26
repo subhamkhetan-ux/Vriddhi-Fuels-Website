@@ -513,8 +513,15 @@ Public Function CheckSalesCore(ByRef firstBad As Long) As String
             End If
         End If
     Next r
-    CheckSalesCore = bad & " row(s) have a problem" & IIf(bad > 0, " (first: row " & firstBad & " - " & CStr(ws.Cells(firstBad, 17).Value) & ")", "") & _
-        IIf(paise > 0, "; " & paise & " have paise in the amount (the bill is rounded to the rupee).", ".")
+    ' (not IIf: it evaluates both branches, and row 0 is not a row)
+    t = bad & " row(s) have a problem"
+    If bad > 0 Then t = t & " (first: row " & firstBad & " - " & CStr(ws.Cells(firstBad, 17).Value) & ")"
+    If paise > 0 Then
+        t = t & "; " & paise & " have paise in the amount (the bill is rounded to the rupee)."
+    Else
+        t = t & "."
+    End If
+    CheckSalesCore = t
 End Function
 
 Public Function MarkImportedCore() As Long

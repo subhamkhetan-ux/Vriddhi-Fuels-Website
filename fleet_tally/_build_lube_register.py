@@ -130,6 +130,12 @@ CHOOSE = {
     ("IOCL UREA 1780 Mrp", "20LTR"): "Sold in Tally at ₹1,780 as 'IOC CLEAR BLUE - 20 Ltr NPL' (LUBE/105, 131).",
     ("IOCL UREA 1550 Mrp", "20LTR"): "Tally has 'IOC CLEAR BLUE - 20 LTR 1550 MRP'.",
 }
+# Picked for the owner where his own December log settles it (the days and quantities of these
+# Tally bills equal what he logged on the line). He can change any of them in the drop-down.
+PICKED = {
+    ("IOCL UREA 1300 Mrp", "20LTR"): ("IOCL CLEAR BLUE- 20Ltr", "Picked: your December log (day 19 × 2) = Tally LUBE/137. Change it in the drop-down if you wish."),
+    ("IOCL UREA 1780 Mrp", "20LTR"): ("IOC CLEAR BLUE - 20 Ltr NPL", "Picked: your December log (8, 18 × 6, 24) = Tally LUBE/131, 134+135, 140. Change it in the drop-down if you wish."),
+}
 UREA_FAMILY = ("CLEAR BLUE", "UREA")        # Tally items left for the owner's choice, not auto-added
 
 # Guesses worth a second look (the Tally name differs from the old register's).
@@ -166,6 +172,7 @@ def _line_key(prod, pack):
 
 _CHOOSE = {(_norm(a), b): v for (a, b), v in CHOOSE.items()}
 _NOTES = {(_norm(a), b): v for (a, b), v in NOTES.items()}
+_PICKED = {(_norm(a), b): v for (a, b), v in PICKED.items()}
 
 
 def build(out: str, old: str | None = None, blank: bool = False,
@@ -178,7 +185,9 @@ def build(out: str, old: str | None = None, blank: bool = False,
     if old and not blank:
         for ln in read_old_lines(old):
             k = _line_key(ln["prod"], ln["pack"])
-            if k in _CHOOSE:
+            if k in _PICKED and sold:
+                tally, note = _PICKED[k]
+            elif k in _CHOOSE:
                 tally, note = None, "CHOOSE: " + _CHOOSE[k]
             else:
                 tally = _OLD.get(k)
@@ -558,15 +567,23 @@ def build(out: str, old: str | None = None, blank: bool = False,
             "opening": sum(ln["opening"] for ln in lines)}
 
 
-# What the old register's December days held, with the bills as they are in Tally
-# (LUBE/127–132). Amounts are the bill totals; all of these are already imported.
+# December 2026 as entered in Tally by hand: Sales vouchers LUBE/127–140 (Transactions export to 25 Dec).
+# Amounts are the bill totals incl. GST; all are already in Tally, so they are marked Yes.
 DEC_2026 = [
-    (dt.date(2026, 12, 1), "Break Fluid DOT 4 - 1/4Ltr", 1, 119, "", "Yes"),
-    (dt.date(2026, 12, 2), "ADON D 100ML BOTTLE", 1, 185, "OD23U8210", "Yes"),
-    (dt.date(2026, 12, 5), "Honda Josh 10W30- 0.9L", 1, 340, "", "Yes"),
-    (dt.date(2026, 12, 6), "MP3 Grease - 1KG", 6, 2700, "Shree Motors (credit bill, LUBE/130)", "Yes"),
-    (dt.date(2026, 12, 8), "IOC CLEAR BLUE - 20 Ltr NPL", 1, 1780, "Swagat Sundar Mohanty (LUBE/131)", "Yes"),
-    (dt.date(2026, 12, 8), "Pride NXT CK4 15W40- 3Ltr", 1, 1260, "", "Yes"),
+    (dt.date(2026, 12, 1), 'Break Fluid DOT 4 - 1/4Ltr', 1, 119, '', "Yes"),
+    (dt.date(2026, 12, 2), 'ADON D 100ML BOTTLE', 1, 185, 'OD23U8210', "Yes"),
+    (dt.date(2026, 12, 5), 'Honda Josh 10W30- 0.9L', 1, 340, '', "Yes"),
+    (dt.date(2026, 12, 6), 'MP3 Grease - 1KG', 6, 2700, 'Shree Motors (LUBE/130)', "Yes"),
+    (dt.date(2026, 12, 8), 'IOC CLEAR BLUE - 20 Ltr NPL', 1, 1780, 'Swagat Sundar Mohanty (LUBE/131)', "Yes"),
+    (dt.date(2026, 12, 8), 'Pride NXT CK4 15W40- 3Ltr', 1, 1260, '', "Yes"),
+    (dt.date(2026, 12, 13), 'Kool Plus- 1Ltr', 3, 1110, '', "Yes"),
+    (dt.date(2026, 12, 18), 'IOC CLEAR BLUE - 20 Ltr NPL', 5, 8900, 'Pioneer Pultru Tech Engineering Private Limited (LUBE/134)', "Yes"),
+    (dt.date(2026, 12, 18), 'IOC CLEAR BLUE - 20 Ltr NPL', 1, 1780, '', "Yes"),
+    (dt.date(2026, 12, 18), 'Break Fluid DOT 4 - 1/4Ltr', 1, 119, '', "Yes"),
+    (dt.date(2026, 12, 19), 'IOCL CLEAR BLUE- 20Ltr', 2, 2600, 'OD23U8210', "Yes"),
+    (dt.date(2026, 12, 20), 'Pride XL 15W40- 1Ltr', 1, 496, 'OR15R5510', "Yes"),
+    (dt.date(2026, 12, 23), 'Pride NXT CK4 15W40- 3Ltr', 1, 1260, 'OR15R1110', "Yes"),
+    (dt.date(2026, 12, 24), 'IOC CLEAR BLUE - 20 Ltr NPL', 1, 1780, '', "Yes"),
 ]
 
 
