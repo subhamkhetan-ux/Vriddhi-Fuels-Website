@@ -24,6 +24,7 @@ if _ROOT not in sys.path:
 
 from fleet_tally import cash as K           # noqa: E402
 from fleet_tally import generate as G       # noqa: E402
+from fleet_tally import lube as LU          # noqa: E402
 from fleet_tally import parse as P          # noqa: E402
 from fleet_tally import run as R            # noqa: E402
 
@@ -32,7 +33,7 @@ TALLY_LEDGERS = os.path.join(_ROOT, "state", "tally_ledgers.json")   # shipped l
 DATA_PATH = os.path.join(_HERE, "data.json")     # name mappings / settings (git-ignored)
 OUT_DIR = os.path.join(_HERE, "out")
 SAMPLES = {"fleet": "fleet_card_template.xlsx", "tds": "tds_receivable_template.xlsx",
-           "cash": "cash_sales_template.xlsx"}
+           "cash": "cash_sales_template.xlsx", "lube": "lube_register_template.xlsx"}
 
 _LAST: dict = {}     # last run's parsed rows, so a mapping change can re-run
 
@@ -247,6 +248,52 @@ def run_cash(file: dict) -> dict:
     return {"summary": summary, "entries": entries, "problems": problems}
 
 
+def lube_items(d: dict | None = None) -> list:
+    """The Tally lubricant stock items: the ones read from the last uploaded master.xml,
+    else the list shipped with the app."""
+    d = load_data() if d is None else d
+    return d.get("lube_items") or LU.shipped_items()
+
+
+def run_lube(file: dict, start) -> dict:
+    """Lube register -> lube_sales.xml: one cash Sales invoice per row (not already
+    marked "In Tally"), numbered LUBE/<start> on. The start is remembered."""
+    name = file.get("name", "lube.xlsx")
+    d = load_data()
+    try:
+        start = int(str(start).strip()) if str(start or "").strip() else d.get("lube_start")
+        start = start if start and int(start) > 0 else None
+    except (TypeError, ValueError):
+        return {"error": "The starting LUBE/ number must be a whole number, e.g. 133"}
+    path = None
+    try:
+        raw = base64.b64decode((file.get("b64") or "").split(",")[-1])
+        suffix = ".xlsx" if name.lower().endswith(("x", "m")) else ".xls"
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+            tf.write(raw)
+            path = tf.name
+        rows, n_done, problems = LU.read_workbook(path, lube_items(d))
+    except Exception as exc:
+        return {"error": f"{name}: could not read the workbook ({exc})"}
+    finally:
+        if path and os.path.exists(path):
+            os.unlink(path)
+    problems = [f"{name}: {p}" for p in problems]
+    if not rows:
+        what = (f"all {n_done} bill(s) are already marked Yes in 'In Tally?'" if n_done
+                else "no bills found on the Sales sheet")
+        return {"error": "; ".join(problems) or f"{name}: {what}"}
+    vouchers, entries, summary = LU.process(rows, start)
+    summary["n_done"] = n_done
+    if start and vouchers:
+        d["lube_start"] = summary["next"]            # the next bill continues from here
+        save_data(d)
+    os.makedirs(OUT_DIR, exist_ok=True)
+    with open(os.path.join(OUT_DIR, "lube_sales.xml"), "w", encoding="utf-8") as fh:
+        fh.write(G.build_envelope(vouchers, company(d)))
+    return {"summary": summary, "entries": entries, "problems": problems}
+
+
 def run_and_write(fleet_rows, tds_rows) -> dict:
     d = load_data()
     vouchers, entries, summary = R.process(
@@ -303,6 +350,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"run first", "text/plain")
         if route == "/api/cash":
             return self._json(cash_view())
+        if route == "/api/lube":
+            d = load_data()
+            return self._json({"start": d.get("lube_start"), "n_items": len(lube_items(d)),
+                               "from_master": bool(d.get("lube_items"))})
+        if route == "/download/lube_sales.xml":
+            try:
+                with open(os.path.join(OUT_DIR, "lube_sales.xml"), "rb") as fh:
+                    return self._send(200, fh.read(), "application/xml",
+                                      {"Content-Disposition": 'attachment; filename="lube_sales.xml"'})
+            except OSError:
+                return self._send(404, b"run first", "text/plain")
         if route == "/download/fleet_import.xml":
             try:
                 with open(os.path.join(OUT_DIR, "fleet_import.xml"), "rb") as fh:
@@ -372,6 +430,15 @@ class Handler(BaseHTTPRequestHandler):
                                    "Tally master export?"}, 400)
             save_ledgers(names)
             res = {"n_ledgers": len(names), "n_total": n_uploaded_ledgers()}
+            try:        # the same file carries the stock items: keep the lube list current too
+                items = LU.items_from_master(base64.b64decode((f.get("b64") or "").split(",")[-1]))
+            except Exception:
+                items = []
+            if items:
+                d = load_data()
+                d["lube_items"] = items
+                save_data(d)
+                res["n_lube_items"] = len(items)
             if _LAST:                      # re-check names against the fresh list
                 res["run"] = run_and_write(_LAST["fleet"], _LAST["tds"])
             return self._json(res)
@@ -401,13 +468,20 @@ class Handler(BaseHTTPRequestHandler):
         if cash and cash.get("error"):
             problems.append(cash.pop("error"))
             cash = None
-        if not fleet_rows and not tds_rows and not cash:
+        lube = run_lube(body["lube_file"], body.get("lube_start")) if body.get("lube_file") else None
+        if lube and lube.get("error"):
+            problems.append(lube.pop("error"))
+            lube = None
+        if not fleet_rows and not tds_rows and not cash and not lube:
             return self._json({"error": "; ".join(problems) or
-                               "drop at least one sheet (Fleet, TDS or Cash sales)"}, 400)
+                               "drop at least one sheet (Fleet, TDS, Cash sales or Lube)"}, 400)
         res = run_and_write(fleet_rows, tds_rows) if (fleet_rows or tds_rows) else {}
         if cash:
             problems += cash.pop("problems", [])
+        if lube:
+            problems += lube.pop("problems", [])
         res["cash"] = cash               # None = no cash workbook this time
+        res["lube"] = lube
         res["problems"] = problems
         return self._json(res)
 

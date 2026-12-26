@@ -44,7 +44,7 @@ PACKAGES = ["agent", "bank_tally", "iocl_tally", "fleet_tally"]
 _PATTERNS = [
     "bank_tally/*.py", "bank_tally/templates/*.xml", "bank_tally/index.html",
     "iocl_tally/*.py", "iocl_tally/templates/*.xml", "iocl_tally/index.html",
-    "fleet_tally/*.py", "fleet_tally/templates/*.xml", "fleet_tally/samples/*.xlsx",
+    "fleet_tally/*.py", "fleet_tally/lube_items.json", "fleet_tally/templates/*.xml", "fleet_tally/samples/*.xlsx",
     "fleet_tally/index.html",
     "agent/matcher.py", "agent/normalize.py",
     "state/bank_aliases.json", "state/customers.json", "state/tally_ledgers.json",

@@ -134,7 +134,7 @@
 <body>
 <div class="top">
 <header>
-  <div><h1>Fleet → Tally</h1><div class="sub">Fleet card · TDS · cash sales → Tally XML · VRIDDHI FUELS</div></div>
+  <div><h1>Fleet → Tally</h1><div class="sub">Fleet card · TDS · cash sales · lube bills → Tally XML · VRIDDHI FUELS</div></div>
 </header>
 <nav class="tabbar">
   <button class="tab on" data-tab="sheets">Sheets → Tally</button>
@@ -145,7 +145,7 @@
 <div id="tab-sheets">
   <section class="panel">
     <h2>1 · The sheets — any of them</h2>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px" class="dropgrid">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px" class="dropgrid">
       <div>
         <div class="drop" id="dropFleet" data-kind="fleet">
           <div class="big">Fleet card (XtraPower)</div>
@@ -169,16 +169,28 @@
         <div class="sub" style="color:var(--faint);margin-top:8px;font-size:12px" title="Each voucher is numbered by its date, so there is no starting number">
           Numbered by date: <b>Cash/MS/1Oct26</b> · <b>Cash/HSD/1Oct26</b> · <b>Cash/XG/1Oct26</b></div>
       </div>
+      <div>
+        <div class="drop" id="dropLube" data-kind="lube">
+          <div class="big">Lube bills <span style="color:var(--faint);font-weight:400">(Cash)</span></div>
+          <div class="sub" style="color:var(--faint)">Sales invoices LUBE/…, CGST + SGST, round off</div>
+          <div class="files" id="filesLube"></div>
+        </div>
+        <div style="margin-top:8px;max-width:220px"><label for="startLube" class="sub" style="color:var(--faint);font-size:11px;display:block;margin-bottom:2px">Start at LUBE/</label>
+          <input class="led" id="startLube" inputmode="numeric" placeholder="next number in Tally, e.g. 133" style="text-align:right"></div>
+      </div>
     </div>
     <input type="file" id="fileFleet" accept=".xls,.xlsx" hidden>
     <input type="file" id="fileTds" accept=".xls,.xlsx" hidden>
     <input type="file" id="fileCash" accept=".xls,.xlsx" hidden>
+    <input type="file" id="fileLube" accept=".xls,.xlsx,.xlsm" hidden>
     <div class="sub" style="color:var(--faint);margin-top:12px">Fleet and TDS sheets have <b>Date</b>, <b>Customer Name</b> (as in Tally — or mapped in <i>Name mappings</i>), <b>Amount</b>.
       The cash-sales workbook has a tab per product (<b>MS</b>, <b>HSD</b>, <b>XG</b>) with <b>Date</b>, <b>Quantity</b>, <b>Price</b>.
       Each voucher is numbered by its date — <b>Cash/MS/1Oct26</b> (voucher type <b>Cash MS</b>), <b>Cash/HSD/1Oct26</b> (<b>HSD CASH</b>),
       <b>Cash/XG/1Oct26</b> (<b>XG CASH</b>) — so one row per product per day. All three are independent — drop any.
       Blank templates: <a href="/download/sample/fleet" style="color:var(--amber)">fleet card</a> · <a href="/download/sample/tds" style="color:var(--amber)">TDS receivable</a> ·
-      <a href="/download/sample/cash" style="color:var(--amber)">cash sales</a>.</div>
+      <a href="/download/sample/cash" style="color:var(--amber)">cash sales</a> · <a href="/download/sample/lube" style="color:var(--amber)">lube register</a>.
+      The <b>lube register</b>'s Sales sheet has one row per cash bill — <b>Date</b>, <b>Product</b> (a Tally stock item), <b>Qty</b>, <b>Amount</b> (what the customer pays, GST included);
+      each row becomes a Sales invoice for <b>Cash</b> with CGST, SGST and R/off worked out as Tally does. Rows marked <b>Yes</b> in <i>In Tally?</i> are skipped.</div>
     <div class="row">
       <button class="btn primary" id="runBtn" disabled>Generate</button>
       <span id="runStatus" class="sub" style="color:var(--faint)"></span>
@@ -204,6 +216,22 @@
     <div class="scroll" style="margin-top:12px"><table>
       <thead><tr><th>Product</th><th>Date</th><th class="num">Qty (LTR)</th><th class="num">Price</th><th class="num">Amount</th><th>Voucher no.</th><th>Status</th></tr></thead>
       <tbody id="cashBody"></tbody>
+    </table></div>
+  </section>
+
+  <section class="panel" id="lubePanel" hidden>
+    <h2>Lube bills (Cash)</h2>
+    <div class="stats" id="lubeStats" style="grid-template-columns:repeat(3,1fr)"></div>
+    <div id="lubeNext" class="warnbox okbox" style="margin-top:12px"></div>
+    <div class="row">
+      <a class="btn primary" id="dlLube" href="/download/lube_sales.xml">⬇ lube_sales.xml</a>
+      <span class="sub" style="color:var(--faint)">Import into Tally: Gateway → Import → Vouchers. After importing, put <b>Yes</b> in
+        <b>In Tally?</b> against those rows in your register, so a later upload doesn't repeat them.</span>
+    </div>
+    <div class="scroll" style="margin-top:12px"><table>
+      <thead><tr><th>Date</th><th>Product</th><th class="num">Qty</th><th class="num">Amount</th><th class="num">Taxable</th>
+        <th class="num">CGST</th><th class="num">SGST</th><th class="num">R/off</th><th class="num">Total</th><th>Voucher no.</th><th>Status</th></tr></thead>
+      <tbody id="lubeBody"></tbody>
     </table></div>
   </section>
 
@@ -290,7 +318,7 @@
 
 <script>
 const $=s=>document.querySelector(s);
-const FILES={fleet:null,tds:null,cash:null};
+const FILES={fleet:null,tds:null,cash:null,lube:null};
 function toast(m){const t=$("#toast");t.textContent=m;t.classList.add("show");clearTimeout(toast._t);toast._t=setTimeout(()=>t.classList.remove("show"),1900);}
 function esc(s){return String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 function money(s){const n=Number(s);return n?n.toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2}):s;}
@@ -314,14 +342,18 @@ function wire(kind, dropId, inputId, filesId){
 wire("fleet","#dropFleet","#fileFleet","#filesFleet");
 wire("tds","#dropTds","#fileTds","#filesTds");
 wire("cash","#dropCash","#fileCash","#filesCash");
-function refresh(){ $("#runBtn").disabled = !(FILES.fleet||FILES.tds||FILES.cash); }
+wire("lube","#dropLube","#fileLube","#filesLube");
+function refresh(){ $("#runBtn").disabled = !(FILES.fleet||FILES.tds||FILES.cash||FILES.lube); }
+fetch("/api/lube").then(r=>r.json()).then(j=>{ if(j.start && !$("#startLube").value) $("#startLube").value=j.start; }).catch(()=>{});
 const PRODS=["MS","HSD","XG"];
 // Cash vouchers are numbered by their date (Cash/MS/1Oct26) — no starting numbers.
 
 $("#runBtn").onclick=async()=>{
-  if(!(FILES.fleet||FILES.tds||FILES.cash)){toast("Drop at least one sheet");return;}
+  if(!(FILES.fleet||FILES.tds||FILES.cash||FILES.lube)){toast("Drop at least one sheet");return;}
+  const ls=$("#startLube").value.trim();
+  if(FILES.lube && ls && !/^\d+$/.test(ls)){toast("The LUBE/ start must be a whole number");return;}
   $("#runBtn").disabled=true;$("#runStatus").innerHTML='<span class="spin"></span>Reading & generating…';
-  try{ render(await api("/api/run",{fleet_file:FILES.fleet,tds_file:FILES.tds,cash_file:FILES.cash})); $("#runStatus").textContent=""; }
+  try{ render(await api("/api/run",{fleet_file:FILES.fleet,tds_file:FILES.tds,cash_file:FILES.cash,lube_file:FILES.lube,lube_start:ls})); $("#runStatus").textContent=""; }
   catch(e){ $("#runStatus").textContent="Failed: "+e.message; toast("Failed: "+e.message); }
   $("#runBtn").disabled=false;
 };
@@ -348,9 +380,34 @@ function renderCash(c){
     || `<tr><td colspan="7" class="empty">No cash rows</td></tr>`;
 }
 
+const m=v=>v?money(v):"";   // a row that was not posted has no taxable / tax / total
+function renderLube(c){
+  $("#lubePanel").hidden=!c;
+  if(!c) return;
+  const s=c.summary;
+  $("#lubeStats").innerHTML=`
+    <div class="stat"><div class="k">Invoices</div><div class="v ${s.n_error?'warn':'ok'}">${s.n_vouchers}</div>
+      <div class="s">${s.first?esc(s.first)+" – "+esc(s.last):""}${s.n_error?`<br><span style="color:var(--warn)">${s.n_error} row(s) not posted</span>`:""}${s.n_done?`<br>${s.n_done} already in Tally (skipped)`:""}</div></div>
+    <div class="stat"><div class="k">Taxable ₹</div><div class="v">${money(s.taxable)}</div><div class="s">CGST ${money(s.cgst)} · SGST ${money(s.sgst)}</div></div>
+    <div class="stat"><div class="k">Bills total ₹</div><div class="v">${money(s.total)}</div><div class="s">round off ${money(s.roff)}</div></div>`;
+  $("#lubeNext").hidden=!s.n_vouchers;
+  $("#lubeNext").innerHTML=`✓ ${s.n_vouchers} balanced invoice(s) for Cash. The next bill is <b>LUBE/${s.next}</b>.`;
+  $("#dlLube").href="/download/lube_sales.xml?"+Date.now();
+  $("#lubeBody").innerHTML=(c.entries||[]).map(r=>`
+    <tr style="${r.status==='error'?'opacity:.75':''}">
+      <td>${esc(r.date)}</td><td><b>${esc(r.product)}</b><div class="sub" style="color:var(--faint)">row ${r.row}</div></td>
+      <td class="num">${esc(r.qty)}</td><td class="num">${m(r.amount)}</td><td class="num">${m(r.taxable)}</td>
+      <td class="num">${m(r.cgst)}</td><td class="num">${m(r.sgst)}</td><td class="num">${r.roff&&r.roff!=="0.00"?esc(r.roff):""}</td>
+      <td class="num">${m(r.total)}</td><td>${esc(r.voucher_no)}</td>
+      <td><span class="pill ${r.status==='ok'?'ok':(r.status==='error'?'error':'warn')}">${r.status==='ok'?'ok':(r.status==='error'?'not posted':'check')}</span>
+        ${r.note?`<div class="sub" style="color:var(--faint)">${esc(r.note)}</div>`:""}</td></tr>`).join("")
+    || `<tr><td colspan="11" class="empty">No lube rows</td></tr>`;
+}
+
 function render(res){
   if(res.problems && res.problems.length) toast(res.problems[0]);
   if("cash" in res) renderCash(res.cash);        // only a full Generate carries cash results
+  if("lube" in res) renderLube(res.lube);
   if(!res.summary){ $("#resultPanel").hidden=true; $("#rowsPanel").hidden=true; $("#newPanel").hidden=true; return; }
   const s=res.summary;
   $("#resultPanel").hidden=false;
@@ -513,7 +570,7 @@ $("#masterInput").onchange=()=>{
   r.onload=async()=>{
     $("#ledgerStatus").innerHTML='<span class="spin"></span>Reading master…';
     try{ const j=await api("/api/ledgers",{file:{name:f.name,b64:r.result}});
-      ledgerStatus(j.n_total||j.n_ledgers); toast(j.n_ledgers+" ledgers loaded");
+      ledgerStatus(j.n_total||j.n_ledgers); toast(j.n_ledgers+" ledgers"+(j.n_lube_items?" and "+j.n_lube_items+" lube items":"")+" loaded");
       if(j.run) render(j.run);
     }catch(e){ $("#ledgerStatus").textContent="Failed: "+e.message; toast("Failed: "+e.message); }
     $("#masterInput").value="";
