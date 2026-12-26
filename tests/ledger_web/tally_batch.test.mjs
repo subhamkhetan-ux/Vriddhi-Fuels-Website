@@ -216,3 +216,11 @@ test('a vehicle number that cannot exist is pointed out with the reason, but sti
   const r = one(['26/12/2026', S, 'Diesel', 'OD23N97672', null, 100.74, 2800]);
   assert.deepEqual([r.error, r.pick, r.warnings], ['', true, ['Vehicle OD23N97672: Too many digits at the end']]);
 });
+
+test('the vehicle check never looks past the end of a short number', () => {
+  // Excel: CODE("") is #VALUE!, which showed instead of the reason for numbers like 579
+  const f = B.templateParts({ customers: CUSTOMERS, customer: S, date: '2026-12-24', rate: 100.74 })['xl/worksheets/sheet1.xml'];
+  const looks = [...f.matchAll(/&amp;(?:"|&quot;)(x+)(?:"|&quot;),(\d+),1\)/g)];
+  assert.ok(looks.length > 20);
+  for (const [, pad, at] of looks) assert.ok(pad.length + 1 >= Number(at), at + ' with ' + pad.length);
+});
