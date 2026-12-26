@@ -233,3 +233,22 @@ test('the vehicle check never looks past the end of a short number', () => {
   assert.ok(looks.length > 20);
   for (const [, pad, at] of looks) assert.ok(pad.length + 1 >= Number(at), at + ' with ' + pad.length);
 });
+
+test('a bill whose vehicle was corrected in Tally or in the sheet only is not made twice', () => {
+  const v = (number, vehicle, partyAmt = 3000) => ({ seriesKey: 'hsd', number, dateISO: '2026-12-26', party: S, vehicle, partyAmt });
+  const run = (rows, vouchers) => check(rows.map(([veh, amt]) => ['26/12/2026', S, 'Diesel', veh, null, 100.74, amt || 3000]), { vouchers }).rows;
+  // the most alike number is the corrected one, wherever it stands; the other new rows are billed
+  let r = run([['OD16L4001'], ['OD23Q1000'], ['OD23Q1001'], ['OD16L4002']], [v('5001', 'OD23Q1008'), v('5002', 'OD23Q1001')]);
+  assert.deepEqual(r.map(x => [x.pick, !!x.ask]), [[true, false], [false, true], [false, false], [true, false]]);
+  assert.equal(r[1].warnings[0], 'Bill #5001 has the same amount for OD23Q1008, which is not in the sheet: tick only if this is another sale');
+  // two corrected bills take two rows, each its own
+  r = run([['OD23Q1000'], ['OD16L4001'], ['OD15A1'], ['OD2']], [v('5001', 'OD16L9907'), v('5002', 'OD23Q1008'), v('5003', 'OD2')]);
+  assert.deepEqual(r.map(x => x.ask && x.warnings[0].slice(0, 10)), ['Bill #5002', 'Bill #5001', undefined, undefined]);
+  // a sheet of new bills only: a round amount alone is no reason to ask, one wrong letter is
+  r = run([['OD23Q7285'], ['OD15A1234']], [v('5001', 'OD23Q97285'), v('5002', 'OD16L4007')]);
+  assert.deepEqual(r.map(x => x.pick), [false, true]);
+  // another amount, day or customer says nothing about a row
+  assert.deepEqual(run([['OD1']], [v('5001', 'OD2', 2800), { ...v('5002', 'OD2'), dateISO: '2026-12-25' }, { ...v('5003', 'OD2'), party: 'Other Buyer' }]).map(x => x.pick), [true]);
+  // and a second trip of the same truck stays a new bill
+  assert.deepEqual(run([['OD1'], ['OD1']], [v('5001', 'OD1')]).map(x => x.pick), [false, true]);
+});

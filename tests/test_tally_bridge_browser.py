@@ -1278,6 +1278,31 @@ def test_the_same_file_grows_and_one_day_is_billed_at_a_time(browser,server):
     page.close()
 
 
+def test_a_vehicle_corrected_in_tally_only_is_asked_about_not_billed_again(browser,server):
+    import datetime as dt
+    page=_sheet_page(browser,server);today=dt.date.today();y=today-dt.timedelta(days=1);c=SHEET_CUSTOMER;head=('Date','Vehicle','Amount','RSP')
+    page.locator('#btCustomer').select_option(c)
+    page.evaluate("([c,y])=>fromTally(['12','OD23Q1008',c,3000,y],['13','OD23Q1001',c,3000,y])",[c,str(y)])
+    page.wait_for_timeout(1500)                          # the list refreshes by itself
+    old=[(y,'OD23Q1000',3000,100.74),(None,'OD23Q1001',3000,None)]
+    page.locator('#btInput').set_input_files(_sheet(old+[(None,'OD16L4001',3000,None)],head));page.locator('#btMake').wait_for()
+    assert [b.is_checked() for b in page.locator('.bk-row input').all()]==[False,False,True]
+    assert page.locator('.bt-ask').inner_text()=='Row 2 of the sheet may be in Tally already, with a corrected vehicle or amount, and is not ticked. Check it below.'
+    assert 'Bill #12 has the same amount for OD23Q1008' in page.locator('.bk-row').first.inner_text() and '1 invoice · #14' in page.locator('#btMake').inner_text()
+    page.screenshot(path='/tmp/tally-bridge-sheet-corrected.png',full_page=True)
+    page.locator('.bk-row input').first.check()          # it was another sale after all
+    assert '2 invoices · #14 to #15' in page.locator('#btMake').inner_text()
+    page.locator('#btCancel').click()
+    # yesterday has nothing else to bill: today's rows come up, and the open question is still named
+    page.locator('#btInput').set_input_files(_sheet(old+[(today,'OD16L4002',2500,None)],head));page.locator('#btMake').wait_for()
+    assert page.locator('#btDay').input_value()==str(today)
+    assert page.locator('.bt-ask').inner_text()==f'Row 2 of {y:%d/%m/%Y} may be in Tally already, or not billed yet. To check, choose that day above.'
+    page.locator('#btDay').select_option(str(y))
+    assert page.locator('.bk-row input').first.is_enabled() and not page.locator('.bk-row input').first.is_checked()
+    assert not page.errors,page.errors
+    page.close()
+
+
 def test_a_sheet_without_the_cloud_and_an_old_trial_link(browser,server):
     import datetime as dt,xml.etree.ElementTree as ET
     page=browser.new_page(viewport={'width':390,'height':900});asked=[];page.on('dialog',lambda d:(asked.append(d.message),d.accept()))
