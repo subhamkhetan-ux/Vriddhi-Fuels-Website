@@ -110,9 +110,9 @@ function vehicleProblem(cell){
   if (v.length > 11) return "Too many letters";
   return /^[A-HJ-NP-Z]*$/.test(v.slice(4, -4)) ? "" : "Wrong letter in the middle";
 }
-// The same as an Excel formula; V is the cell with the number as readVehicle() gives it. No {1,2,3} lists
+// The same as an Excel formula; V is the cell with the number as readVehicle() gives it, blank what to say without one. No {1,2,3} lists
 // and no functions newer than Excel 2007: Excel can crash on them in a fill-down (shared) formula.
-function vehicleFormula(V){
+function vehicleFormula(V, blank){
   function code(text, at){ return "CODE(MID(" + text + '&"xxxxxxxx",' + at + ",1))"; }
   function digits(text, at){ return "AND(" + at.map(function(k){ return "ABS(" + code(text, k) + "-52.5)<5"; }).join(",") + ")"; }
   function notLetter(k){ return "AND(" + len + ">" + (k + 3) + ",OR(ABS(" + code(V, k) + "-77.5)>13," + code(V, k) + "=73," + code(V, k) + "=79))"; }
@@ -126,7 +126,7 @@ function vehicleFormula(V){
     ["AND(" + len + ">8," + digits("RIGHT(" + V + ",5)", [1]) + ")", '"Too many digits at the end"'],
     [len + ">11", '"Too many letters"'],
     ["OR(" + [5, 6, 7].map(notLetter).join(",") + ")", '"Wrong letter in the middle"']];
-  return "IF(" + V + '="","",IF(OR(AND(MID(' + V + ',3,2)="BH",' + len + ">8," + len + "<11," + digits(V, [1, 2, 5, 6, 7, 8]) + "),AND(" + two + '="DL",' + len + ">7," + len + "<11," + digits(V, [3]) + ",NOT(" + digits(V, [4]) + '))),"",'
+  return "IF(" + V + '="",' + blank + ',IF(OR(AND(MID(' + V + ',3,2)="BH",' + len + ">8," + len + "<11," + digits(V, [1, 2, 5, 6, 7, 8]) + "),AND(" + two + '="DL",' + len + ">7," + len + "<11," + digits(V, [3]) + ",NOT(" + digits(V, [4]) + '))),"",'
     + no.map(function(x){ return "IF(" + x[0] + "," + x[1] + ","; }).join("") + '""' + new Array(no.length + 3).join(")");
 }
 
@@ -297,6 +297,8 @@ function check(o){
     var a = amounts(qty, r.rate, bill, s.bill === null && o.habit ? o.habit(r.party) : "");
     if (a.error || !(a.qty > 0 && a.itemAmt > 0)){ fail(a.error || "The amount is too small"); return finish(r); }
     r.qty = a.qty; r.itemAmt = a.itemAmt; r.partyAmt = a.partyAmt; r.roff = a.roff;
+    // a wrong or missing vehicle is only pointed out: the bill goes through as it is
+    if (!r.vehicle) r.warnings.push("No vehicle");
     if (vehicleProblem(r.vehicle)) r.warnings.push("Vehicle " + r.vehicle + ": " + vehicleProblem(r.vehicle));
     if (a.note) r.warnings.push(a.note);
     if (!o.hasMaster(r.party)) r.warnings.push("Not in the Master import: its address and GSTIN will be missing in Tally. Import the Master first");
@@ -399,7 +401,7 @@ function templateParts(o){
     line += down("qty", GREY.litres, r, "IF(AND(ISNUMBER(" + open("bill") + "),N(" + rate + ")>0),ROUNDUP(ROUND((" + open("bill") + "-0.005)/" + rate + ',8),2),"")')
       + down("item", GREY.money, r, "IF(" + A.qty + '#="","",ROUND(' + A.qty + "#*" + rate + ",2))")
       + down("roff", GREY.money, r, "IF(" + A.qty + '#="","",ROUND(' + open("bill") + "-" + A.item + "#,2))");
-    line += down("wrong", RED, r, vehicleFormula("$" + A.plate + "#"));
+    line += down("wrong", RED, r, vehicleFormula("$" + A.plate + "#", "IF(N(" + open("bill") + ')>0,"No vehicle","")'));
     if (r === 2 && one) line += str(A.who + 2, GREY.text, o.customer);
     // the last day in the sheet and the one before it, to compare with the slips
     if (r === 2) line += cell("day", GREY.date, 2, "MAX(" + all("keepDate") + ")");
@@ -445,7 +447,7 @@ function templateParts(o){
     "Type only in the yellow cells: Vehicle and Amount, one row for one bill. The other cells are locked.",
     "New day: type its Date in the first bill of that day. The rows below follow it, and the date shows only where a new day begins.",
     "New price: type the RSP in the first bill at that price. The rows below follow it.",
-    "A Vehicle turning red is not a possible number, and the reason stands beside it: correct it (like OD16L4158).",
+    "A Vehicle turning red is missing or not a possible number, and the reason stands beside it. Correct it if you can (like OD16L4158); the bill goes through either way.",
     "Quantity, Amount in Tally and Round off work themselves out: the fewest litres (2 decimals) whose amount reaches the bill, and the round off is always less (₹2,000 is 19.86 L × 100.74 = 2000.70, round off −0.70).",
     "Before uploading, compare Bills and Day total (on the right) with your slips.",
     "Upload the file in the Tally app: Records & imports → Invoices from Excel. The app takes one day at a time and ignores the older ones. It gives the invoice numbers.",

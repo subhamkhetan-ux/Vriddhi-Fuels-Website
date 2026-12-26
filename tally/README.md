@@ -344,7 +344,7 @@ invoices from one sheet, for customers with many bills a day.
 - **Vehicle numbers.** One that cannot be an Indian registration number (state,
   2-digit district with 01 to 35 for Odisha, up to 3 letters without I and O, 4
   digits; BH series too) turns red in the template with the reason beside it, and
-  is pointed out in the app. It can still be billed.
+  is pointed out in the app. So is a bill with no vehicle. Both can still be billed.
 - Up to 200 invoices in one file. No database change is needed.
 
 ## Bulk bills & slips

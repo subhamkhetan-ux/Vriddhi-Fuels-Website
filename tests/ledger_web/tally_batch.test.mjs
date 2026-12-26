@@ -217,6 +217,15 @@ test('a vehicle number that cannot exist is pointed out with the reason, but sti
   assert.deepEqual([r.error, r.pick, r.warnings], ['', true, ['Vehicle OD23N97672: Too many digits at the end']]);
 });
 
+test('a bill without a vehicle is pointed out, but still saved', () => {
+  const r = one(['26/12/2026', S, 'Diesel', null, null, 100.74, 2800]);
+  assert.deepEqual([r.error, r.pick, r.vehicle, r.partyAmt, r.warnings], ['', true, '', 2800, ['No vehicle']]);
+  // only a bill of the same amount in the app that is not in the sheet is asked about, so it is not billed twice
+  const had = one(['26/12/2026', S, 'Diesel', null, null, 100.74, 2800], { vouchers: [{ seriesKey: 'hsd', number: '5001', dateISO: '2026-12-26', party: S, vehicle: 'OD16L4158', partyAmt: 2800 }] });
+  assert.equal(had.pick, false);
+  assert.match(had.warnings[0], /^Has bill #5001 .*tick only if this is another sale$/);
+});
+
 test('the vehicle check never looks past the end of a short number', () => {
   // Excel: CODE("") is #VALUE!, which showed instead of the reason for numbers like 579
   const f = B.templateParts({ customers: CUSTOMERS, customer: S, date: '2026-12-24', rate: 100.74 })['xl/worksheets/sheet1.xml'];

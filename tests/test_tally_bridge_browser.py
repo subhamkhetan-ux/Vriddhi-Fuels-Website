@@ -1225,6 +1225,28 @@ def test_the_template_is_made_for_the_customer_and_other_files_are_refused_clear
     page.close()
 
 
+def test_bills_with_a_wrong_or_missing_vehicle_go_through_with_a_warning(browser,server):
+    import datetime as dt
+    import xml.etree.ElementTree as ET
+    from tally_bridge.tally import object_data
+    page=_sheet_page(browser,server);today=dt.date.today();c=SHEET_CUSTOMER
+    page.locator('#btInput').set_input_files(_sheet([(today,c,'Diesel',v,None,100.74,a) for v,a in ((None,2700),('579',2500),('OD23A3710',3000),(None,2700))]))
+    page.locator('#btMake').wait_for()
+    rows=page.locator('.bk-row')
+    assert [b.is_checked() for b in page.locator('.bk-row input').all()]==[True]*4 and page.locator('.bk-err').count()==0
+    assert [rows.nth(i).locator('.bk-warn').all_inner_texts() for i in range(4)]==[['No vehicle'],['Vehicle 579: First 2 letters are not a state'],[],['No vehicle']]
+    assert page.locator('#btMake').inner_text()=='Download XML · 4 invoices · #12 to #15'
+    with page.expect_download() as d: page.locator('#btMake').click()
+    page.locator('#btDone h2').wait_for();got=[]
+    for v in ET.parse(d.value.path()).getroot().iter('VOUCHER'):
+        for tag,text in (('GUID','guid-'+v.findtext('VOUCHERNUMBER')),('MASTERID','1'),('ALTERID','1')): ET.SubElement(v,tag).text=text
+        a=object_data('Voucher',v)['data']['app_voucher'];got.append((a['number'],a['vehicle'],float(a['party_amt'])))
+    assert got==[('12','',2700),('13','579',2500),('14','OD23A3710',3000),('15','',2700)]
+    page.evaluate('([c])=>fromTally(...[["12","",2700],["13","579",2500],["14","OD23A3710",3000],["15","",2700]].map(([n,v,a])=>[n,v,c,a]))',[c])
+    page.locator('#btDone',has_text='All 4 are in Tally and in the app').wait_for(timeout=20000)
+    assert page.errors==[]
+    page.close()
+
 def test_the_same_file_grows_and_one_day_is_billed_at_a_time(browser,server):
     import datetime as dt,xml.etree.ElementTree as ET
     page=_sheet_page(browser,server);page.on('dialog',lambda d:d.accept())
