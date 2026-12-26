@@ -201,6 +201,9 @@ test('a damaged date cell between two dates never changes a bill’s day', () =>
     const xml = JSON.stringify(B.templateParts({ customers: CUSTOMERS, customer, date: '2026-12-24', rate: 100.74 }));
     const open = customer ? 'A-D' : 'A-F', locked = [...xml.matchAll(/<c r=\\?"([A-Q])[23]\\?"[^>]*><f[^>]*>([^<]+)/g)].filter(m => !new RegExp('[' + open + ']').test(m[1]));
     assert.ok(locked.length >= 9, String(locked.length));
+    // Excel's file format forbids these in a shared formula, and it can crash on opening one
+    const shared = [...xml.matchAll(/<f t=\\?"shared[^>]*>([^<]+)/g)].map(m => m[1]);
+    assert.ok(shared.length >= 7 && !shared.some(f => /[{}]|_xlfn/.test(f)), shared.find(f => /[{}]|_xlfn/.test(f)));
     for (const [, column, f] of locked) assert.ok(!new RegExp('(^|[^A-Z$])\\$?[' + open + ']\\$?[2-9](?!\\d)').test(f), column + ': ' + f);
   }
 });
