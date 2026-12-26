@@ -187,3 +187,20 @@ test('the template opens in Excel’s own format and reads back as filled', () =
   X.utils.sheet_add_aoa(ws, [['OD9', 2000]], { origin: 'B5900' });
   assert.equal(read().full, true);
 });
+
+test('a damaged date cell between two dates never changes a bill’s day', () => {
+  const zipped = B.templateParts({ customers: CUSTOMERS, customer: S, date: '2026-12-24', rate: 100.74 }), ws = X.read(D.zip(zipped), { type: 'array', raw: true }).Sheets.Invoices;
+  X.utils.sheet_add_aoa(ws, Array.from({ length: 8 }, (_, i) => ['OD' + i, 2000 + i]), { origin: 'B2' });
+  ws.A5 = { t: 'n', v: 46381 };                                          // 25/12 typed; the rest only repeat it
+  delete ws.A3; ws.A4 = { t: 's', v: ' ' };                              // cleared; a space
+  delete ws.A6; ws.A7 = { t: 'n', v: 46380 }; ws.A8 = { t: 'e', v: 7 };  // cleared; an older date pasted; a broken formula
+  const read = B.readSheet(X.utils.sheet_to_json(ws, { header: 1, raw: true, blankrows: true, defval: null }));
+  assert.deepEqual(read.rows.map(r => r.date), [...Array(3).fill('2026-12-24'), ...Array(5).fill('2026-12-25')]);
+  // the locked formulas never name an open cell directly: dragging one away would change them
+  for (const customer of [S, '']) {
+    const xml = JSON.stringify(B.templateParts({ customers: CUSTOMERS, customer, date: '2026-12-24', rate: 100.74 }));
+    const open = customer ? 'A-D' : 'A-F', locked = [...xml.matchAll(/<c r=\\?"([A-P])[23]\\?"[^>]*><f[^>]*>([^<]+)/g)].filter(m => !new RegExp('[' + open + ']').test(m[1]));
+    assert.ok(locked.length >= 9, String(locked.length));
+    for (const [, column, f] of locked) assert.ok(!new RegExp('(^|[^A-Z$])\\$?[' + open + ']\\$?[2-9](?!\\d)').test(f), column + ': ' + f);
+  }
+});

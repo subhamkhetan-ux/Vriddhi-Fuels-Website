@@ -293,7 +293,9 @@ invoices from one sheet, for customers with many bills a day.
    row, the **Date** in the first bill of a new day and the **RSP** where the
    price changes; the rows below follow. The rest is locked (no password:
    *Review → Unprotect Sheet*), and Excel refuses a future or earlier date and
-   text in a number cell. *Bills* and *Day total* are there to compare with the
+   text in a number cell. The cells between two dates only repeat the date
+   above; a locked hidden column keeps it, so clearing, dragging or pasting an
+   older date over such a cell changes nothing. *Bills* and *Day total* are there to compare with the
    slips. A file holds 6,000 bills. For *Several customers* every row has its own
    customer, product and rate.
 2. **Choose Excel file.** One day is billed at a time (**Bills of**): yesterday
