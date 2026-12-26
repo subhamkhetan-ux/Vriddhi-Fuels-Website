@@ -113,7 +113,7 @@ function vehicleProblem(cell){
 // The same as an Excel formula; V is the cell with the number as readVehicle() gives it. No {1,2,3} lists
 // and no functions newer than Excel 2007: Excel can crash on them in a fill-down (shared) formula.
 function vehicleFormula(V){
-  function code(text, at){ return "CODE(MID(" + text + '&"xxxx",' + at + ",1))"; }
+  function code(text, at){ return "CODE(MID(" + text + '&"xxxxxxxx",' + at + ",1))"; }
   function digits(text, at){ return "AND(" + at.map(function(k){ return "ABS(" + code(text, k) + "-52.5)<5"; }).join(",") + ")"; }
   function notLetter(k){ return "AND(" + len + ">" + (k + 3) + ",OR(ABS(" + code(V, k) + "-77.5)>13," + code(V, k) + "=73," + code(V, k) + "=79))"; }
   var two = "LEFT(" + V + ",2)", len = "LEN(" + V + ")", no = [
