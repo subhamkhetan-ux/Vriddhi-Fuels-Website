@@ -6,7 +6,7 @@
   const REPORTS = {daybook:'Day book',ledger:'Ledger statement',trial_balance:'Trial balance',balance_sheet:'Balance sheet',
     profit_loss:'Profit & loss',receivables:'Receivables',payables:'Payables',stock:'Stock summary',cash_bank:'Cash & bank'};
   const LABELS = {queued:'Queued for Tally',confirming:'Confirming in Tally',synced:'Confirmed in Tally',conflict:'Needs review',
-    needs_edit:'Not posted — correct details or retry',deleted:'Cancelled / deleted in Tally',unsupported:'Changed in Tally — see Sync activity',awaiting_tally:'Fetching Tally version',unlinked:'Not linked'};
+    needs_edit:'Not posted — correct details or retry',deleted:'Cancelled / deleted in Tally',unsupported:'Changed in Tally — see Sync activity',awaiting_tally:'Fetching Tally version',unlinked:'Not linked',xml:'Waiting for the XML import'};
   let modeBusy = false, client, cfg, user, timer, pairingExpiry, ledgerTimer, epoch = 0, tab = 'reports', report = null, busy = false, exportBusy = false, reportArgs = null, status = null, offset = 0;
   const $ = id => document.getElementById(id);
   const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -103,7 +103,7 @@
     toggle.setAttribute('aria-checked', String(on));
     toggle.disabled = modeBusy || !status || (!on && !status.device);
     $('bridgeModeHint').textContent = !status ? 'Checking…' : on
-      ? 'On: new and edited vouchers post to Tally by themselves, and vouchers made in Tally appear here.'
+      ? 'On: new and edited vouchers post to Tally by themselves, and vouchers made in Tally appear here. Invoices from Excel go by XML; the bridge checks that they arrived.'
       : status.device ? 'Off: the app works on its own. Download the day\'s XML and use Import from Tally, as before.'
         : 'Off: the app works on its own. Pair a PC under Connect PC to use the bridge.';
   }

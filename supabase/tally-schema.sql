@@ -290,7 +290,9 @@ end $$;
 -- number of each product; if someone saved an invoice since, nothing is saved
 -- and the message says what is next now. p_batch makes a repeat harmless.
 -- p_rows: [{series, date, party, vehicle, qty, rate, item_amt, party_amt, roff}]
-create or replace function public.tally_save_vouchers(p_batch uuid, p_first jsonb, p_rows jsonb)
+-- p_xml: the sheet goes to Tally as one XML file, never through the bridge's posting.
+drop function if exists public.tally_save_vouchers(uuid, jsonb, jsonb);
+create or replace function public.tally_save_vouchers(p_batch uuid, p_first jsonb, p_rows jsonb, p_xml boolean default false)
 returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
@@ -321,6 +323,7 @@ begin
     end if;
   end loop;
 
+  perform set_config('vriddhi.tally_xml', case when p_xml then 'yes' else 'no' end, true);
   for r in select value from jsonb_array_elements(p_rows) with ordinality as t(value, at) order by at loop
     n := n + 1;
     begin
@@ -330,6 +333,13 @@ begin
       raise exception 'Invoice % of the sheet (%): % Nothing was saved.', n, coalesce(r->>'party',''), rtrim(sqlerrm,'.') || '.';
     end;
   end loop;
+
+  perform set_config('vriddhi.tally_xml', 'no', true);
+  -- An older tally-bridge.sql would post them as well as the XML: every invoice twice in Tally.
+  if p_xml and exists (select 1 from tally_vouchers v where to_jsonb(v)->>'bridge_state' = 'queued'
+      and v.id in (select (x->>'id')::uuid from jsonb_array_elements(saved) x)) then
+    raise exception 'Re-run supabase/tally-bridge.sql in the Supabase SQL Editor first. Nothing was saved.';
+  end if;
 
   insert into tally_batches (id, saved, created_by) values (p_batch, saved, auth.uid());
   return jsonb_build_object('saved', saved, 'again', false);
@@ -792,7 +802,7 @@ begin
     end loop;
     grant execute on function
       public.tally_save_voucher(uuid, text, date, text, text, numeric, numeric, numeric, numeric, numeric),
-      public.tally_save_vouchers(uuid, jsonb, jsonb),
+      public.tally_save_vouchers(uuid, jsonb, jsonb, boolean),
       public.tally_edit_history_voucher(uuid, date, text, text, numeric, numeric, numeric, numeric, numeric),
       public.tally_delete_voucher(uuid),
       public.tally_mark_exported(uuid[]),

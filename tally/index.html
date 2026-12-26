@@ -81,6 +81,8 @@
 .trialbar{display:flex;align-items:center;justify-content:space-between;gap:12px;width:calc(100% - 24px);max-width:1000px;margin:12px auto 0;padding:8px 14px;border:1px solid var(--amber-line);border-radius:var(--radius-sm);background:var(--amber-tint);font-size:13.5px;line-height:1.4}
 .trialbar[hidden],.btn[hidden]{display:none}
 .trialbar button{flex:none;min-height:44px}
+.bt-steps{margin:10px 0 0;padding-left:22px;font-size:14.5px;line-height:1.5}.bt-steps li+li{margin-top:6px}.bt-steps b{overflow-wrap:anywhere}
+.bt-wait{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line-soft)}.bt-wait:first-of-type{margin-top:10px}.bt-wait small{display:block;color:var(--txt-2);font-variant-numeric:tabular-nums}.bt-wait button{flex:none;min-height:44px}
 .bt-bar{height:8px;border-radius:99px;background:var(--line-soft);overflow:hidden;margin-top:12px}
 .bt-bar i{display:block;height:100%;width:100%;background:var(--grad-cta);transform-origin:left;transition:transform 200ms cubic-bezier(.23,1,.32,1)}
 @media (max-width:420px){.bt-sum{grid-template-columns:1fr 1fr}.bt-sum div:first-child{grid-column:1/-1}}
@@ -211,7 +213,7 @@ details.sl-head summary{cursor:pointer;font-size:14px;font-weight:650}
   <p class="section-note">Your past vouchers and Tally exports, in one place.</p>
   <button class="btn ghost record-action" id="btnSlips"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h3"/></svg><span>Fuel slips<small>Choose dates and customer</small></span><svg class="ui-icon action-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
   <button class="btn ghost record-action" id="btnBulk"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v5H7zM5 9h14a2 2 0 0 1 2 2v6h-4v3H7v-3H3v-6a2 2 0 0 1 2-2Z"/><path d="M9 15h6"/></svg><span>Bulk bills &amp; slips<small>Tanker bills and fuel slips for many invoices, one PDF</small></span><svg class="ui-icon action-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
-  <button class="btn ghost record-action" id="btnBatch"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4ZM4 9h16M4 14.5h16M10 9v11"/></svg><span>Invoices from Excel<small>Many invoices from one sheet, numbered in order</small></span><svg class="ui-icon action-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
+  <button class="btn ghost record-action" id="btnBatch"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4ZM4 9h16M4 14.5h16M10 9v11"/></svg><span>Invoices from Excel<small id="btWaitCount">Many invoices from one sheet, numbered in order</small></span><svg class="ui-icon action-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
   <button class="btn ghost record-action" id="btnImportDaybook"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v6h16v-6"/></svg><span>Import from Tally<small>Day book or customer ledgers</small></span><svg class="ui-icon action-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button>
   <input type="file" id="fileDaybook" accept=".xml,text/xml,application/xml" style="display:none">
   <details class="help-details"><summary>Which Tally files can I import?</summary><div class="hint">A DayBook XML loads old vouchers and syncs invoice numbers and prices. A Master XML loads customer ledgers from Sundry Debtors.</div></details>
@@ -227,7 +229,7 @@ details.sl-head summary{cursor:pointer;font-size:14px;font-weight:650}
     <span id="dayCount"></span><b id="daySum"></b>
   </div>
   <button class="btn primary" id="btnExport" disabled>Download XML for Tally</button>
-  <details class="help-details"><summary>About the XML download</summary><div class="hint">Includes every voucher for the selected day. Import in Tally Prime: Gateway of Tally → Import Data → Vouchers.<br><span id="exportCompany"></span></div></details>
+  <details class="help-details"><summary>About the XML download</summary><div class="hint">Includes every voucher for the selected day, except those already confirmed in Tally and those of an uploaded Excel sheet, which have their own file. Import in Tally Prime: Gateway of Tally → Import Data → Vouchers.<br><span id="exportCompany"></span></div></details>
   <button class="btn ghost" id="btnDaySlips" disabled>Download the day’s fuel slips</button>
   <button class="btn ghost" id="btnMoveDay" style="display:none">✓ Day imported in Tally — move to old vouchers</button>
 
@@ -634,6 +636,7 @@ details.sl-head summary{cursor:pointer;font-size:14px;font-weight:650}
       <input type="file" id="btInput" accept=".xlsx,.xls,.xlsm,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" hidden>
       <div class="hint bt-error" id="btError" role="alert" hidden></div>
     </div>
+    <div class="card" id="btWaiting" hidden></div>
   </div>
   <div id="btReview" hidden></div>
   <div id="btDone" hidden></div>
@@ -1703,7 +1706,7 @@ var CloudBackend = {
     }).then(function(d){ return { id: d.id, number: d.number, wasExported: wasExported }; });
   },
   saveVouchers: function(batchId, first, list){
-    return this.rpc("tally_save_vouchers", { p_batch: batchId, p_first: first, p_rows: list.map(VFBatch.saveRow) }).catch(function(e){
+    return this.rpc("tally_save_vouchers", { p_batch: batchId, p_first: first, p_rows: list.map(VFBatch.saveRow), p_xml: true }).catch(function(e){
       if (/tally_save_vouchers|schema cache|does not exist/i.test((e && e.message) || ""))
         throw new Error("Saving a sheet needs a database update: re-run supabase/tally-schema.sql, then supabase/tally-bridge.sql, in the Supabase SQL Editor. Nothing was saved.");
       throw e;
@@ -1936,6 +1939,9 @@ function selectedDay(){
 function dayQueue(day){
   return state.queue.filter(function(v){ return v.dateISO === day; });
 }
+// Left out of the day's file, or Tally would get them twice: invoices the bridge has seen in
+// Tally, and a sheet's invoices, which have their own file (Invoices from Excel).
+function ownFile(v){ return !!v.bridgeGuid || v.bridgeState === "xml"; }
 function dayMoved(day){
   return state.history.filter(function(v){ return v.dateISO === day && v.source === "app" && ["deleted","unsupported"].indexOf(v.bridgeState) === -1; });
 }
@@ -1946,6 +1952,7 @@ function renderHome(){
     $(sk + "Rate").textContent = fmtAmt(state.series[sk].rate);
   });
   renderHomeSummary();
+  renderWaiting();
 
   if (!$("dayPick").value) $("dayPick").value = todayISO();
   var day = selectedDay();
@@ -1958,12 +1965,13 @@ function renderHome(){
             + moved.reduce(function(a,v){ return a + (v.partyAmt != null ? v.partyAmt : v.amount); }, 0);
   var n = live.length + moved.length;
   var dayLabel = day.split("-").reverse().join("/");
+  var toExport = live.concat(moved).filter(function(v){ return !ownFile(v); }).length;
   if (n){
     $("dayTotal").style.display = "";
     $("dayCount").textContent = n + " voucher" + (n > 1 ? "s" : "") + " · " + dayLabel;
     $("daySum").textContent = inr(total);
-    $("btnExport").disabled = false;
-    $("btnExport").textContent = "Download XML — " + dayLabel + " (" + n + ")";
+    $("btnExport").disabled = !toExport;
+    $("btnExport").textContent = toExport ? "Download XML — " + dayLabel + " (" + toExport + ")" : "Nothing left to download — " + dayLabel;
   } else {
     $("dayTotal").style.display = "none";
     $("btnExport").disabled = true;
@@ -2071,9 +2079,9 @@ function tallyCompany(day){
   return VFSlips.splitCompany(state.company).name + " (" + VFSlips.fyOf(day) + ")";
 }
 
-function downloadXml(vouchers, day){
+function downloadXml(vouchers, day, as){
   var xml = buildEnvelope(tallyCompany(day), vouchers);
-  var name = "Sales_" + day + "_" + vouchers.length + "vch.xml";
+  var name = as || "Sales_" + day + "_" + vouchers.length + "vch.xml";
   var blob = new Blob([xml], {type: "text/xml;charset=utf-8"});
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
@@ -2093,8 +2101,8 @@ $("btnExport").onclick = async function(){
   }
   if (bridgeActive()){ toast("Vouchers are handled by the Tally bridge. Check Sync activity."); return; }
   var day = selectedDay();
-  var live = dayQueue(day);
-  var moved = dayMoved(day).map(function(v){
+  var live = dayQueue(day).filter(function(v){ return !ownFile(v); });
+  var moved = dayMoved(day).filter(function(v){ return !ownFile(v); }).map(function(v){
     return { seriesKey: v.seriesKey, number: v.number, dateISO: v.dateISO,
       party: v.party, vehicle: v.vehicle, rate: v.rate, qty: v.qty,
       itemAmt: v.amount,
@@ -2904,6 +2912,9 @@ $("btnSave").onclick = function(){
   if (Math.abs(c.roff) >= 1 &&
       !confirm("Round off of ₹" + fmtAmt(c.roff) + " is unusually large.\nSave anyway?")) return;
 
+  var sent = state.queue.filter(function(v){ return v.id === draft.editId && v.bridgeState === "xml"; })[0];
+  if (sent && sent.exportedAt && !confirm("Invoice #" + sent.number + " is in an XML file downloaded earlier.\n\nIf that file was imported, correct the invoice in Tally instead. Change it here only if the file was not imported; then download it again.")) return;
+
   var btn = $("btnSave");
   btn.disabled = true;   // no double-taps while the server confirms
 
@@ -2933,7 +2944,8 @@ $("btnSave").onclick = function(){
     partyAmt: c.partyAmt,
     roff: c.roff
   }).then(function(res){
-    toast(bridgeActive() ? "Voucher #" + res.number + " queued for Tally confirmation" : draft.editId
+    toast(sent ? "Updated #" + res.number + " — download its XML again under Invoices from Excel"
+      : bridgeActive() ? "Voucher #" + res.number + " queued for Tally confirmation" : draft.editId
       ? (res.wasExported
           ? "Updated #" + res.number + " — download the day's XML again"
           : "Updated voucher #" + res.number)
@@ -4370,6 +4382,7 @@ $("btnBatch").onclick = function(){
   batchError("");
   batchView(batch.saved ? "btDone" : batch.sheet ? "btReview" : "btStart");
   show("batch");
+  renderWaiting();
   if (batch.saved) renderBatchDone(); else if (batch.sheet) renderBatch();
 };
 $("btCustomer").onchange = function(){ try { localStorage.setItem(LS_BATCH, this.value); } catch(e){} };
@@ -4436,7 +4449,7 @@ function chooseBatchDay(){
 function checkBatchDay(day){
   return VFBatch.check({ sheet: VFBatch.dayOf(batch.sheet, day, todayISO()), party: $("btCustomer").value, date: $("btDate").value, names: batch.names, today: todayISO(),
     customers: state.parties, normName: VFBilling.normName, rate: batchRate, habit: batchHabit,
-    hasMaster: function(p){ return !bridgeActive() || !!gstFor(p); },
+    hasMaster: function(p){ return !backend.cloud || !!gstFor(p); },
     vouchers: state.queue.concat(state.history.map(function(v){ return Object.assign({}, v, { partyAmt: v.partyAmt == null ? v.amount : v.partyAmt }); }))
       .filter(function(v){ return v.bridgeState !== "deleted"; }) });
 }
@@ -4512,7 +4525,7 @@ function paintBatch(){
   $("btAll").indeterminate = p.rows.length > 0 && p.rows.length < ok.length;
   var offline = bridgeActive() && !VFTallyBridge.connected();
   $("btOffline").textContent = offline ? "The Tally PC is not connected right now, so invoices typed in Tally since then may already use these numbers. Best to save once Tally connection shows Connected."
-    : bridgeActive() ? "They are posted to Tally in this order. Until all are confirmed, do not type these invoices in Tally." : "";
+    : "Saving downloads one XML file with these invoices, to import in Tally once.";
   $("btOffline").className = "hint" + (offline ? " bt-error" : "");
   $("btSave").disabled = !p.rows.length || batch.saving;
   $("btSave").textContent = batch.saving ? "Saving…" : p.rows.length ? "Save " + plural(p.rows.length, "invoice") + " · " + p.spans.map(spanText).join(", ") : "Tick the invoices to save";
@@ -4535,11 +4548,11 @@ $("btReview").addEventListener("click", function(e){
 function saveBatch(){
   if (batch.saving) return;
   var again = batch.retry, p = again || batch.plan, spans = p.spans.map(function(s){ return TALLY.series[s[0]].label + " " + spanText(s) + " (" + s[3] + ")"; }).join("\n");
-  if (!again && !confirm("Save " + plural(p.rows.length, "invoice") + "?\n\n" + (batch.day ? "Bills of " + VFBatch.dmy(batch.day) + "\n" : "") + spans + "\nTotal " + inr(p.rows.reduce(function(t, r){ return t + r.partyAmt; }, 0)) + (batchRepeats(p.rows) ? "\n\n" + batchRepeats(p.rows) : "") + (bridgeActive() ? "\n\nThey are then posted to Tally." : ""))) return;
+  if (!again && !confirm("Save " + plural(p.rows.length, "invoice") + "?\n\n" + (batch.day ? "Bills of " + VFBatch.dmy(batch.day) + "\n" : "") + spans + "\nTotal " + inr(p.rows.reduce(function(t, r){ return t + r.partyAmt; }, 0)) + (batchRepeats(p.rows) ? "\n\n" + batchRepeats(p.rows) : "") + "\n\nYou get one XML file to import in Tally.")) return;
   batch.saving = true; $("btSaveError").hidden = true; paintBatch();
   backend.saveVouchers(batch.id, p.first, p.rows).then(function(res){
     batch.saved = res.saved; batch.sheet = batch.retry = null; batch.saving = false;
-    return refresh().catch(function(){}).then(function(){ batchView("btDone"); renderBatchDone(); window.scrollTo(0, 0); });
+    return refresh().catch(function(){}).then(function(){ batchView("btDone"); renderBatchDone(); window.scrollTo(0, 0); return downloadSheet(savedSheet()); });
   }).catch(function(e){
     var m = (e && e.message) || "Could not save.", moved = /NUMBERS_MOVED/.test(m);
     // a lost answer is asked again with the same id, which never saves the invoices twice
@@ -4555,35 +4568,100 @@ function saveBatch(){
 }
 // a change from another device: numbers and "already entered" are checked again
 function batchRefreshed(){
+  renderWaiting();
   if (batch.saved) renderBatchDone();
   else if (batch.sheet && batch.result && !batch.saving && !batch.retry && !$("btReview").hidden){ checkBatch(); paintBatch(); }
 }
-function renderBatchDone(){
-  var by = {}, counts = { synced: 0, waiting: 0, attention: 0 }, rows;
+// Where one of a sheet's invoices stands: "in" Tally, needing "review", still "waiting" for
+// the import, or "gone" (deleted here).
+function sheetState(v){
+  if (!v) return "gone";
+  if (["conflict", "needs_edit", "unsupported", "deleted"].indexOf(v.bridgeState) !== -1) return "review";
+  return v.bridgeState === "synced" || state.queue.indexOf(v) === -1 ? "in" : "waiting";
+}
+// Only these go into a sheet's file: never one Tally has or the bridge is posting.
+function forFile(v){ return sheetState(v) === "waiting" && ["queued", "confirming", "awaiting_tally"].indexOf(v.bridgeState) === -1; }
+function savedSheet(){
+  var by = {};
   state.queue.concat(state.history).forEach(function(v){ by[v.seriesKey + "|" + v.number] = by[v.id] = v; });
+  return batch.saved.map(function(s){ return by[s.id]; }).filter(Boolean);
+}
+function numberSpan(list){ return "#" + list[0].number + (list.length > 1 ? " to #" + list[list.length - 1].number : ""); }
+function clock(t){ return new Date(t).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }); }
+function sheetFileName(list){
+  return "Tally import " + VFSlips.dmy(list[0].dateISO) + " No " + list[0].number.replace(/[^\w-]/g, "-") + (list.length > 1 ? " to " + list[list.length - 1].number.replace(/[^\w-]/g, "-") : "") + ".xml";
+}
+// One XML file with the invoices of a sheet that are not in Tally yet. It is marked as
+// downloaded first, on every device: importing the same invoices twice enters them twice.
+var sheetBusy = false;
+function downloadSheet(list, again){
+  if (sheetBusy) return Promise.resolve();
+  sheetBusy = true;
+  var ids = list.map(function(v){ return v.id; });
+  return (again ? refresh() : Promise.resolve()).then(function(){
+    list = state.queue.filter(function(v){ return ids.indexOf(v.id) !== -1 && forFile(v); });
+    if (!list.length){ toast(again ? "These invoices are already in Tally" : "Nothing to download"); return; }
+    var before = Math.max.apply(null, list.map(function(v){ return v.exportedAt || 0; }));
+    if (before && !confirm("Already downloaded " + clock(before) + ".\n\nImporting it twice enters every invoice twice in Tally. Download it again only if that file was NOT imported."
+      + (bridgeActive() && !VFTallyBridge.connected() ? "\n\nThe Tally PC is not connected right now, so the app cannot see whether they are already in Tally." : ""))) return;
+    return backend.markExported(list.map(function(v){ return v.id; })).then(function(){
+      var name = downloadXml(list.map(function(v){ return Object.assign({}, v, { gst: gstFor(v.party) }); }), list[0].dateISO, sheetFileName(list));
+      toast("Downloaded " + name);
+      return refresh();
+    });
+  }).catch(function(e){ toast("Not downloaded: " + ((e && e.message) || "try again")); })
+    .then(function(){ sheetBusy = false; });
+}
+// The bridge looks at today's and yesterday's vouchers only.
+function bridgeWatches(day){ return Date.parse(todayISO()) - Date.parse(day) <= 86400000; }
+// Sheets saved earlier, here or on another device, whose invoices Tally does not have yet.
+function renderWaiting(){
+  var days = {}, el = $("btWaiting");
+  state.queue.forEach(function(v){ if (v.bridgeState === "xml") (days[v.dateISO + "|" + v.seriesKey] = days[v.dateISO + "|" + v.seriesKey] || []).push(v); });
+  var keys = Object.keys(days).sort().reverse();
+  el.hidden = !keys.length;
+  el.innerHTML = '<h2 class="cardtitle">Not in Tally yet</h2><div class="hint" style="margin-top:2px">Saved from Excel. Import each file in Tally once.</div>'
+    + keys.map(function(k){
+      var l = days[k].sort(function(a, b){ return numPart(a.number) - numPart(b.number); }), last = Math.max.apply(null, l.map(function(v){ return v.exportedAt || 0; }));
+      return '<div class="bt-wait"><div><b>' + escHtml(VFBatch.dmy(l[0].dateISO)) + " · " + plural(l.length, "invoice") + "</b><small>" + escHtml(TALLY.series[l[0].seriesKey].label + " " + numberSpan(l))
+        + (last ? " · downloaded " + escHtml(clock(last)) : " · not downloaded") + "</small></div>"
+        + '<button type="button" class="linkbtn" data-wait="' + escHtml(k) + '">Download XML</button></div>';
+    }).join("");
+  $("btWaitCount").textContent = keys.length ? plural(keys.reduce(function(n, k){ return n + days[k].length; }, 0), "invoice") + " not in Tally yet" : "Many invoices from one sheet, numbered in order";
+}
+$("btWaiting").addEventListener("click", function(e){
+  var k = e.target.dataset.wait; if (!k) return;
+  downloadSheet(state.queue.filter(function(v){ return v.bridgeState === "xml" && v.dateISO + "|" + v.seriesKey === k; }), true).then(renderWaiting);
+});
+
+function renderBatchDone(){
+  var by = {}, counts = { "in": 0, waiting: 0, review: 0, gone: 0 }, rows, on = bridgeActive();
+  savedSheet().forEach(function(v){ by[v.id] = v; });
   rows = batch.saved.map(function(s){ return { number: s.number, v: by[s.id] }; });
-  rows.forEach(function(r){
-    var st = r.v && r.v.bridgeState;
-    counts[st === "synced" ? "synced" : ["conflict", "needs_edit", "unsupported", "deleted"].indexOf(st) !== -1 ? "attention" : "waiting"]++;
-  });
-  var n = rows.length, on = bridgeActive(), all = counts.synced === n;
-  $("btDone").innerHTML = '<div class="card"><h2 class="cardtitle">' + plural(n, "invoice") + " saved</h2>"
-    + '<div class="hint" style="margin-top:2px">' + (on ? all ? "All are confirmed in Tally." : counts.synced + " of " + n + " confirmed in Tally" + (counts.attention ? ", " + counts.attention + " need attention" : "")
-      + ". You can leave this screen; posting carries on by itself." : "The Tally bridge is off: they go to Tally with the day’s XML export.") + "</div>"
-    + (on ? '<div class="bt-bar" role="progressbar" aria-label="Confirmed in Tally" aria-valuemin="0" aria-valuemax="' + n + '" aria-valuenow="' + counts.synced + '"><i style="transform:scaleX(' + (n ? counts.synced / n : 0) + ')"></i></div>' : "")
-    + (on && !all ? '<div class="bt-note">Until all are confirmed, do not type these invoices in Tally.</div>' : "")
+  rows.forEach(function(r){ counts[sheetState(r.v)]++; });
+  var n = rows.length - counts.gone, all = n > 0 && counts["in"] === n, file = savedSheet().filter(forFile);
+  var first = file[0], done = first && file.every(function(v){ return v.exportedAt; });
+  $("btDone").innerHTML = '<div class="card"><h2 class="cardtitle">' + plural(rows.length, "invoice") + " saved</h2>"
+    + (all ? '<div class="hint" style="margin-top:2px">All are confirmed in Tally.</div>'
+      : first ? '<ol class="bt-steps"><li>In Tally Prime, open <b>' + escHtml(tallyCompany(first.dateISO)) + "</b> and choose <b>Import → Transactions</b> (Alt+O).</li>"
+        + "<li>Pick <b>" + escHtml(sheetFileName(file)) + "</b> from Downloads. Import it <b>once only</b>.</li>"
+        + "<li>" + (!on ? "Check that Tally created " + plural(file.length, "voucher") + " with no errors."
+          : bridgeWatches(first.dateISO) ? "Wait here: the bridge checks that every invoice arrived."
+            : "Then use Import from Tally with that day’s Day Book: the bridge itself checks only today’s and yesterday’s bills.") + "</li></ol>" : "")
+    + (on ? '<div class="hint">' + counts["in"] + " of " + n + " confirmed in Tally" + (counts.review ? ", " + counts.review + (counts.review === 1 ? " needs" : " need") + " review" : "") + "</div>"
+      + '<div class="bt-bar" role="progressbar" aria-label="Confirmed in Tally" aria-valuemin="0" aria-valuemax="' + n + '" aria-valuenow="' + counts["in"] + '"><i style="transform:scaleX(' + (n ? counts["in"] / n : 0) + ')"></i></div>' : "")
+    + (counts.review ? '<div class="bt-note">Do not import the file downloaded earlier. Open Tally connection → Sync activity to see what Tally has under those numbers' + (first ? ", then download the file again here for the rest" : "") + ".</div>" : "")
+    + (first && !counts.review ? '<div class="bt-note">Until ' + (on ? "all are confirmed" : "they are imported") + ", do not make credit sales invoices in Tally: they would take the same numbers.</div>" : "")
+    + (first ? '<button class="btn ' + (done ? "ghost" : "primary") + '" id="btXml">' + (done ? "Download the XML again" : "Download XML for Tally") + " (" + file.length + ")</button>" : "")
+    + '<button class="btn ghost" id="btAgain">Another sheet</button>'
     + '<div class="bk-group">' + rows.map(function(r){
-      return '<div class="bk-row"><div class="bk-line"><label><b class="bk-who">#' + escHtml(r.number) + (r.v ? " · " + escHtml(r.v.party) : "") + "</b>"
+      return '<div class="bk-row"><div class="bk-line"><label><b class="bk-who">#' + escHtml(r.number) + (r.v ? " · " + escHtml(r.v.party) : " · deleted here") + "</b>"
         + (r.v ? "<small>" + escHtml(VFBatch.dmy(r.v.dateISO)) + (r.v.vehicle ? " · " + escHtml(r.v.vehicle) : "") + " · " + inr(r.v.partyAmt) + "</small>" + (on ? "<small>" + escHtml(bridgeLabel(r.v)) + "</small>" : "") : "") + "</label></div></div>";
-    }).join("") + "</div>" + (backend.cloud ? "" : '<button class="btn primary" id="btXml">Download XML for Tally</button>') + '<button class="btn ghost" id="btAgain">Another sheet</button></div>';
+    }).join("") + "</div></div>";
 }
 $("btDone").addEventListener("click", function(e){
-  if (e.target.id === "btXml"){
-    var made = batch.saved.map(function(s){ return state.queue.filter(function(v){ return v.id === s.id; })[0]; }).filter(Boolean);
-    if (!made.length){ toast("These invoices are no longer pending"); return; }
-    toast("Downloaded " + downloadXml(made.map(function(v){ return Object.assign({}, v, { gst: gstFor(v.party) }); }), made[0].dateISO));
-  }
-  if (e.target.id === "btAgain"){ batch.saved = null; batchView("btStart"); }
+  if (e.target.id === "btXml") downloadSheet(savedSheet(), true).then(function(){ if (batch.saved) renderBatchDone(); });
+  if (e.target.id === "btAgain"){ batch.saved = null; renderWaiting(); batchView("btStart"); }
 });
 
 /* ---------- login (cloud mode) ---------- */
