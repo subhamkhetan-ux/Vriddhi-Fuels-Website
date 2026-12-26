@@ -12948,6 +12948,27 @@
       "status": "matched",
       "materialized": true,
       "materialized_at": "2026-12-26T04:15:27.863644+00:00"
+    },
+    {
+      "entry_id": "4a84237112768261",
+      "gmail_msg_id": "1885638174830895347",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "26/12/26",
+      "date_serial": 46382,
+      "amount": 44088.0,
+      "raw_payer": "SHYAM RESOURCES",
+      "customer": "Shyam Resources",
+      "candidates": [
+        "Shyam Resources"
+      ],
+      "match_tier": "exact",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-26T11:45:53.560604+00:00",
+      "status": "matched"
     }
   ]
 }
