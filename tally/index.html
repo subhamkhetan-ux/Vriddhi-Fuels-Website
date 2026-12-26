@@ -78,6 +78,9 @@
 .bt-sum span{color:var(--txt-2);font-size:12.5px}
 .bt-note{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:var(--radius-sm);font-size:13.5px;line-height:1.45}
 .bt-error{color:var(--red);font-weight:650}
+.trialbar{display:flex;align-items:center;justify-content:space-between;gap:12px;width:calc(100% - 24px);max-width:1000px;margin:12px auto 0;padding:8px 14px;border:1px solid var(--amber-line);border-radius:var(--radius-sm);background:var(--amber-tint);font-size:13.5px;line-height:1.4}
+.trialbar[hidden],.btn[hidden]{display:none}
+.trialbar button{flex:none;min-height:44px}
 .bt-bar{height:8px;border-radius:99px;background:var(--line-soft);overflow:hidden;margin-top:12px}
 .bt-bar i{display:block;height:100%;width:100%;background:var(--grad-cta);transform-origin:left;transition:transform 200ms cubic-bezier(.23,1,.32,1)}
 @media (max-width:420px){.bt-sum{grid-template-columns:1fr 1fr}.bt-sum div:first-child{grid-column:1/-1}}
@@ -152,6 +155,7 @@ details.sl-head summary{cursor:pointer;font-size:14px;font-weight:650}
   <button class="hbtn" id="btnTheme" aria-label="Change theme"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4v16a8 8 0 0 0 0-16Z" fill="currentColor" stroke="none"/></svg><span id="themeLabel">Dark</span></button>
   <button class="hbtn" id="btnSettings" aria-label="Settings"><svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 3-1 3-3 1-2 5 2 5 3 1 1 3h6l1-3 3-1 2-5-2-5-3-1-1-3Z"/><circle cx="12" cy="12" r="3"/></svg></button>
 </header>
+<div class="trialbar" id="trialBar" role="note" hidden><span><b>Trial</b> — nothing here reaches the real app or Tally</span><button type="button" class="linkbtn" id="btnTrialEnd">End trial</button></div>
 
 <main class="wrap" id="mainContent" tabindex="-1">
 
@@ -636,6 +640,12 @@ details.sl-head summary{cursor:pointer;font-size:14px;font-weight:650}
 </section>
 
 <section class="screen" id="scrSettings">
+  <div class="card" id="trialCard">
+    <h2 class="cardtitle">Trial</h2>
+    <div class="hint" style="margin-top:2px">Try anything without touching the real records. The trial is a copy of today’s customers, prices and invoice numbers, kept only in this browser. It never reaches the shared app or the Tally bridge. Its XML files go only to a Tally company named <b>VRIDDHI FUELS TEST</b>.</div>
+    <button class="btn ghost" id="btnTrialOpen" hidden>Open the trial</button>
+    <button class="btn ghost" id="btnTrial">Start a trial</button>
+  </div>
   <div class="card">
     <h2 class="cardtitle">Company</h2>
     <div class="field">
@@ -1202,12 +1212,15 @@ var $ = function(id){ return document.getElementById(id); };
    server-side invoice-number allocation. Without config it runs in
    LOCAL mode: single-device, everything in localStorage (no login). */
 var CFG = window.VRIDDHI_TALLY_CONFIG || {};
-var CLOUD = /^https:\/\//.test(CFG.SUPABASE_URL || "")
+// TRIAL mode (?trial): a private copy in this browser for testing, with no cloud and no bridge. Its
+// files name another company, so Tally cannot import them into the real one.
+var TRIAL = /[?&]trial\b/.test(location.search), TRIAL_COMPANY = "VRIDDHI FUELS TEST", LS_TRIAL = "vf_tally_trial_v1";
+var CLOUD = !TRIAL && /^https:\/\//.test(CFG.SUPABASE_URL || "")
   && String(CFG.SUPABASE_URL).indexOf("PASTE") === -1
   && !!CFG.SUPABASE_ANON_KEY
   && String(CFG.SUPABASE_ANON_KEY).indexOf("PASTE") === -1;
 
-var LS_KEY = "vf_tally_v1";
+var LS_KEY = TRIAL ? LS_TRIAL : "vf_tally_v1";
 
 function defaultState(){
   return {
@@ -1342,6 +1355,7 @@ var LocalBackend = {
         state = keep;
       }
     } catch(e){ s = defaultState(); }
+    if (TRIAL){ s.company = TRIAL_COMPANY; s.companyFy = false; }
     return Promise.resolve(s);
   },
   _save: function(){ localStorage.setItem(LS_KEY, JSON.stringify(state)); },
@@ -4561,9 +4575,14 @@ function renderBatchDone(){
     + '<div class="bk-group">' + rows.map(function(r){
       return '<div class="bk-row"><div class="bk-line"><label><b class="bk-who">#' + escHtml(r.number) + (r.v ? " · " + escHtml(r.v.party) : "") + "</b>"
         + (r.v ? "<small>" + escHtml(VFBatch.dmy(r.v.dateISO)) + (r.v.vehicle ? " · " + escHtml(r.v.vehicle) : "") + " · " + inr(r.v.partyAmt) + "</small>" + (on ? "<small>" + escHtml(bridgeLabel(r.v)) + "</small>" : "") : "") + "</label></div></div>";
-    }).join("") + '</div><button class="btn ghost" id="btAgain">Another sheet</button></div>';
+    }).join("") + "</div>" + (backend.cloud ? "" : '<button class="btn primary" id="btXml">Download XML for Tally</button>') + '<button class="btn ghost" id="btAgain">Another sheet</button></div>';
 }
 $("btDone").addEventListener("click", function(e){
+  if (e.target.id === "btXml"){
+    var made = batch.saved.map(function(s){ return state.queue.filter(function(v){ return v.id === s.id; })[0]; }).filter(Boolean);
+    if (!made.length){ toast("These invoices are no longer pending"); return; }
+    toast("Downloaded " + downloadXml(made.map(function(v){ return Object.assign({}, v, { gst: gstFor(v.party) }); }), made[0].dateISO));
+  }
   if (e.target.id === "btAgain"){ batch.saved = null; batchView("btStart"); }
 });
 
@@ -4646,8 +4665,36 @@ $("btnSignOut").onclick = function(){
   });
 };
 
+/* ---------- trial mode ---------- */
+$("trialBar").hidden = !TRIAL;
+$("trialCard").hidden = TRIAL;
+if (TRIAL) ["setCompany", "setCompanyFy"].forEach(function(id){ $(id).disabled = true; });
+function trialExists(){ try { return !!localStorage.getItem(LS_TRIAL); } catch(e){ return false; } }
+$("btnTrialOpen").hidden = !trialExists();
+$("btnTrialOpen").onclick = function(){ location.href = "?trial"; };
+$("btnTrial").onclick = function(){
+  if (trialExists() && !confirm("Start again with a new copy of today’s data?\n\nThe invoices of the earlier trial are removed. The real records are not touched.")) return;
+  var copy = JSON.parse(JSON.stringify(state));
+  // the real vouchers are only history here: they hold their numbers and never go into a trial file
+  copy.history = state.queue.concat(state.history).filter(function(v){ return v.bridgeState !== "deleted"; }).map(function(v){
+    var item = v.itemAmt != null ? v.itemAmt : v.amount;
+    return { id: v.id, seriesKey: v.seriesKey, number: v.number, dateISO: v.dateISO, party: v.party, vehicle: v.vehicle, qty: v.qty, rate: v.rate,
+      amount: item, partyAmt: v.partyAmt != null ? v.partyAmt : item, roff: v.roff || 0, source: "tally" };
+  });
+  copy.queue = []; copy.company = TRIAL_COMPANY; copy.companyFy = false; copy.autoClear = false;
+  try { localStorage.setItem(LS_TRIAL, JSON.stringify(copy)); }
+  catch(e){ toast("This browser has no room for a trial copy"); return; }
+  location.href = "?trial";
+};
+$("btnTrialEnd").onclick = function(){
+  if (!confirm("End the trial?\n\nIts invoices are removed from this browser. The real records are not touched.")) return;
+  try { localStorage.removeItem(LS_TRIAL); } catch(e){}
+  location.href = "./";
+};
+
 /* ---------- boot ---------- */
 function boot(){
+  if (TRIAL && !trialExists()){ location.replace("./"); return; }   // an old link: the trial has ended
   if (!CLOUD){
     backend = LocalBackend;
     LocalBackend.load().then(function(s){ state = s; return maybeAutoClear(); }).then(function(){ show("home"); });

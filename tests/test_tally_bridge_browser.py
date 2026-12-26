@@ -1194,3 +1194,35 @@ def test_the_same_file_grows_and_one_day_is_billed_at_a_time(browser,server):
     assert 'Already entered' in page.locator('.bk-row').first.inner_text() and page.locator('#btSave').is_disabled()
     assert not page.errors,page.errors
     page.close()
+
+
+def test_a_trial_is_a_private_copy_that_never_reaches_the_real_records(browser,server):
+    import datetime as dt,xml.etree.ElementTree as ET
+    page=_sheet_page(browser,server);page.on('dialog',lambda d:d.accept())
+    page.locator('#btnBack').click();page.locator('#btnSettings').click()
+    assert page.locator('#trialBar').is_hidden() and page.locator('#btnTrialOpen').is_hidden()
+    page.locator('#btnTrial').click()
+    page.locator('#trialBar').wait_for();page.locator('#btnBatch').wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.screenshot(path='/tmp/tally-bridge-trial.png')
+    page.locator('#btnBatch').click()
+    row=lambda v,a:(dt.date.today(),SHEET_CUSTOMER,'Diesel',v,None,100.74,a)
+    page.locator('#btInput').set_input_files(_sheet([row('OD01A1',2800),row('OD2',2000),row('OD3',3000)]))
+    page.locator('#btSave').wait_for()
+    # the real records are known: OD01A1 is entered already, and the numbers go on from them
+    assert page.locator('#btSave').inner_text()=='Save 2 invoices · #12 to #13'
+    page.locator('#btSave').click();page.locator('#btDone h2').wait_for()
+    with page.expect_download() as d: page.locator('#btXml').click()
+    root=ET.parse(d.value.path()).getroot()
+    assert root.findtext('.//SVCURRENTCOMPANY')=='VRIDDHI FUELS TEST'
+    assert [(v.findtext('VOUCHERNUMBER'),v.findtext('.//ACTUALQTY').strip()) for v in root.iter('VOUCHER')]==[('12','19.860 LTR'),('13','29.780 LTR')]
+    # nothing was sent anywhere, and the company cannot be changed to the real one
+    assert page.evaluate('[typeof bridgeCalls,saves.length,customerPriceVouchers.length]')==['undefined',0,1]  # the cloud is not even connected
+    page.locator('#btnBack').click();page.locator('#btnSettings').click()
+    assert page.locator('#setCompany').input_value()=='VRIDDHI FUELS TEST' and page.locator('#setCompany').is_disabled() and page.locator('#trialCard').is_hidden()
+    page.reload();page.locator('#trialBar').wait_for()   # it is kept until it is ended
+    page.locator('#btnTrialEnd').click();page.wait_for_url(server+'/tally/');page.locator('#btnBatch').wait_for()
+    assert page.locator('#trialBar').is_hidden() and page.evaluate("localStorage.getItem('vf_tally_trial_v1')") is None
+    page.goto(server+'/tally/?trial');page.wait_for_url(server+'/tally/')   # an old link does not open an empty one
+    assert not page.errors,page.errors
+    page.close()

@@ -331,6 +331,18 @@ invoices from one sheet, for customers with many bills a day.
 - Up to 200 invoices at a time. Cloud mode: re-run `supabase/tally-schema.sql`,
   then `supabase/tally-bridge.sql`, once.
 
+## Trial
+
+**Settings → Trial → Start a trial** opens a private copy of today's customers,
+prices and invoice numbers in this browser (`?trial`), to try anything, e.g.
+Invoices from Excel. It has no cloud and no bridge, and its XML files name the
+company `VRIDDHI FUELS TEST`, so Tally cannot import them into the real one.
+
+To see the invoices in Tally, use a copy of the company. A copy keeps the same
+name and GUID, so the bridge would take it for the real company: **stop the
+bridge first**, open only the copy, and rename it to `VRIDDHI FUELS TEST` before
+the bridge starts again. **End trial** removes the copy from the browser.
+
 ## Bulk bills & slips
 
 **Bulk bills & slips** (home, under *Records & imports*) prints the tanker
