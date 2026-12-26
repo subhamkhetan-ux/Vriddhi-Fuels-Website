@@ -100,6 +100,8 @@ function readSheet(cells, date1904){
   var head = findHeadings(cells);
   if (!head) return null;
   var c = head.cols, out = [], date = "", rate = null;
+  // In the app's own template a date never goes back: an older one was moved or pasted there by mistake
+  var own = (cells[head.row] || []).some(function(h){ return plain(h) === "day total"; });
   var all = "all" in c && cells[head.row + 1] ? String(cells[head.row + 1][c.all] || "").trim() : "";
   for (var r = head.row + 1; r < cells.length; r++){
     var row = cells[r] || [];
@@ -107,7 +109,10 @@ function readSheet(cells, date1904){
     var blank = function(k){ var v = at(k); return v == null || String(v).trim() === ""; };
     if (blank("vehicle") && blank("bill") && (blank("qty") || readNumber(at("qty")) === 0)) continue;
     if (row.some(function(v){ return /^(grand |sub ?)?total\s*:?$/i.test(String(v == null ? "" : v).trim()); })) continue;
-    if (!blank("date")) date = readDate(at("date"), date1904);
+    if (!blank("date")){
+      var typed = readDate(at("date"), date1904);
+      if (!(own && typed && typed < date)) date = typed;
+    }
     if (!blank("rate")) rate = readNumber(at("rate"));
     out.push({ line: r + 1, dateCell: at("date"), date: date, dateBlank: blank("date") && !date,
       party: String(at("party") == null ? "" : at("party")).replace(/\s+/g, " ").trim() || all, seriesKey: readProduct(at("product")),
@@ -328,10 +333,11 @@ function templateParts(o){
   var OPEN = { date: 2, text: 3, money: 4 }, GREY = { litres: 5, money: 6, date: 7, count: 8, text: 9 }, HEAD = 1, GREYHEAD = 10;
   var A = one ? { date: "A", vehicle: "B", bill: "C", rate: "D", qty: "E", item: "F", roff: "G", who: "I", day: "J", bills: "K", total: "L", keepDate: "N", keepRate: "O" }
     : { date: "A", party: "B", product: "C", vehicle: "D", bill: "E", rate: "F", qty: "G", item: "H", roff: "I", day: "K", bills: "L", total: "M", keepDate: "O", keepRate: "P" };
+  var SPARE = one ? "M" : "N";
   var TITLES = { date: "Date", party: "Customer", product: "Product", vehicle: "Vehicle", bill: "Amount", rate: "RSP", qty: "Quantity", item: "Amount in Tally", roff: "Round off",
     who: "Customer (all rows)", day: "Day", bills: "Bills", total: "Day total" };
   var WIDTHS = { date: 13, party: 40, product: 11, vehicle: 16, bill: 12, rate: 10, qty: 11, item: 17, roff: 11, who: 40, day: 13, bills: 8, total: 14 };
-  function all(k){ return "$" + A[k] + "$2:$" + A[k] + "$" + last; }
+  function all(k){ return "$" + A[k] + "$1:$" + A[k] + "$" + (last + 1); }   // from the heading to below the last row: locked ends
   function col(k, from){ return A[k] + (from || 2) + ":" + A[k] + last; }
   // the same formula down a column: written once, then shared, as Excel saves it. # is the row, @ the one above.
   var shared = {};
@@ -341,30 +347,34 @@ function templateParts(o){
     shared[k] = Object.keys(shared).length;
     return head + '<f t="shared" ref="' + ref + ":" + A[k] + last + '" si="' + shared[k] + '">' + esc(f.replace(/#/g, r).replace(/@/g, r - 1)) + "</f></c>";
   }
+  // A cell the staff can edit, named by its distance from a locked empty one: in a direct reference,
+  // cutting or dragging that cell elsewhere would change the locked formulas too.
+  function open(k){ return "OFFSET($" + SPARE + "#,0," + (A[k].charCodeAt(0) - SPARE.charCodeAt(0)) + ")"; }
   function cell(k, style, r, f){ return '<c r="' + A[k] + r + '" s="' + style + '"><f>' + esc(f) + "</f></c>"; }
-  var rate = one ? A.keepRate : A.rate, dayRows = [3, 2];
+  var rate = one ? A.keepRate + "#" : open("rate"), dayRows = [3, 2];
   var rows = ['<row r="1" ht="24" customHeight="1">' + Object.keys(TITLES).filter(function(k){ return A[k]; }).sort(function(a, b){ return A[a] < A[b] ? -1 : 1; })
     .map(function(k){ return str(A[k] + 1, /^(date|party|product|vehicle|bill|rate)$/.test(k) ? HEAD : GREYHEAD, TITLES[k]); }).join("") + "</row>"];
   for (r = 2; r <= last; r++){
     var line = '<row r="' + r + '">';
     line += r === 2 ? num(A.date + 2, OPEN.date, serial)
-      : down("date", OPEN.date, r, "IF(OR(AND(" + A.vehicle + '#="",' + A.bill + '#=""),' + A.keepDate + '@=0),"",' + A.keepDate + "@)");
+      : down("date", OPEN.date, r, "IF(" + A.keepDate + '@=0,"",' + A.keepDate + "@)");
     if (!one) line += none(A.party + r, OPEN.text) + none(A.product + r, OPEN.text);
     line += none(A.vehicle + r, OPEN.text) + none(A.bill + r, OPEN.money);
     line += !one ? none(A.rate + r, OPEN.money) : r === 2 ? (o.rate ? num(A.rate + 2, OPEN.money, o.rate) : none(A.rate + 2, OPEN.money))
       : down("rate", OPEN.money, r, "IF(" + A.keepRate + '@=0,"",' + A.keepRate + "@)");
-    line += down("qty", GREY.litres, r, "IF(AND(ISNUMBER(" + A.bill + "#),N(" + rate + "#)>0),ROUNDUP(ROUND((" + A.bill + "#-0.005)/" + rate + '#,8),2),"")')
-      + down("item", GREY.money, r, "IF(" + A.qty + '#="","",ROUND(' + A.qty + "#*" + rate + "#,2))")
-      + down("roff", GREY.money, r, "IF(" + A.qty + '#="","",ROUND(' + A.bill + "#-" + A.item + "#,2))");
+    line += down("qty", GREY.litres, r, "IF(AND(ISNUMBER(" + open("bill") + "),N(" + rate + ")>0),ROUNDUP(ROUND((" + open("bill") + "-0.005)/" + rate + ',8),2),"")')
+      + down("item", GREY.money, r, "IF(" + A.qty + '#="","",ROUND(' + A.qty + "#*" + rate + ",2))")
+      + down("roff", GREY.money, r, "IF(" + A.qty + '#="","",ROUND(' + open("bill") + "-" + A.item + "#,2))");
     if (r === 2 && one) line += str(A.who + 2, GREY.text, o.customer);
     // the last day in the sheet and the one before it, to compare with the slips
     if (r === 2) line += cell("day", GREY.date, 2, "MAX(" + all("keepDate") + ")");
     if (r === 3) line += cell("day", GREY.date, 3, "IFERROR(LARGE(" + all("keepDate") + ",COUNTIF(" + all("keepDate") + "," + A.day + '2)+1),"")');
     if (dayRows.indexOf(r) !== -1) line += cell("bills", GREY.count, r, "COUNTIFS(" + all("keepDate") + "," + A.day + r + "," + all("bill") + ',">0")')
       + cell("total", GREY.money, r, "SUMIF(" + all("keepDate") + "," + A.day + r + "," + all("bill") + ")");
-    // hidden: the date and rate in force, so an empty or cleared cell never breaks the rows below
-    line += r === 2 ? cell("keepDate", 0, 2, "N(" + A.date + "2)") : down("keepDate", 0, r, "IF(ISNUMBER(" + A.date + "#)," + A.date + "#," + A.keepDate + "@)");
-    if (one) line += r === 2 ? cell("keepRate", 0, 2, "N(" + A.rate + "2)") : down("keepRate", 0, r, "IF(ISNUMBER(" + A.rate + "#)," + A.rate + "#," + A.keepRate + "@)");
+    // hidden and locked: the date and rate in force. Whatever happens to a date cell that only repeats
+    // the one above (cleared, moved, a space, an older date pasted over it), the rows keep their date.
+    line += r === 2 ? cell("keepDate", 0, 2, "N(" + open("date").replace("#", 2) + ")") : down("keepDate", 0, r, "MAX(IFERROR(N(" + open("date") + "),0)," + A.keepDate + "@)");
+    if (one) line += r === 2 ? cell("keepRate", 0, 2, "N(" + open("rate").replace("#", 2) + ")") : down("keepRate", 0, r, "IF(IFERROR(N(" + open("rate") + "),0)>0," + open("rate") + "," + A.keepRate + "@)");
     rows.push(line + "</row>");
   }
   var checks = [];
@@ -373,7 +383,7 @@ function templateParts(o){
   }
   var wrongDate = "Type the date as dd/mm/yyyy. It cannot be in the future or before the row above.";
   check("custom", "", A.date + "2", "Date", wrongDate, "AND(ISNUMBER(A2),A2>TODAY()-60,A2<=TODAY())");
-  check("custom", "", col("date", 3), "Date", wrongDate, "AND(ISNUMBER(A3),A3>=" + A.keepDate + "2,A3>TODAY()-400,A3<=TODAY())");
+  check("custom", "", col("date", 3), "Date", wrongDate, "OR(TRIM(A3)=\"\",AND(ISNUMBER(A3),A3>=" + A.keepDate + "2,A3>TODAY()-400,A3<=TODAY()))");
   if (!one){
     if (o.customers.length) check("list", "", col("party"), "Customer", "Pick the customer from the list.", "Lists!$A$1:$A$" + o.customers.length);
     check("list", "", col("product"), "Product", "Pick Diesel, Petrol or XtraGreen.", '"' + PRODUCTS.map(function(p){ return p[1]; }).join(",") + '"');
@@ -390,7 +400,7 @@ function templateParts(o){
     + '<selection pane="bottomLeft" activeCell="' + A.vehicle + '2" sqref="' + A.vehicle + '2"/></sheetView></sheetViews><cols>' + widths
     + "</cols><sheetData>" + rows.join("") + "</sheetData>" + LOCK
     // as in the staff's sheet, a date shows only where a new day begins
-    + '<conditionalFormatting sqref="' + col("date", 3) + '"><cfRule type="expression" dxfId="0" priority="1"><formula>A3=' + A.keepDate + "2</formula></cfRule></conditionalFormatting>"
+    + '<conditionalFormatting sqref="' + col("date", 3) + '"><cfRule type="expression" dxfId="0" priority="1"><formula>AND(ISNUMBER(A3),A3&lt;=' + A.keepDate + "2)</formula></cfRule></conditionalFormatting>"
     + '<dataValidations count="' + checks.length + '">' + checks.join("") + "</dataValidations>"
     + '<pageMargins left="0.5" right="0.5" top="0.5" bottom="0.5" header="0.3" footer="0.3"/></worksheet>';
   var help = ["Keep using this one file. Never clear the old days: go on in the next empty row.",
