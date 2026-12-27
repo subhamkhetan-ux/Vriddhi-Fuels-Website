@@ -4418,6 +4418,8 @@ function checkBatch(){
   var days = VFBatch.days(batch.sheet), i = days.map(function(d){ return d.date; }).indexOf(batch.day), prev = i !== -1 && days[i + 1];
   batch.missed = prev && (Date.parse(batch.day) - Date.parse(prev.date)) / 86400000 <= 7
     && !checkBatchDay(prev.date).rows.some(function(r){ return r.already; }) ? prev : null;
+  // rows of that day still waiting for an answer: the app goes on to the next day without them
+  batch.asked = prev && batch.day === todayISO() && !batch.missed ? checkBatchDay(prev.date).rows.filter(function(r){ return r.ask; }) : [];
   batch.result.rows.forEach(function(r){ if (r.line in batch.picks && !r.error) r.pick = batch.picks[r.line]; });
   // a longer day is billed in parts: upload the file again for the rest
   var ticked = 0;
@@ -4432,13 +4434,16 @@ function batchRepeats(rows){
 function spanText(s){ return "#" + s[1] + (s[3] > 1 ? " to #" + s[2] : ""); }
 
 function renderBatch(){
-  var rows = batch.result.rows, bad = rows.filter(function(r){ return r.error; }).length, already = rows.filter(function(r){ return r.already; }).length;
+  var rows = batch.result.rows, bad = rows.filter(function(r){ return r.error; }).length, already = rows.filter(function(r){ return r.already && !r.ask; }).length, ask = rows.filter(function(r){ return r.ask; });
+  function rowsText(list){ return (list.length === 1 ? "Row " : "Rows ") + list.map(function(r){ return r.line; }).join(", "); }
   $("btReview").innerHTML = '<div class="card"><h2 class="cardtitle">' + escHtml(batch.file) + "</h2>"
     + (batch.day ? '<div class="field"><label for="btDay">Bills of</label><select id="btDay">' + VFBatch.days(batch.sheet).map(function(d){
         return '<option value="' + d.date + '"' + (d.date === batch.day ? " selected" : "") + ">" + VFBatch.dmy(d.date) + " (" + plural(d.count, "bill") + ")</option>"; }).join("") + "</select></div>" : "")
     + '<div class="hint">' + plural(rows.length, "invoice") + ", in the order they will be numbered." + (batch.day ? " Other days in the sheet are ignored." : "") + "</div>"
     + '<div class="bt-sum" id="btSum"></div>'
     + (bad ? '<div class="bt-note">' + plural(bad, "row") + (bad === 1 ? " needs" : " need") + " correction and will be left out. Correct the sheet and upload it again, or go on with the others now.</div>" : "")
+    + (ask.length ? '<div class="bt-note bt-ask">' + rowsText(ask) + " of the sheet may be in Tally already, with a corrected vehicle or amount, and " + (ask.length === 1 ? "is" : "are") + " not ticked. Check " + (ask.length === 1 ? "it" : "them") + " below.</div>" : "")
+    + (batch.asked.length ? '<div class="bt-note bt-ask">' + rowsText(batch.asked) + " of " + VFBatch.dmy(batch.asked[0].dateISO) + " may be in Tally already, or not billed yet. To check, choose that day above.</div>" : "")
     + (already ? '<div class="bt-note">' + plural(already, "invoice") + (already === 1 ? " looks" : " look") + " already entered and " + (already === 1 ? "is" : "are") + " not ticked. Tick only if it is really another sale.</div>" : "")
     + (batch.missed ? '<div class="bt-note">None of the ' + plural(batch.missed.count, "bill") + " of " + VFBatch.dmy(batch.missed.date) + " are in the app. If that day was not billed in Tally either, choose it above first.</div>" : "")
     + (batch.sheet.full ? '<div class="bt-note">This file is nearly full. Download a new template soon and continue in it.</div>' : "")
