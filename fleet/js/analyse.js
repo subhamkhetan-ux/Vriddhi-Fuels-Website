@@ -298,11 +298,15 @@ export function urea(rows, p) {
 // way round in Excel).
 export function dateIssues(data, today) {
   const out = [];
+  const last = new Map();                                      // each vehicle's trip before this one
   for (const t of data.trips) {
+    const prev = last.get(t.veh);
+    last.set(t.veh, t);
     let why = '';
     if (t.unloadDate && t.unloadDate > today) why = `unload date ${t.unloadDate.slice(8)}-${t.unloadDate.slice(5, 7)}-${t.unloadDate.slice(0, 4)} is after today`;
     else if (t.loadDate && t.unloadDate && t.unloadDate < t.loadDate) why = 'unloaded before it was loaded';
     else if (t.start && t.loadDate && t.loadDate < t.start) why = 'loaded before the trip started';
+    else if (prev && t.start && prev.unloadDate && t.start < prev.unloadDate) why = `started before its previous trip (${prev.trip}) was unloaded`;
     else if (t.loadDate && t.unloadDate && daysBetween(t.loadDate, t.unloadDate) > 60) why = `${daysBetween(t.loadDate, t.unloadDate)} days from loading to unloading`;
     if (why) out.push({ t, why });
   }

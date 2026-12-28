@@ -8,6 +8,8 @@
 // trip number (row numbers move when rows are inserted or deleted); the
 // other sheets' entries by their contents. Pure functions.
 
+import { dateIssues } from './analyse.js';
+
 const TRIP_FIELDS = {
   start: 'Trip Start Date', loadDate: 'Loading Date', loadWt: 'Load Weight', unloadDate: 'Unload Date', unloadWt: 'Unload Weight',
   port: 'Loading Port', dest: 'Destination', tare: 'Tare Weight', gross: 'Gross Weight', rate: 'Price/Ton', bhada: 'Trip Bhada',
@@ -76,6 +78,7 @@ export function compareUploads(prev, next) {
   return out;
 }
 
+const oddDates = (d) => dateIssues(d, '9999-12-31').map(({ t, why }) => [`${t.veh}|${t.trip}|${why}`, `${t.veh} ${t.trip} ${why}`]);
 // reasons to stop and look before saving: { level: 'stop' | 'warn', text }
 function risks(prev, next, c) {
   const out = [];
@@ -83,6 +86,10 @@ function risks(prev, next, c) {
   const warn = (text) => out.push({ level: 'warn', text });
   if (c.sheets.length) stop(`${c.sheets.join(', ')} ${c.sheets.length === 1 ? 'is' : 'are'} empty or missing in this file but saved now — the app would lose ${c.sheets.length === 1 ? 'it' : 'them'}.`);
   if (c.latest.from && c.latest.to && c.latest.to < c.latest.from) stop(`This file's newest trip (${c.latest.to}) is older than the saved one's (${c.latest.from}) — an old copy of the workbook?`);
+  // trip dates out of order that aren't in the saved data already: they shift trip IDs and what's charged to them
+  const known = new Set(oddDates(prev).map(([k]) => k));
+  const odd = oddDates(next).filter(([k]) => !known.has(k)).map(([, text]) => text);
+  if (odd.length) stop(`Trip dates that can't be right — correct them in Excel first: ${odd.slice(0, 6).join('; ')}${odd.length > 6 ? `; and ${odd.length - 6} more` : ''}.`);
   const gone = c.trips.removed.length;
   if (gone >= 3) stop(`${gone} saved trips aren't in this file — an old copy, or rows deleted by mistake?`);
   else if (gone) warn(`${gone === 1 ? 'A saved trip is' : `${gone} saved trips are`} not in this file (deleted in Excel?).`);
