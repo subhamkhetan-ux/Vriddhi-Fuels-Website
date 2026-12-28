@@ -13088,6 +13088,27 @@
       },
       "queued_at": "2026-12-28T10:15:36.757144+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "a22bd3bac5607da7",
+      "gmail_msg_id": "1885817371166944678",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "28/12/26",
+      "date_serial": 46384,
+      "amount": 894600.0,
+      "raw_payer": "JAY HANUMAN TRANSPORT",
+      "customer": "Jay Hanuman Transport and Multipurpose Co-Operative Society Ltd",
+      "candidates": [
+        "Jay Hanuman Transport and Multipurpose Co-Operative Society Ltd"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-28T11:00:33.081951+00:00",
+      "status": "matched"
     }
   ]
 }
