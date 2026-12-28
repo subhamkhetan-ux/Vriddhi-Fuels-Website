@@ -186,6 +186,20 @@ test('diesel recon: Excel\'s own rows as they are, the newest rule after them', 
   assert.equal(d.checks.reconTotal, -55);
 });
 
+test('diesel recon read from the Trip Register when there is no Recon Engine sheet', () => {
+  const b = book();
+  const engine = extractFleet(b).recon;
+  delete b.sheets['Recon Engine'];
+  delete b.formulas;
+  const [, head, ...rows] = b.sheets['Trip Register'].rows;
+  b.sheets['Trip Register'].rows = [[], [...head, 'Route Diesel', 'Overload L', 'Underload L', 'Allotted L', 'Issued L', 'Trip Balance'],
+    ...rows.map((r, i) => [...r, ...(i === 0 ? [630, 0, 5, 650, 640, 10] : [null, null, null, null, null, null])])];
+  b.sheets.Lists = { rows: [[], [null, 'Underload below (T gross)', 56]], r0: 1 };
+  const got = extractFleet(b).recon;
+  assert.deepEqual(got.rows, engine.rows);
+  assert.deepEqual([got.fromRow, got.lastRow, got.underloadBelow], [3, 3, 56]);
+});
+
 test('flags dates that look mistyped and lists what needs a look', () => {
   const d = extractFleet(book());
   const odd = dateIssues(d, TODAY);

@@ -106,3 +106,12 @@ workbook. It posts a statement, builds the SSFC Check sheet, then corrects the r
 checks that the flags and the ₹ to claim follow. Run it with `python3 -m pytest
 tests/test_ssfc_macro.py -q`; it's skipped where LibreOffice isn't installed. LibreOffice has no
 conditional formatting in its VBA layer, so the colours are only seen in Excel.
+
+# Daily entry macro
+
+`Daily_Entry.bas` is the module `Daily` in the rebuilt Trip Register workbook, kept here as a
+copy. It goes with that workbook's **Entry** sheet (it reads fixed rows there), so it doesn't work
+in the older workbook. The buttons save trips (loading, unloading, next trip), diesel, DEF,
+driver advances and SSFC payments, add a month to the Ledger, turn old trips' look-ups into plain
+values, and undo the last save. The Entry sheet's own **Check** column decides whether a line is
+right; a save writes every line or none.

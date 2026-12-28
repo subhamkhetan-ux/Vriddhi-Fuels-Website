@@ -106,7 +106,9 @@ it's complete.
   each invoice oldest first — the Ledger sheet's clearance table. *To come in
   account* = invoices with GST − paid in account; *to settle in cash* = GST +
   the cash balance.
-- **Diesel recon**: for every trip the Recon Engine sheet covers, Excel's own
+- **Diesel recon**: for every trip the workbook's recon covers (its Recon Engine
+  sheet, or the Route Diesel … Allotted L columns of the Trip Register in the
+  rebuilt workbook), Excel's own
   figures are used (the underload rule changed from 56 T to 58 T during the
   year and some allowances are typed by hand). Trips after the end of that
   sheet get the newest rule: the route's diesel (Rates) + 5 L a tonne over

@@ -239,6 +239,8 @@ const RECON_COLS = {
   row: ['trrow'], veh: ['vehicle'], base: ['basediesel'], over: ['overload'], under: ['underload'],
   allotted: ['allotted'], issued: ['issued'], balance: ['tripbalance'],
 };
+// In the rebuilt workbook these figures sit in the Trip Register itself, beside each trip.
+const RECON_IN_REGISTER = { base: ['routediesel'], over: ['overloadl'], under: ['underloadl'], allotted: ['allottedl'] };
 function readReconRules(book) {
   const rules = { fromRow: null, underloadFromRow: null, overloadOver: 58, underloadBelow: 58, perTonne: 5, noUnderloadPorts: ['Gangavaram'], rows: {}, lastRow: null };
   const { name, records } = table(book, ['Recon Engine'], ['trrow', 'vehicle'], RECON_COLS);
@@ -249,6 +251,21 @@ function readReconRules(book) {
       rules.lastRow = r.row;
       if (typeof r.allotted !== 'number') continue;                // no gross weight yet
       rules.rows[r.row] = [num(r.base), num(r.over), num(r.under), num(r.allotted)];
+    }
+  }
+  if (!name) {
+    const reg = table(book, ['Trip Register'], ['tripno', 'allottedl'], RECON_IN_REGISTER);
+    for (const r of reg.records) {
+      if (typeof r.allotted !== 'number') continue;                // not loaded, or from before the recon began
+      if (rules.fromRow == null) rules.fromRow = r.row;
+      rules.lastRow = r.row;
+      rules.rows[r.row] = [num(r.base), num(r.over), num(r.under), num(r.allotted)];
+    }
+    // the underload limit is a cell on its Lists sheet: "Underload below (T gross)" | 56
+    const lists = Object.keys(book.sheets || {}).find((n) => key(n) === 'lists');
+    for (const row of lists ? book.sheets[lists].rows : []) {
+      const i = (row || []).findIndex((c) => key(c).startsWith('underloadbelow'));
+      if (i >= 0 && typeof row[i + 1] === 'number') rules.underloadBelow = row[i + 1];
     }
   }
   const f = Object.entries(book.formulas || {}).find(([k]) => /recon\s*engine!J$/i.test(k));
