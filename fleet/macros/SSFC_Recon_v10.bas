@@ -2,7 +2,7 @@ Attribute VB_Name = "SSFCRecon"
 Option Explicit
 
 '==================================================================
-'  SSFC RECONCILIATION ENGINE  v9.1  (MAC SAFE)
+'  SSFC RECONCILIATION ENGINE  v10  (MAC SAFE)
 '  Run SSFC_Menu.   Subs: ReconcileSSFC, RestoreLastRun, OpenMapping
 '
 '  Reads SSFC's monthly account WITHOUT trusting its layout:
@@ -46,6 +46,21 @@ Option Explicit
 '   against the Urea DEF sheet's refills bought from SSFC; LD days
 '   against the register's dates; SSFC Net against the statement.
 '
+'  New in v10:
+'   - a vehicle SSFC left out of the statement altogether is shown (v9 only looked at the
+'     vehicles in the statement)
+'   - SSFC Log: every posted month is remembered, so a trip or a bill charged again in a later
+'     month is caught, and so is a trip that two statements have now left out
+'   - every run is backed up (the last 12, not only the last one); Restore goes back run by run,
+'     and finds each trip by its vehicle and trip no. if rows have moved since
+'   - all or nothing: if anything fails while posting, the register is put back by itself; after
+'     posting, it is read back and compared with the statement
+'   - running a month twice no longer doubles the cash office of a trip registered in another month
+'   - the statement's title is checked against its loading dates before anything is posted
+'   - rows hidden by a filter, moved columns, #REF! cells, amounts typed "1,250/-" or "(500)",
+'     tables repeated on a second sheet and hidden rows / sheets in SSFC's file are all handled
+'   - finds SSFC's file among the open workbooks by itself, or lets you choose it
+'
 '  Needs the SDict class module (already in the workbook since v8).
 '==================================================================
 
@@ -53,6 +68,9 @@ Private Const TR_SHEET As String = "Trip Register"
 Private Const CFG_SHEET As String = "SSFC Config"
 Private Const BAK_SHEET As String = "SSFC Backup"
 Private Const RPT_SHEET As String = "SSFC Check"
+Private Const LOG_SHEET As String = "SSFC Log"
+Private Const KEEP_RUNS As Long = 12      ' backups kept
+Private Const HEADS As String = "AD AE AF AG AH AI AJ AK"   ' the deduction heads' codes, in order
 Private Const TR_HDR_ROWS As Long = 2
 
 ' ---- what is read -----------------------------------------------------------------------
@@ -79,6 +97,7 @@ Private Type STrip
     srcSheet As String
     trRow As Long             ' the Trip Register row it is (0 = none)
     how As String
+    hint As String            ' not found: another vehicle's trip it looks like
 End Type
 Private Type SVeh
     veh As String
@@ -88,6 +107,7 @@ Private Type SVeh
     hasSub As Boolean
     net As Double
     hasNet As Boolean
+    srcSheet As String
 End Type
 Private Type SDed
     veh As String
@@ -95,6 +115,7 @@ Private Type SDed
     kind As String
     col As String             ' AD..AK, AA, or "" (EMI: not posted)
     amount As Double
+    blk As Long               ' the vehicle table it is under (index in v)
 End Type
 Private Type SBill
     veh As String
@@ -138,14 +159,20 @@ Private gFile As String
 ' Trip Register columns (found by their headings in row 2; these are the defaults)
 Private cVeh As Long, cTrip As Long, cLoadDate As Long, cLW As Long, cUnloadDate As Long, cUW As Long
 Private cPort As Long, cDest As Long, cRate As Long, cBhada As Long, cDslL As Long, cDslAmt As Long
-Private cY As Long, cAA As Long, cAD As Long, cAK As Long, cAL As Long, cMonth As Long
+Private cY As Long, cAA As Long, cAL As Long, cMonth As Long
+Private cDed(0 To 7) As Long      ' the eight deduction columns (AD:AK), each found by its own heading
+Private gStep As String           ' what the macro is doing, for an error message
+Private gPosting As Boolean       ' the register is being changed: an error now puts it back
+Private aTR As Variant            ' the Trip Register's values, read once
+Private gRowsTR As Long
+Private Const COLS_TR As Long = 60
 
 '------------------------------------------------------------------
 Sub SSFC_Menu()
     Dim ch As String
-    ch = InputBox("SSFC RECONCILIATION  v9.1" & vbLf & vbLf & _
+    ch = InputBox("SSFC RECONCILIATION  v10" & vbLf & vbLf & _
                   "1 = Check + post a month (open SSFC's file first)" & vbLf & _
-                  "2 = Restore last run (undo)" & vbLf & _
+                  "2 = Undo the last posting (again = the one before it)" & vbLf & _
                   "3 = Edit deduction mapping (optional)" & vbLf & vbLf & _
                   "Enter 1, 2 or 3:", "SSFC Engine")
     Select Case Trim(ch)
@@ -173,21 +200,28 @@ End Sub
 '------------------------------------------------------------------
 Private Function PickSSFCWorkbook() As Workbook
     Dim cands As Collection: Set cands = New Collection
-    Dim wb As Workbook
+    Dim good As Collection: Set good = New Collection
+    Dim wb As Workbook, i As Long, ans As String, msg As String
     For Each wb In Application.Workbooks
-        If Not (wb Is ThisWorkbook) Then
-            If LCase(wb.Name) <> "personal.xlsb" Then cands.Add wb
+        If wb.FullName <> ThisWorkbook.FullName Then
+            If LCase(wb.Name) <> "personal.xlsb" Then
+                cands.Add wb
+                If HasTripTable(wb) Then good.Add wb
+            End If
         End If
     Next wb
-    If cands.Count = 0 Then
-        MsgBox "Open SSFC's statement file in Excel first, then run this again." & vbLf & _
-               "(No other workbook is open.)", vbExclamation, "SSFC file"
-        Exit Function
-    ElseIf cands.Count = 1 Then
-        Set PickSSFCWorkbook = cands.Item(1)
+    ' the only open workbook with SSFC's trip tables is the statement
+    If good.Count = 1 Then Set PickSSFCWorkbook = good.Item(1): Exit Function
+    If good.Count > 1 Then Set cands = good
+    If good.Count = 0 Then
+        msg = IIf(cands.Count = 0, "No other workbook is open.", "None of the other open workbooks has SSFC's trip tables.")
+        If MsgBox(msg & vbLf & vbLf & "Choose SSFC's statement file now?", vbYesNo + vbQuestion, "SSFC file") <> vbYes Then Exit Function
+        Dim path As Variant
+        path = Application.GetOpenFilename()
+        If VarType(path) = vbBoolean Then Exit Function
+        Set PickSSFCWorkbook = Application.Workbooks.Open(CStr(path), 0, True)
         Exit Function
     End If
-    Dim msg As String, i As Long, ans As String
     msg = "Which open workbook is SSFC's statement?" & vbLf & vbLf
     For i = 1 To cands.Count
         msg = msg & i & " = " & cands.Item(i).Name & vbLf
@@ -200,89 +234,90 @@ Private Function PickSSFCWorkbook() As Workbook
     Set PickSSFCWorkbook = cands.Item(i)
 End Function
 
+' does a workbook have a trip table (a heading row with VEHICLE and LOADING / LR near the top of a sheet)?
+Private Function HasTripTable(wb As Workbook) As Boolean
+    Dim ws As Worksheet, a As Variant, r As Long
+    On Error Resume Next
+    For Each ws In wb.Worksheets
+        If ws.Name = TR_SHEET Then Exit Function      ' another copy of this workbook, not a statement
+    Next ws
+    For Each ws In wb.Worksheets
+        a = ws.Range(ws.Cells(1, 1), ws.Cells(20, 40)).Value
+        For r = 1 To 20
+            If IsHeaderRow(a, r, 40) Then HasTripTable = True: Exit Function
+        Next r
+    Next ws
+End Function
+
 '==================================================================
 Sub ReconcileSSFC()
     Dim wsTR As Worksheet, wbS As Workbook
-    Dim calcSave As XlCalculation
-    Dim vRow As Variant, cc As Long
-    calcSave = Application.Calculation
+    Dim calcSave As XlCalculation, evSave As Boolean
+    calcSave = Application.Calculation: evSave = Application.EnableEvents
+    gPosting = False: gStep = "starting"
     On Error GoTo Fail
 
-    On Error Resume Next
-    Set wsTR = ThisWorkbook.Worksheets(TR_SHEET)
-    On Error GoTo Fail
+    Set wsTR = FindSheet(TR_SHEET)
     If wsTR Is Nothing Then MsgBox "Sheet '" & TR_SHEET & "' not found.", vbExclamation: Exit Sub
     EnsureConfig
-    FindRegisterColumns wsTR
+    Dim missing As String: missing = FindRegisterColumns(wsTR)
+    If missing <> "" Then
+        MsgBox "These headings are not in row " & TR_HDR_ROWS & " of the Trip Register:" & vbLf & vbLf & missing & vbLf & vbLf & _
+               "Nothing was read or posted - posting without them could write into the wrong column. Put the headings back and run again.", vbExclamation, "SSFC v10"
+        Exit Sub
+    End If
 
+    gStep = "choosing SSFC's file"
     Set wbS = PickSSFCWorkbook()
     If wbS Is Nothing Then Exit Sub
     gFile = wbS.Name
 
     Application.ScreenUpdating = False
+    Application.EnableEvents = False
     Application.Calculation = xlCalculationManual
     Application.StatusBar = "Reading SSFC's statement..."
 
     ' ---- 1. read every sheet ----
-    nT = 0: nV = 0: nD = 0: nB = 0: nL = 0: nF = 0: gTitle = "": gMonth = 0
-    ReDim T(1 To 64): ReDim V(1 To 16): ReDim D(1 To 64): ReDim B(1 To 64): ReDim L(1 To 16): ReDim F(1 To 64)
-    Dim ws As Worksheet, mains As String, expSheets As String
+    StartReading
+    Dim ws As Worksheet, mains As String
     For Each ws In wbS.Worksheets
+        gStep = "reading SSFC's sheet '" & ws.Name & "'"
         If IsLdSheet(ws) Then
             ReadLd ws
         ElseIf ReadTrips(ws) Then
             mains = mains & ws.Name & ", "
         End If
+        If ws.Visible <> xlSheetVisible Then AddFind "CHECK", "file", "", 0, "SSFC's file has a hidden sheet, '" & ws.Name & "' - it was read too; look at what it is"
     Next ws
     If nT = 0 And nV = 0 Then
         MsgBox "No vehicle-wise trip table found in " & gFile & "." & vbLf & _
                "(Looked for a heading row with VEHICLE and LOADING / LR NO on every sheet.)", vbExclamation
         GoTo Cleanup
     End If
+    DropRepeatedTables
     For Each ws In wbS.Worksheets
-        If InStr(", " & mains, ", " & ws.Name & ",") = 0 And Not IsLdSheet(ws) Then
-            If ReadBills(ws) Then expSheets = expSheets & ws.Name & ", "
+        If InStr(", " & mains, ", " & ws.Name & ",") = 0 Then
+            If Not IsLdSheet(ws) Then
+                gStep = "reading the bills on SSFC's sheet '" & ws.Name & "'"
+                ReadBills ws
+            End If
         End If
     Next ws
-    Set wbS = Nothing                     ' the user opened it: not closed
+    Set wbS = Nothing                     ' left open
 
-    ' ---- 2. the month: the title, else the file name, else the loading dates ----
-    gMonth = MonthOfText(gTitle)
-    If gMonth = 0 Then gMonth = MonthOfText(gFile)
-    If gMonth = 0 Then gMonth = DominantMonth()
-    If gMonth = 0 Then
-        Dim mStr As String, p() As String
-        mStr = InputBox("Couldn't tell the statement's month. Enter it as MM/YYYY:", "SSFC - Month")
-        If Trim(mStr) = "" Then GoTo Cleanup
-        p = Split(mStr, "/")
-        If UBound(p) < 1 Then MsgBox "Use MM/YYYY.", vbExclamation: GoTo Cleanup
-        gMonth = DateSerial(CInt(p(1)), CInt(p(0)), 1)
-    End If
+    ' ---- 2. the month ----
+    gStep = "finding the statement's month"
+    Application.ScreenUpdating = True
+    If Not SettleMonth() Then GoTo Cleanup
+    Application.ScreenUpdating = False
     ResolveDates
 
-    ' ---- 3. deductions: your Config keywords first, then the built-in reading ----
-    Dim gMap As Collection: Set gMap = LoadMap()
-    Dim i As Long, lt As String
-    For i = 1 To nD
-        lt = ResolveLabel(UCase(D(i).label), gMap)
-        If lt = "" Then lt = ColOfKind(D(i).kind)
-        If lt = "SKIP" Then lt = ""
-        If D(i).kind = "emi" Then lt = ""
-        D(i).col = lt
-    Next i
-
-    ' ---- 4. the Trip Register's rows for the month, and the match ----
-    Dim lastRowTR As Long: lastRowTR = wsTR.Cells(wsTR.Rows.Count, cVeh).End(xlUp).Row
-    MatchTrips wsTR, lastRowTR
-
-    Dim monthRows As Collection: Set monthRows = New Collection
-    Dim r As Long, vs As String
-    For r = TR_HDR_ROWS + 1 To lastRowTR
-        If MonthOfCell(wsTR.Cells(r, cMonth).Value, wsTR.Cells(r, cLoadDate).Value) = gMonth Then
-            vs = NormVeh(wsTR.Cells(r, cVeh).Value)
-            If vs <> "" And VehIndex(vs) > 0 Then monthRows.Add r
-        End If
-    Next r
+    ' ---- 3. where each deduction goes; the register's rows for the month; the match ----
+    gStep = "matching the trips"
+    MapDeductions
+    LoadRegister wsTR
+    MatchTrips
+    Dim monthRows As Collection: Set monthRows = MonthRowsOf(True)
     If monthRows.Count = 0 Then
         Application.ScreenUpdating = True
         MsgBox "The statement is for " & Format(gMonth, "mmm yyyy") & ", but the Trip Register has no trips that month" & vbLf & _
@@ -290,51 +325,56 @@ Sub ReconcileSSFC()
         GoTo Cleanup
     End If
 
-    ' ---- 5. confirm ----
+    ' ---- 4. confirm ----
     Application.StatusBar = False
     Application.ScreenUpdating = True
-    Dim matched As Long, posted As Boolean
+    Dim i As Long, vRow As Variant, matched As Long, posted As Boolean, outV As String
     For i = 1 To nT
-        If T(i).trRow > 0 Then matched = matched + 1
+        If t(i).trRow > 0 Then matched = matched + 1
     Next i
     For Each vRow In monthRows
-        If NZ(wsTR.Cells(vRow, cY)) <> 0 Then posted = True: Exit For
+        If Num(aTR(vRow, cY)) <> 0 Then posted = True: Exit For
     Next vRow
+    outV = VehiclesLeftOut()
     Dim ans As VbMsgBoxResult
     ans = MsgBox("SSFC statement: " & Format(gMonth, "mmmm yyyy") & "   (" & gFile & ")" & vbLf & _
-                 "Vehicles: " & nV & "   SSFC trips: " & nT & "   found in your register: " & matched & vbLf & _
+                 "Vehicles: " & VehCount() & "   SSFC trips: " & nT & "   found in your register: " & matched & vbLf & _
                  "Deduction lines: " & nD & "   Bills: " & nB & "   LD lines: " & nL & vbLf & _
+                 IIf(outV <> "", vbLf & "NOT IN THE STATEMENT AT ALL, though they ran trips: " & outV & vbLf, "") & _
                  IIf(posted, vbLf & "This month already has values posted - they will be replaced (a backup is saved first)." & vbLf, "") & vbLf & _
                  "YES = post Cash Office + deductions into the Trip Register, then check" & vbLf & _
                  "NO  = only check (the Trip Register is not changed)" & vbLf & _
-                 "CANCEL = stop", vbYesNoCancel + vbQuestion, "SSFC v9.1")
+                 "CANCEL = stop", vbYesNoCancel + vbQuestion, "SSFC v10")
     If ans = vbCancel Then GoTo Cleanup
+    If ans = vbYes And wsTR.ProtectContents Then
+        MsgBox "The Trip Register sheet is protected. Unprotect it (Review > Unprotect Sheet) and run again.", vbExclamation, "SSFC v10"
+        GoTo Cleanup
+    End If
     Application.ScreenUpdating = False
 
-    ' ---- 6. post ----
+    ' ---- 5. post (all of it, or none) ----
+    Dim proof As String
     If ans = vbYes Then
-        BackupRows wsTR, monthRows
-        For Each vRow In monthRows
-            wsTR.Cells(vRow, cY).ClearContents
-            wsTR.Cells(vRow, cAA).ClearContents
-            For cc = cAD To cAK
-                wsTR.Cells(vRow, cc).ClearContents
-            Next cc
-        Next vRow
-        For i = 1 To nT
-            If T(i).trRow > 0 Then wsTR.Cells(T(i).trRow, cY).Value = NZ(wsTR.Cells(T(i).trRow, cY)) + T(i).cashOffice
-        Next i
-        PostDeductions wsTR, monthRows
-        Application.Calculation = xlCalculationAutomatic
+        Application.StatusBar = "Posting..."
+        gStep = "posting into the Trip Register"
+        proof = PostStatement(wsTR, monthRows)
         Application.Calculate
+        LoadRegister wsTR
     End If
 
-    ' ---- 7. check, and the report ----
+    ' ---- 6. check, and the report ----
     Application.StatusBar = "Checking..."
-    RunChecks wsTR, lastRowTR, monthRows, (ans = vbYes)
-    BuildCheckSheet wsTR, monthRows, (ans = vbYes)
+    gStep = "checking the statement"
+    RunChecks
+    gStep = "building the " & RPT_SHEET & " sheet"
+    BuildCheckSheet (ans = vbYes)
+    If ans = vbYes Then
+        gStep = "writing the " & LOG_SHEET & " sheet"
+        WriteLog
+    End If
 
     Application.StatusBar = False
+    Application.EnableEvents = evSave
     Application.ScreenUpdating = True
     Application.Calculation = calcSave
     ' the totals, from the (live) sheet
@@ -344,23 +384,181 @@ Sub ReconcileSSFC()
     claim = Num(wsC.Range("A5").Value)
     nCheck = Num(wsC.Range("B5").Value) + Num(wsC.Range("C5").Value) + Num(wsC.Range("D5").Value) + Num(wsC.Range("E5").Value) + Num(wsC.Range("F5").Value)
     wsC.Activate
-    MsgBox "Done - " & Format(gMonth, "mmmm yyyy") & IIf(ans = vbYes, " posted and checked.", " checked (nothing posted).") & vbLf & vbLf & _
+    MsgBox "Done - " & Format(gMonth, "mmmm yyyy") & IIf(ans = vbYes, " posted and checked.", " checked (nothing posted).") & vbLf & _
+           IIf(proof <> "", vbLf & proof & vbLf, "") & vbLf & _
            "To claim from SSFC: Rs " & Format(claim, "#,##0") & vbLf & _
            "To check / ask for proof: " & nCheck & vbLf & vbLf & _
            "The '" & RPT_SHEET & "' sheet is live: correct the Trip Register, HSD Data or Urea DEF" & vbLf & _
-           "and its flags and totals update. Run this again only after adding or deleting trips.", vbInformation, "SSFC v9.1"
+           "and its flags and totals update. Run this again only after adding or deleting trips.", vbInformation, "SSFC v10"
     Exit Sub
 
 Cleanup:
     On Error Resume Next
     Application.StatusBar = False
+    Application.EnableEvents = evSave
     Application.ScreenUpdating = True
     Application.Calculation = calcSave
     Exit Sub
 Fail:
-    MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "SSFC Reconciliation"
+    Dim eNo As Long, eText As String, back As String
+    eNo = Err.Number: eText = Err.Description
+    If gPosting Then
+        gPosting = False
+        back = vbLf & vbLf & IIf(TryPutBack(wsTR) >= 0, "The Trip Register was put back as it was before this run.", _
+                                 "The Trip Register may be half posted: run SSFC_Menu, 2 = Restore.")
+    End If
+    MsgBox "Stopped while " & gStep & "." & vbLf & "Error " & eNo & ": " & eText & back, vbCritical, "SSFC Reconciliation"
     Resume Cleanup
 End Sub
+
+' the last run put back after an error; -1 when that failed too
+Private Function TryPutBack(wsTR As Worksheet) As Long
+    On Error GoTo No
+    TryPutBack = PutBack(wsTR, LastRunNo())
+    Exit Function
+No:
+    TryPutBack = -1
+End Function
+
+' nothing read yet
+Private Sub StartReading()
+    nT = 0: nV = 0: nD = 0: nB = 0: nL = 0: nF = 0: gTitle = "": gMonth = 0
+    ReDim t(1 To 64): ReDim v(1 To 16): ReDim d(1 To 64): ReDim b(1 To 64): ReDim L(1 To 16): ReDim F(1 To 64)
+End Sub
+
+' the statement's month: the title, else the file name, else the loading dates - and when the title
+' (or file name) disagrees with most of the loading dates, you are asked: a title left over from
+' last month would post into the wrong month
+Private Function SettleMonth() As Boolean
+    Dim byDates As Date, mStr As String, p() As String, ans As VbMsgBoxResult
+    gMonth = MonthOfText(gTitle)
+    If gMonth = 0 Then gMonth = MonthOfText(gFile)
+    byDates = DominantMonth()
+    If gMonth = 0 Then gMonth = byDates
+    ' (day and month are often swapped in SSFC's dates: a date counts for the title's month if it fits either way round)
+    Dim i As Long, inTitle As Long, x As Date
+    For i = 1 To nT
+        x = DateNear(t(i).rawLoad, gMonth)
+        If x > 0 Then
+            If MonthsApart(x, gMonth) = 0 Then inTitle = inTitle + 1
+        End If
+    Next i
+    If gMonth > 0 And byDates > 0 And byDates <> gMonth And inTitle < nT * 0.3 Then
+        ans = MsgBox("The statement says " & Format(gMonth, "mmmm yyyy") & ", but most of its trips were loaded in " & Format(byDates, "mmmm yyyy") & "." & vbLf & vbLf & _
+                     "YES = it is " & Format(byDates, "mmmm yyyy") & " (the loading dates)" & vbLf & _
+                     "NO  = it is " & Format(gMonth, "mmmm yyyy") & " (the title)" & vbLf & "CANCEL = stop", vbYesNoCancel + vbExclamation, "SSFC - Month")
+        If ans = vbCancel Then Exit Function
+        If ans = vbYes Then gMonth = byDates
+    End If
+    If gMonth = 0 Then
+        mStr = InputBox("Couldn't tell the statement's month. Enter it as MM/YYYY:", "SSFC - Month")
+        If Trim(mStr) = "" Then Exit Function
+        p = Split(mStr, "/")
+        If UBound(p) <> 1 Then MsgBox "Use MM/YYYY.", vbExclamation: Exit Function
+        If Not IsNumeric(p(0)) Or Not IsNumeric(p(1)) Then MsgBox "Use MM/YYYY.", vbExclamation: Exit Function
+        gMonth = ValidDate(CLng(p(1)), CLng(p(0)), 1)
+        If gMonth = 0 Then MsgBox "Use MM/YYYY.", vbExclamation: Exit Function
+    End If
+    SettleMonth = True
+End Function
+
+' a vehicle's table that is on two sheets (or twice on one) is read once
+Private Sub DropRepeatedTables()
+    Dim i As Long, j As Long, k As Long, n As Long, same As Boolean, gone() As Boolean
+    If nV < 2 Then Exit Sub
+    ReDim gone(1 To nV)
+    For i = 2 To nV
+        For j = 1 To i - 1
+            If Not gone(i) And Not gone(j) And v(i).veh = v(j).veh And v(i).nT = v(j).nT And v(i).nT > 0 Then
+                same = True
+                For k = 0 To v(i).nT - 1
+                    If Abs(t(v(i).t0 + k).loadWt - t(v(j).t0 + k).loadWt) > 0.001 Or t(v(i).t0 + k).lr <> t(v(j).t0 + k).lr _
+                       Or Abs(t(v(i).t0 + k).total - t(v(j).t0 + k).total) > 0.01 Then same = False
+                Next k
+                If same Then
+                    gone(i) = True
+                    AddFind "CHECK", "file", v(i).veh, 0, Short(v(i).veh) & "'s table is in the file twice (" & v(j).srcSheet & IIf(v(i).srcSheet <> v(j).srcSheet, " and " & v(i).srcSheet, "") & ") - counted once"
+                End If
+            End If
+        Next j
+    Next i
+    Dim newOf() As Long, m As Long, x As Long: ReDim newOf(1 To nV)
+    For i = 1 To nV
+        If Not gone(i) Then
+            m = m + 1: newOf(i) = m
+            k = v(i).t0
+            v(m) = v(i): v(m).t0 = n + 1
+            For j = 0 To v(m).nT - 1
+                n = n + 1: t(n) = t(k + j)
+            Next j
+        End If
+    Next i
+    For i = 1 To nD
+        If newOf(d(i).blk) > 0 Then x = x + 1: d(x) = d(i): d(x).blk = newOf(d(i).blk)
+    Next i
+    nV = m: nT = n: nD = x
+End Sub
+
+' each deduction's column: your Config keywords first, then the built-in reading
+Private Sub MapDeductions()
+    Dim gMap As Collection: Set gMap = LoadMap()
+    Dim i As Long, lt As String
+    For i = 1 To nD
+        lt = ResolveLabel(UCase(d(i).label), gMap)
+        If lt = "" Then lt = ColOfKind(d(i).kind)
+        If lt = "SKIP" Then lt = ""
+        If d(i).kind = "emi" Then lt = ""
+        d(i).col = lt
+    Next i
+End Sub
+
+' the Trip Register's values, read once (also the rows a filter hides)
+Private Sub LoadRegister(wsTR As Worksheet)
+    Dim last As Long
+    last = wsTR.UsedRange.Row + wsTR.UsedRange.Rows.Count - 1
+    If last < TR_HDR_ROWS + 2 Then last = TR_HDR_ROWS + 2
+    aTR = wsTR.Range(wsTR.Cells(1, 1), wsTR.Cells(last, COLS_TR)).Value
+    gRowsTR = 0
+    Dim r As Long
+    For r = last To TR_HDR_ROWS + 1 Step -1
+        If NormVeh(aTR(r, cVeh)) <> "" Then gRowsTR = r: Exit For
+    Next r
+End Sub
+
+' the register's rows of the statement month: all of them, or only the statement's vehicles
+Private Function MonthRowsOf(ByVal onlyStatement As Boolean) As Collection
+    Dim found2 As Collection
+    Dim r As Long, vs As String
+    Set found2 = New Collection
+    For r = TR_HDR_ROWS + 1 To gRowsTR
+        If MonthOfCell(aTR(r, cMonth), aTR(r, cLoadDate)) = gMonth Then
+            vs = NormVeh(aTR(r, cVeh))
+            If vs <> "" Then
+                If Not onlyStatement Then
+                    found2.Add r
+                ElseIf VehIndex(vs) > 0 Then
+                    found2.Add r
+                End If
+            End If
+        End If
+    Next r
+    Set MonthRowsOf = found2
+End Function
+
+' vehicles with a loaded trip this month that the statement doesn't have at all: "2010 (3 trips), ..."
+Private Function VehiclesLeftOut() As String
+    Dim names2 As String
+    Dim c As SDict: Set c = New SDict
+    Dim rw As Variant, vs As String, k As Variant
+    For Each rw In MonthRowsOf(False)
+        vs = NormVeh(aTR(rw, cVeh))
+        If VehIndex(vs) = 0 And Num(aTR(rw, cLW)) > 0 Then c.SetItem vs, NZd(c.Item(vs)) + 1
+    Next rw
+    For Each k In c.keys
+        names2 = names2 & IIf(names2 = "", "", ", ") & Short(CStr(k)) & " (" & c.Item(k) & IIf(c.Item(k) = 1, " trip)", " trips)")
+    Next k
+    VehiclesLeftOut = names2
+End Function
 
 '==================================================================
 '  READING THE STATEMENT
@@ -377,7 +575,15 @@ Private Function SheetValues(ws As Worksheet, ByRef nR As Long, ByRef nC As Long
         one(1, 1) = ws.Range("A1").Value
         SheetValues = one
     Else
-        SheetValues = ws.Range(ws.Cells(1, 1), ws.Cells(nR, nC)).Value
+        Dim a As Variant, r As Long, c As Long
+        a = ws.Range(ws.Cells(1, 1), ws.Cells(nR, nC)).Value
+        ' a cell showing #REF! / #VALUE! is read as empty, not a crash
+        For r = 1 To nR
+            For c = 1 To nC
+                If IsError(a(r, c)) Then a(r, c) = Empty
+            Next c
+        Next r
+        SheetValues = a
     End If
 End Function
 
@@ -387,7 +593,7 @@ Private Function IsLdSheet(ws As Worksheet) As Boolean
     Dim r As Long, c As Long, s As String
     For r = 1 To 4
         For c = 1 To 30
-            s = UCase(CStr(ws.Cells(r, c).Value))
+            s = Up(ws.Cells(r, c).Value)
             If InStr(s, "LD AMOUNT") > 0 Or InStr(s, "L D AMOUNT") > 0 Then IsLdSheet = True: Exit Function
         Next c
     Next r
@@ -411,6 +617,7 @@ Private Function ReadTrips(ws As Worksheet) As Boolean
     Dim a As Variant, nR As Long, nC As Long
     a = SheetValues(ws, nR, nC)
     If nR < 3 Then Exit Function
+    Dim hidT As Long, hidD As String
     Dim r As Long, c As Long, k As Long
     Dim gQty(1 To 6) As Long, gRate(1 To 6) As Long, gAmt(1 To 6) As Long, gCash(1 To 6) As Long, nG As Long
     Dim dates(1 To 40) As Long, nDates As Long
@@ -529,15 +736,16 @@ Private Function ReadTrips(ws As Worksheet) As Boolean
                 End If
                 With T(nT)
                     .veh = vv: .loadWt = wt: .srcRow = r: .srcSheet = ws.Name
+                    If ws.Rows(r).Hidden Then hidT = hidT + 1
                     If colLr > 0 Then .lr = Trim(CStr(a(r, colLr))) Else .lr = ""
                     If colLD > 0 Then .rawLoad = a(r, colLD) Else .rawLoad = Empty
                     If colUD > 0 Then .rawUnload = a(r, colUD) Else .rawUnload = Empty
                     If colUW > 0 Then
-                        If IsNumeric(a(r, colUW)) And Not IsEmpty(a(r, colUW)) Then .unloadWt = Num(a(r, colUW)): .hasUnload = (.unloadWt > 0)
+                        If IsNum(a(r, colUW)) Then .unloadWt = Num(a(r, colUW)): .hasUnload = (.unloadWt > 0)
                     End If
                     If colRate > 0 Then .rate = Num(a(r, colRate))
                     If colTotal > 0 Then
-                        If IsNumeric(a(r, colTotal)) And Not IsEmpty(a(r, colTotal)) Then .total = Num(a(r, colTotal)): .hasTotal = True
+                        If IsNum(a(r, colTotal)) Then .total = Num(a(r, colTotal)): .hasTotal = True
                     End If
                     If colCO > 0 Then .cashOffice = Num(a(r, colCO))
                     Dim g As Long, q As Double, pr As Double, am As Double, cs As Double
@@ -565,11 +773,11 @@ Private Function ReadTrips(ws As Worksheet) As Boolean
             ReDim Preserve V(1 To nV * 2)
         End If
         V(nV).veh = vehOfBlock: V(nV).t0 = firstT: V(nV).nT = nT - firstT + 1
-        V(nV).hasSub = False: V(nV).hasNet = False
+        v(nV).hasSub = False: v(nV).hasNet = False: v(nV).srcSheet = ws.Name
         ' the subtotal row: a number in TOTAL just under the trips, with no words on the row
         For r = lastTrip + 1 To IIf(lastTrip + 2 < lastR, lastTrip + 2, lastR)
             If colTotal > 0 Then
-                If IsNumeric(a(r, colTotal)) And Not IsEmpty(a(r, colTotal)) And Not RowHasWords(a, r, nC) Then
+                If IsNum(a(r, colTotal)) And Not RowHasWords(a, r, nC) Then
                     V(nV).subtotal = Num(a(r, colTotal)): V(nV).hasSub = True: Exit For
                 End If
             End If
@@ -585,15 +793,12 @@ Private Function ReadTrips(ws As Worksheet) As Boolean
                         If kind <> "" And kind <> "total" Then
                             found = False
                             If colTotal > c Then
-                                If IsNumeric(a(r, colTotal)) And Not IsEmpty(a(r, colTotal)) Then amt = Num(a(r, colTotal)): found = True
+                                If IsNum(a(r, colTotal)) Then amt = Num(a(r, colTotal)): found = True
                             End If
                             If Not found Then
                                 Dim c2 As Long
                                 For c2 = c + 1 To nC
-                                    If IsNumeric(a(r, c2)) And Not IsEmpty(a(r, c2)) And VarType(a(r, c2)) <> vbString Then amt = Num(a(r, c2)): found = True: Exit For
-                                    If VarType(a(r, c2)) = vbString Then
-                                        If IsNumeric(Replace(a(r, c2), ",", "")) Then amt = CDbl(Replace(a(r, c2), ",", "")): found = True: Exit For
-                                    End If
+                                    If IsNum(a(r, c2)) Then amt = Num(a(r, c2)): found = True: Exit For
                                 Next c2
                             End If
                             If found Then
@@ -604,7 +809,8 @@ Private Function ReadTrips(ws As Worksheet) As Boolean
                                     If nD > UBound(D) Then
                                         ReDim Preserve D(1 To nD * 2)
                                     End If
-                                    D(nD).veh = vehOfBlock: D(nD).label = lab: D(nD).kind = kind: D(nD).amount = Round(amt, 2)
+                                    D(nD).veh = vehOfBlock: D(nD).label = lab: d(nD).kind = kind: d(nD).amount = Round(amt, 2): d(nD).blk = nV
+                                    If ws.Rows(r).Hidden Then hidD = hidD & IIf(hidD = "", "", ", ") & Short(vehOfBlock) & " " & lab & " " & Rs(amt)
                                 End If
                                 Exit For
                             End If
@@ -615,6 +821,8 @@ Private Function ReadTrips(ws As Worksheet) As Boolean
         Next r
 NextBlock:
     Next k
+    If hidT > 0 Then AddFind "CHECK", "file", "", 0, hidT & " trip row(s) are hidden on SSFC's sheet '" & ws.Name & "' - they were read; unhide them and look"
+    If hidD <> "" Then AddFind "CHECK", "file", "", 0, "Deductions on hidden rows of SSFC's sheet '" & ws.Name & "': " & hidD & " - they were read; ask why they are hidden"
 End Function
 
 ' the expense (bill) sheet: True when it had bills
@@ -652,7 +860,7 @@ Private Function ReadBills(ws As Worksheet) As Boolean
                         If Num(v) > 0 Then sSum(c) = sSum(c) + Num(v)
                         If Num(v) = Int(Num(v)) Then sInt(c) = sInt(c) + 1
                     ElseIf VarType(v) = vbString Then
-                        If IsNumeric(Replace(CStr(v), ",", "")) Then sNum(c) = sNum(c) + 1: sSum(c) = sSum(c) + Abs(CDbl(Replace(CStr(v), ",", "")))
+                        If IsNum(v) Then sNum(c) = sNum(c) + 1: sSum(c) = sSum(c) + Abs(Num(v))
                     End If
                     If LooksDate(v) Then sDate(c) = sDate(c) + 1
                 End If
@@ -735,13 +943,13 @@ Private Function ReadBills(ws As Worksheet) As Boolean
                 Next c
             End If
             Dim amtV As Variant: amtV = a(r, colAmt)
-            If vv <> "" And IsNumeric(Replace(CStr(amtV), ",", "")) And CStr(amtV) <> "" Then
+            If vv <> "" And IsNum(amtV) Then
                 nB = nB + 1
                 If nB > UBound(B) Then
                     ReDim Preserve B(1 To nB * 2)
                 End If
                 With B(nB)
-                    .veh = vv: .amount = Round(CDbl(Replace(CStr(amtV), ",", "")), 2): .srcSheet = ws.Name: .srcRow = r
+                    .veh = vv: .amount = Round(Num(amtV), 2): .srcSheet = ws.Name: .srcRow = r
                     If colDesc > 0 Then .desc = Squeeze(CStr(a(r, colDesc))) Else .desc = ""
                     If colCat > 0 Then .cat = Squeeze(CStr(a(r, colCat))) Else .cat = ""
                     If hBill > 0 Then .billNo = Trim(CStr(a(r, hBill))) Else .billNo = ""
@@ -813,111 +1021,233 @@ End Sub
 '==================================================================
 '  MATCHING AND POSTING
 '==================================================================
-Private Sub FindRegisterColumns(wsTR As Worksheet)
-    ' the defaults (Trip Register as it is), then each found by its row-2 heading
-    cVeh = 3: cTrip = 2: cLoadDate = 5: cLW = 6: cUnloadDate = 7: cUW = 8: cPort = 10: cDest = 11
-    cRate = 14: cBhada = 15: cDslL = 16: cDslAmt = 17: cY = 25: cAA = 27: cAD = 30: cAK = 37: cAL = 38: cMonth = 43
-    Dim c As Long, k As String
-    For c = 1 To 60
-        k = KeyOf(wsTR.Cells(TR_HDR_ROWS, c).Value)
-        Select Case k
-            Case "vehicleno": cVeh = c
-            Case "tripno": cTrip = c
-            Case "loadingdate": cLoadDate = c
-            Case "loadweight": cLW = c
-            Case "unloaddate": cUnloadDate = c
-            Case "unloadweight": cUW = c
-            Case "loadingport": cPort = c
-            Case "destination": cDest = c
-            Case "priceton": cRate = c
-            Case "tripbhada": cBhada = c
-            Case "ssfcdieselltr": cDslL = c
-            Case "ssfcdieselamount": cDslAmt = c
-            Case "driverssfcpayment": cY = c
-            Case "ssfcmisc": cAA = c
-            Case "fastag": cAD = c
-            Case "documentexpense": cAK = c
-            Case "ssfcnetamount": cAL = c
-            Case "month": cMonth = c
-        End Select
+' the Trip Register's columns, each by its heading in row 2; "" when all are there, else the missing ones
+Private Function FindRegisterColumns(wsTR As Worksheet) As String
+    Dim miss As String
+    Dim c As Long, k As Long, key As String, names As Variant, at() As Long, one As Variant
+    names = Array("vehicleno|vehicle", "tripno", "loadingdate", "loadweight", "unloaddate", "unloadweight", "loadingport", "destination", _
+                  "priceton", "tripbhada", "ssfcdieselltr", "ssfcdieselamount", "driverssfcpayment", "ssfcmisc", "ssfcnetamount", "month", _
+                  "fastag", "maintainance|maintenance", "tyre", "lessoverunload|overunload", "rtoentry", "rtochallan", "shortage", "documentexpense")
+    ReDim at(0 To UBound(names))
+    For c = 1 To COLS_TR
+        key = KeyOf(wsTR.Cells(TR_HDR_ROWS, c).Value)
+        If key <> "" Then
+            For k = 0 To UBound(names)
+                If at(k) = 0 And InStr("|" & names(k) & "|", "|" & key & "|") > 0 Then at(k) = c: Exit For
+            Next k
+        End If
     Next c
-End Sub
+    For k = 0 To UBound(names)
+        If at(k) = 0 Then
+            one = Split(names(k), "|")
+            miss = miss & IIf(miss = "", "", ", ") & one(0)
+        End If
+    Next k
+    cVeh = at(0): cTrip = at(1): cLoadDate = at(2): cLW = at(3): cUnloadDate = at(4): cUW = at(5): cPort = at(6): cDest = at(7)
+    cRate = at(8): cBhada = at(9): cDslL = at(10): cDslAmt = at(11): cY = at(12): cAA = at(13): cAL = at(14): cMonth = at(15)
+    For k = 0 To 7
+        cDed(k) = at(16 + k)
+    Next k
+    FindRegisterColumns = miss
+End Function
 
-' each SSFC trip -> the register row: the same weight within a week; else the nearest date
-' within 3 days (weight within 1 T); else the same weight, any date
-Private Sub MatchTrips(wsTR As Worksheet, lastRowTR As Long)
-    Dim used As SDict: Set used = New SDict
-    Dim i As Long, r As Long, best As Long, bestGap As Double, gap As Double, w As Double, pass As Long
-    If lastRowTR <= TR_HDR_ROWS + 1 Then Exit Sub
-    ' the register's vehicle, weight and loading date, read once
-    Dim n As Long: n = lastRowTR - TR_HDR_ROWS
-    Dim rv() As String, rw() As Double, rd() As Date: ReDim rv(1 To n): ReDim rw(1 To n): ReDim rd(1 To n)
-    Dim av As Variant, aw As Variant, ad As Variant
-    av = wsTR.Range(wsTR.Cells(TR_HDR_ROWS + 1, cVeh), wsTR.Cells(lastRowTR, cVeh)).Value
-    aw = wsTR.Range(wsTR.Cells(TR_HDR_ROWS + 1, cLW), wsTR.Cells(lastRowTR, cLW)).Value
-    ad = wsTR.Range(wsTR.Cells(TR_HDR_ROWS + 1, cLoadDate), wsTR.Cells(lastRowTR, cLoadDate)).Value
-    For r = 1 To n
-        rv(r) = NormVeh(av(r, 1)): rw(r) = Num(aw(r, 1)): rd(r) = CDateOr0(ad(r, 1))
-    Next r
+' each SSFC trip -> the register row. First every trip with the same weight within a week; then, of
+' those left, the nearest date within 3 days (weight within 1 T); then the same weight within 45 days.
+' (One pass at a time over all trips, so a near miss can't take the row another trip matches exactly.)
+Private Sub MatchTrips()
+    Dim i As Long, r As Long, best As Long, bestGap As Double, gap As Double, dw As Double, pass As Long, n As Long
+    n = gRowsTR
     For i = 1 To nT
-        T(i).trRow = 0: T(i).how = ""
-        For pass = 1 To 3
-            best = 0: bestGap = 1E+30
-            For r = 1 To n
-                If rv(r) = T(i).veh And rw(r) > 0 Then
-                    If Not used.Exists(r) Then
-                        w = rw(r)
-                        If rd(r) = 0 Or T(i).loadDate = 0 Then gap = 99 Else gap = Abs(rd(r) - T(i).loadDate)
-                        Select Case pass
-                            Case 1
-                                If Abs(w - T(i).loadWt) < 0.011 And gap <= 7 Then
-                                    If gap < bestGap Then bestGap = gap: best = r
-                                End If
-                            Case 2
-                                If gap <= 3 And Abs(w - T(i).loadWt) <= 1 Then
-                                    If gap + Abs(w - T(i).loadWt) / 100 < bestGap Then bestGap = gap + Abs(w - T(i).loadWt) / 100: best = r
-                                End If
-                            Case 3
-                                If Abs(w - T(i).loadWt) < 0.011 Then
-                                    If gap < bestGap Then bestGap = gap: best = r
-                                End If
-                        End Select
+        t(i).trRow = 0: t(i).how = "": t(i).hint = ""
+    Next i
+    If n <= TR_HDR_ROWS Then Exit Sub
+    Dim rv() As String, rw() As Double, rd() As Date, used() As Boolean
+    ReDim rv(1 To n): ReDim rw(1 To n): ReDim rd(1 To n): ReDim used(1 To n)
+    For r = TR_HDR_ROWS + 1 To n
+        rv(r) = NormVeh(aTR(r, cVeh)): rw(r) = Num(aTR(r, cLW)): rd(r) = CDateOr0(aTR(r, cLoadDate))
+    Next r
+    For pass = 1 To 3
+        For i = 1 To nT
+            If t(i).trRow = 0 Then
+                best = 0: bestGap = 1E+30
+                For r = TR_HDR_ROWS + 1 To n
+                    If rw(r) > 0 And Not used(r) Then
+                        If rv(r) = t(i).veh Then
+                            dw = Abs(rw(r) - t(i).loadWt)
+                            If rd(r) = 0 Or t(i).loadDate = 0 Then gap = 45 Else gap = Abs(rd(r) - t(i).loadDate)
+                            Select Case pass
+                                Case 1
+                                    If dw < 0.011 And gap <= 7 And gap < bestGap Then bestGap = gap: best = r
+                                Case 2
+                                    If gap <= 3 And dw <= 1 And gap + dw / 100 < bestGap Then bestGap = gap + dw / 100: best = r
+                                Case 3
+                                    If dw < 0.011 And gap <= 45 And gap < bestGap Then bestGap = gap: best = r
+                            End Select
+                        End If
                     End If
+                Next r
+                If best > 0 Then
+                    t(i).trRow = best: used(best) = True
+                    t(i).how = Choose(pass, "weight", "date", "weight, " & CLng(bestGap) & " days apart")
+                    If pass = 3 Then AddFind "NOTE", "trip", t(i).veh, 0, Short(t(i).veh) & " " & Txt(aTR(best, cTrip)) & ": matched on its weight (" & t(i).loadWt & " T) only - SSFC's loading date " & DM(t(i).loadDate) & " is not yours, " & DM(rd(best))
+                End If
+            End If
+        Next i
+    Next pass
+    ' a trip that isn't under its vehicle: is it under another one?
+    For i = 1 To nT
+        If t(i).trRow = 0 And t(i).loadDate > 0 Then
+            For r = TR_HDR_ROWS + 1 To n
+                If Not used(r) And rd(r) > 0 And rv(r) <> t(i).veh And t(i).hint = "" Then
+                    If Abs(rw(r) - t(i).loadWt) < 0.011 And Abs(rd(r) - t(i).loadDate) <= 1 Then t(i).hint = Short(rv(r)) & " " & Txt(aTR(r, cTrip))
                 End If
             Next r
-            If best > 0 Then
-                T(i).trRow = best + TR_HDR_ROWS
-                T(i).how = Choose(pass, "weight", "date", "weight (another month)")
-                used.Add best, True
-                Exit For
-            End If
-        Next pass
-    Next i
-End Sub
-
-' deductions on each vehicle's last trip row of the month (as before)
-Private Sub PostDeductions(wsTR As Worksheet, monthRows As Collection)
-    Dim i As Long, rw As Variant, lastRw As Long, c As Long
-    For i = 1 To nD
-        If D(i).col <> "" Then
-            lastRw = 0
-            For Each rw In monthRows
-                If NormVeh(wsTR.Cells(rw, cVeh).Value) = D(i).veh And CLng(rw) > lastRw Then lastRw = CLng(rw)
-            Next rw
-            If lastRw > 0 Then
-                c = ColOfLetter(D(i).col)
-                If c > 0 Then wsTR.Cells(lastRw, c).Value = NZ(wsTR.Cells(lastRw, c)) + D(i).amount
-            Else
-                AddFind "CHECK", "register", D(i).veh, D(i).amount, D(i).veh & ": """ & D(i).label & """ Rs " & Format(D(i).amount, "#,##0") & " not posted - the vehicle has no trip in the Trip Register this month"
-            End If
         End If
     Next i
 End Sub
 
+' ---- posting: backup, clear, write, read back. Returns the line that proves it for the last message ----
+Private Function PostStatement(wsTR As Worksheet, monthRows As Collection) As String
+    Dim i As Long, k As Long, r As Long, rw As Variant, c As Long, was As Double, now2 As Double
+    Dim matched As SDict, mine As SDict, touched As Collection
+    Set matched = New SDict: Set touched = New Collection
+    Set mine = RowsPostedFor(gMonth)
+    For i = 1 To nT
+        If t(i).trRow > 0 Then matched.SetItem t(i).trRow, True
+    Next i
+    ' every row this run may change: the month's, and the matched trips registered in another month
+    For Each rw In monthRows
+        touched.Add rw
+    Next rw
+    For i = 1 To nT
+        If t(i).trRow > 0 Then
+            If Not InRows(monthRows, t(i).trRow) Then touched.Add t(i).trRow
+        End If
+    Next i
+    BackupRows wsTR, touched
+    gPosting = True
+
+    ' what the register had by head (to say so when the statement has nothing for it)
+    Dim had As SDict: Set had = New SDict
+    For Each rw In monthRows
+        For k = 0 To 8
+            was = Num(aTR(rw, HeadColNo(k)))
+            If was <> 0 Then had.SetItem NormVeh(aTR(rw, cVeh)) & "|" & k, NZd(had.Item(NormVeh(aTR(rw, cVeh)) & "|" & k)) + was
+        Next k
+    Next rw
+
+    ' cash office (Y): this statement's trips. A trip of the month that isn't in it keeps what another
+    ' statement put there - unless an earlier run of this same statement did
+    Dim yv As SDict: Set yv = New SDict
+    For i = 1 To nT
+        If t(i).trRow > 0 Then yv.SetItem t(i).trRow, NZd(yv.Item(t(i).trRow)) + t(i).cashOffice
+    Next i
+    For Each rw In touched
+        If matched.Exists(rw) Then
+            PutCell wsTR, CLng(rw), cY, yv.Item(rw)
+        ElseIf Num(aTR(rw, cY)) <> 0 Then
+            If mine.Exists(NormVeh(aTR(rw, cVeh)) & "|" & UCase(Txt(aTR(rw, cTrip)))) Then
+                PutCell wsTR, CLng(rw), cY, 0
+            Else
+                AddFind "CHECK", "register", NormVeh(aTR(rw, cVeh)), Num(aTR(rw, cY)), Short(NormVeh(aTR(rw, cVeh))) & " " & Txt(aTR(rw, cTrip)) & " (row " & rw & ") has a cash office of " & Rs(Num(aTR(rw, cY))) & " but isn't in this statement - left as it was"
+            End If
+        End If
+    Next rw
+    ' deductions: cleared on the month's rows, then each vehicle's total by head on its last trip
+    For Each rw In monthRows
+        For k = 0 To 8
+            If Not IsEmpty(aTR(rw, HeadColNo(k))) Then PutCell wsTR, CLng(rw), HeadColNo(k), 0
+        Next k
+    Next rw
+    Dim want As Double, wantD As Double, sums As SDict: Set sums = New SDict
+    For i = 1 To nD
+        If d(i).col <> "" Then
+            r = 0
+            For Each rw In monthRows
+                If NormVeh(aTR(rw, cVeh)) = d(i).veh And CLng(rw) > r Then r = CLng(rw)
+            Next rw
+            If r > 0 Then
+                sums.SetItem r & "|" & HeadIndex(d(i).col), NZd(sums.Item(r & "|" & HeadIndex(d(i).col))) + d(i).amount
+                wantD = wantD + d(i).amount
+            Else
+                AddFind "CHECK", "register", d(i).veh, d(i).amount, d(i).veh & ": """ & d(i).label & """ Rs " & Format(d(i).amount, "#,##0") & " not posted - the vehicle has no trip in the Trip Register this month"
+            End If
+        End If
+    Next i
+    Dim key As Variant, p() As String
+    For Each key In sums.keys
+        p = Split(CStr(key), "|")
+        PutCell wsTR, CLng(p(0)), HeadColNo(CLng(p(1))), Round(CDbl(sums.Item(key)), 2)
+    Next key
+    For Each key In had.keys
+        p = Split(CStr(key), "|"): was = 0
+        For i = 1 To nD
+            If d(i).veh = p(0) And d(i).col <> "" Then
+                If HeadIndex(d(i).col) = CLng(p(1)) Then was = was + 1
+            End If
+        Next i
+        If was = 0 Then AddFind "CHECK", "register", p(0), CDbl(had.Item(key)), Short(p(0)) & ": your register had " & Rs(CDbl(had.Item(key))) & " under " & HeadName(CLng(p(1))) & " this month, but the statement has no such deduction - cleared (it is in '" & BAK_SHEET & "')"
+    Next key
+
+    ' ---- read back ----
+    Dim gotY As Double, gotD As Double
+    For i = 1 To nT
+        If t(i).trRow > 0 Then want = want + t(i).cashOffice
+    Next i
+    For Each key In yv.keys
+        gotY = gotY + NZ(wsTR.Cells(CLng(key), cY))
+    Next key
+    For Each rw In monthRows
+        For k = 0 To 8
+            gotD = gotD + NZ(wsTR.Cells(CLng(rw), HeadColNo(k)))
+        Next k
+    Next rw
+    If Abs(gotY - want) > 1 Or Abs(gotD - wantD) > 1 Then
+        Err.Raise 50513, , "read back, the register has cash office " & Rs(gotY) & " and deductions " & Rs(gotD) & "; the statement has " & Rs(want) & " and " & Rs(wantD)
+    End If
+    gPosting = False
+    PostStatement = "Posted and read back: cash office " & Rs(gotY) & ", deductions " & Rs(gotD) & " - the same as the statement."
+End Function
+
+' a value into a register cell; 0 empties it. A formula there is never overwritten
+Private Sub PutCell(wsTR As Worksheet, ByVal r As Long, ByVal c As Long, ByVal x As Double)
+    If wsTR.Cells(r, c).HasFormula And HasAlpha(CStr(wsTR.Cells(r, c).Formula)) Then      ' (=5000+300 is a typed amount, not a formula to keep)
+        If Abs(NZ(wsTR.Cells(r, c)) - x) > 0.5 Then Err.Raise 50514, , "cell " & ColLetter(c) & r & " of the Trip Register has a formula - make it a plain amount or empty, then run again"
+        Exit Sub
+    End If
+    If x = 0 Then wsTR.Cells(r, c).ClearContents Else wsTR.Cells(r, c).Value = x
+End Sub
+
+Private Function InRows(rows2 As Collection, ByVal r As Long) As Boolean
+    Dim rw As Variant
+    For Each rw In rows2
+        If CLng(rw) = r Then InRows = True: Exit Function
+    Next rw
+End Function
+
+' the deduction heads by number: 0-7 = AD:AK's heads, 8 = SSFC Misc (AA)
+Private Function HeadIndex(ByVal code As String) As Long
+    Dim p As Long
+    HeadIndex = -1
+    If code = "AA" Then HeadIndex = 8: Exit Function
+    p = InStr(" " & HEADS & " ", " " & UCase(Trim(code)) & " ")
+    If p > 0 And Len(Trim(code)) = 2 Then HeadIndex = (p - 1) \ 3
+End Function
+
+Private Function HeadColNo(ByVal k As Long) As Long
+    If k = 8 Then HeadColNo = cAA Else HeadColNo = cDed(k)
+End Function
+
+Private Function HeadName(ByVal k As Long) As String
+    Dim n As Variant
+    n = Array("Fastag", "Maintenance", "Tyre", "Over / unload", "RTO entry", "RTO challan", "Shortage", "Document exp.", "SSFC Misc (other labels)")
+    HeadName = n(k)
+End Function
+
 '==================================================================
 '  THE CHECKS
 '==================================================================
-Private Sub RunChecks(wsTR As Worksheet, lastRowTR As Long, monthRows As Collection, posted As Boolean)
+Private Sub RunChecks()
     Dim i As Long, j As Long, k As Long, r As Long, dv As Double
     ' ---- their arithmetic ----
     For i = 1 To nV
@@ -939,7 +1269,10 @@ Private Sub RunChecks(wsTR As Worksheet, lastRowTR As Long, monthRows As Collect
         If V(i).hasNet Then
             Dim baseAmt As Double, ded As Double
             If V(i).hasSub Then baseAmt = V(i).subtotal Else baseAmt = rowSum
-            ded = DedSum(V(i).veh, "")
+            ded = 0
+            For j = 1 To nD
+                If d(j).blk = i Then ded = ded + d(j).amount
+            Next j
             dv = Round(baseAmt - ded - V(i).net, 2)
             If Abs(dv) > 1 Then AddFind IIf(dv > 0, "CLAIM", "NOTE"), "math", V(i).veh, IIf(dv > 0, dv, 0), Short(V(i).veh) & ": " & Rs(baseAmt) & " - deductions " & Rs(ded) & " = " & Rs(baseAmt - ded) & ", but SSFC's NET AMOUNT is " & Rs(V(i).net)
         End If
@@ -956,12 +1289,12 @@ Private Sub RunChecks(wsTR As Worksheet, lastRowTR As Long, monthRows As Collect
     Dim seen As String, other As String, key As String
     For i = 1 To nT
         If T(i).trRow > 0 Then
-            If Abs(NZ(wsTR.Cells(T(i).trRow, cRate)) - T(i).rate) > 0.5 Then
-                other = OtherRouteOfRate(T(i).rate, CStr(wsTR.Cells(T(i).trRow, cPort).Value), CStr(wsTR.Cells(T(i).trRow, cDest).Value))
-                key = "|" & wsTR.Cells(T(i).trRow, cPort).Value & ">" & wsTR.Cells(T(i).trRow, cDest).Value & ">" & T(i).rate & "|"
+            If Abs(Num(aTR(T(i).trRow, cRate)) - T(i).rate) > 0.5 Then
+                other = OtherRouteOfRate(T(i).rate, Txt(aTR(T(i).trRow, cPort)), Txt(aTR(T(i).trRow, cDest)))
+                key = "|" & Txt(aTR(T(i).trRow, cPort)) & ">" & Txt(aTR(T(i).trRow, cDest)) & ">" & T(i).rate & "|"
                 If other <> "" And InStr(seen, key) = 0 Then
                     seen = seen & key
-                    AddFind "NOTE", "rate", "", 0, "SSFC paid Rs " & Format(T(i).rate, "#,##0") & "/T on " & wsTR.Cells(T(i).trRow, cPort).Value & " -> " & wsTR.Cells(T(i).trRow, cDest).Value & " trips (e.g. " & Short(T(i).veh) & " " & wsTR.Cells(T(i).trRow, cTrip).Value & "): that is your " & other & " rate - is the route right in the register, or did SSFC pay the wrong route?"
+                    AddFind "NOTE", "rate", "", 0, "SSFC paid Rs " & Format(T(i).rate, "#,##0") & "/T on " & Txt(aTR(T(i).trRow, cPort)) & " -> " & Txt(aTR(T(i).trRow, cDest)) & " trips (e.g. " & Short(T(i).veh) & " " & Txt(aTR(T(i).trRow, cTrip)) & "): that is your " & other & " rate - is the route right in the register, or did SSFC pay the wrong route?"
                 End If
             End If
         End If
@@ -976,7 +1309,7 @@ Private Sub RunChecks(wsTR As Worksheet, lastRowTR As Long, monthRows As Collect
     Next i
     Dim ents() As Double, nE As Long, usual As Double, x As Double: ReDim ents(1 To nV + 1)
     For i = 1 To nV
-        x = DedSum(V(i).veh, "rtoEntry")
+        x = 0: If VehIndex(v(i).veh) = i Then x = DedSum(v(i).veh, "rtoEntry")
         If x > 0 Then nE = nE + 1: ents(nE) = x
     Next i
     If nE > 0 Then
@@ -992,7 +1325,7 @@ Private Sub RunChecks(wsTR As Worksheet, lastRowTR As Long, monthRows As Collect
             If runN > bestN Then bestN = runN: usual = ents(q)
         Next q
         For i = 1 To nV
-            x = DedSum(V(i).veh, "rtoEntry")
+            x = 0: If VehIndex(v(i).veh) = i Then x = DedSum(v(i).veh, "rtoEntry")
             If x > usual + 1 Then
                 ' one or two charged more is a flag; as many on the higher amount as the lower is a question
                 Dim sameN As Long: sameN = 0
@@ -1005,7 +1338,7 @@ Private Sub RunChecks(wsTR As Worksheet, lastRowTR As Long, monthRows As Collect
                     AddFind "CLAIM", "deduction", V(i).veh, x - usual, Short(V(i).veh) & ": RTO entry " & Rs(x) & " - the other vehicles pay " & Rs(usual)
                 End If
             End If
-            If x > 0 And V(i).nT = 0 Then AddFind "CHECK", "deduction", V(i).veh, x, Short(V(i).veh) & ": RTO entry " & Rs(x) & " in a month it ran no trip"
+            If x > 0 And TripsOf(v(i).veh) = 0 Then AddFind "CHECK", "deduction", V(i).veh, x, Short(V(i).veh) & ": RTO entry " & Rs(x) & " in a month it ran no trip"
         Next i
     End If
 
@@ -1016,7 +1349,7 @@ Private Sub RunChecks(wsTR As Worksheet, lastRowTR As Long, monthRows As Collect
         gName = Array("maintenance (incl. DEF, documents, GPS)", "over / unload (incl. driver fooding)", "tyre", "RTO challan")
         kinds = Array("|maint|docExp|other|gps|", "|lessOver|fooding|", "|tyre|", "|rtoChallan|")
         For i = 1 To nV
-            For k = 0 To 3
+            For k = 0 To IIf(VehIndex(v(i).veh) = i, 3, -1)
                 Dim dS As Double, bS As Double: dS = 0: bS = 0
                 For j = 1 To nD
                     If D(j).veh = V(i).veh And InStr(kinds(k), "|" & D(j).kind & "|") > 0 Then dS = dS + D(j).amount
@@ -1050,15 +1383,18 @@ Private Sub RunChecks(wsTR As Worksheet, lastRowTR As Long, monthRows As Collect
         Next i
     End If
 
+    CheckAgainstLog
+    CheckRepeats
+
     ' ---- LD: each penalty's trip (the days are compared live) ----
     Dim bestG As Double, g2 As Double
     For i = 1 To nL
         L(i).trRow = 0: bestG = 1E+30
         If L(i).inv > 0 Then
-            For r = TR_HDR_ROWS + 1 To lastRowTR
-                If NormVeh(wsTR.Cells(r, cVeh).Value) = L(i).veh Then
-                    g2 = DayGap(wsTR.Cells(r, cLoadDate).Value, L(i).inv)
-                    If g2 <= 7 And (L(i).wt = 0 Or Abs(NZ(wsTR.Cells(r, cLW)) - L(i).wt) < 0.6) And g2 < bestG Then bestG = g2: L(i).trRow = r
+            For r = TR_HDR_ROWS + 1 To gRowsTR
+                If NormVeh(aTR(r, cVeh)) = L(i).veh Then
+                    g2 = DayGap(aTR(r, cLoadDate), L(i).inv)
+                    If g2 <= 7 And (L(i).wt = 0 Or Abs(Num(aTR(r, cLW)) - L(i).wt) < 0.6) And g2 < bestG Then bestG = g2: L(i).trRow = r
                 End If
             Next r
         End If
@@ -1073,11 +1409,10 @@ End Sub
 ' flags and the Rs to claim - correct the register and the sheet follows. Which register row
 ' each SSFC trip is (and each LD penalty's trip) is set when the macro runs: run it again only
 ' after adding or deleting trips.
-Private Sub BuildCheckSheet(wsTR As Worksheet, monthRows As Collection, posted As Boolean)
-    Dim ws As Worksheet
-    On Error Resume Next
-    Set ws = ThisWorkbook.Worksheets(RPT_SHEET)
-    On Error GoTo 0
+Private Sub BuildCheckSheet(ByVal posted As Boolean)
+    Dim ws As Worksheet, monthRows As Collection
+    Set monthRows = MonthRowsOf(False)          ' every vehicle's trips, also of one the statement leaves out
+    Set ws = FindSheet(RPT_SHEET)
     If ws Is Nothing Then
         Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
         ws.Name = RPT_SHEET
@@ -1153,7 +1488,7 @@ Private Sub BuildCheckSheet(wsTR As Worksheet, monthRows As Collection, posted A
                 ws.Cells(r, 28).Formula = "=IF(AC" & r & "="""",""OK"",LEFT(AC" & r & ",LEN(AC" & r & ")-2))"
             Else
                 ws.Cells(r, 27).Value = 0
-                ws.Cells(r, 28).Value = "NOT IN REGISTER - enter it, or ask SSFC whose trip it is"
+                ws.Cells(r, 28).Value = "NOT IN REGISTER - " & IIf(.hint <> "", "your " & .hint & " has the same weight and date: is SSFC paying it under the wrong vehicle?", "enter it, or ask SSFC whose trip it is")
             End If
         End With
     Next i
@@ -1181,7 +1516,7 @@ Private Sub BuildCheckSheet(wsTR As Worksheet, monthRows As Collection, posted A
         For i = 1 To nT
             If T(i).trRow = CLng(rw) Then paid = True: Exit For
         Next i
-        If Not paid And NZ(wsTR.Cells(rw, cLW)) > 0 Then
+        If Not paid And Num(aTR(rw, cLW)) > 0 Then
             r = r + 1
             ws.Cells(r, 1).Value = CLng(rw)
             ws.Cells(r, 2).Formula = "=" & TRCell(cTrip, CLng(rw))
@@ -1189,7 +1524,7 @@ Private Sub BuildCheckSheet(wsTR As Worksheet, monthRows As Collection, posted A
             ws.Cells(r, 4).Formula = "=" & TRCell(cLoadDate, CLng(rw))
             ws.Cells(r, 5).Formula = "=" & TRCell(cLW, CLng(rw))
             ws.Cells(r, 6).Formula = "=" & TRCell(cBhada, CLng(rw))
-            ws.Cells(r, 7).Value = "NOT IN THIS STATEMENT"
+            ws.Cells(r, 7).Value = IIf(VehIndex(NormVeh(aTR(rw, cVeh))) = 0, "VEHICLE NOT IN THE STATEMENT AT ALL", "NOT IN THIS STATEMENT") & PaidIn(NormVeh(aTR(rw, cVeh)), Txt(aTR(rw, cTrip)))
             ws.Cells(r, 4).NumberFormat = "dd-mmm-yy": ws.Cells(r, 6).NumberFormat = "#,##0"
         End If
     Next rw
@@ -1200,30 +1535,37 @@ Private Sub BuildCheckSheet(wsTR As Worksheet, monthRows As Collection, posted A
     r = r + 2
     Section ws, r, "EACH VEHICLE - SSFC's deductions and NET (fixed) against your Trip Register for " & Format(gMonth, "mmm yyyy") & " (live)"
     r = r + 1
-    ws.Cells(r, 1).Resize(1, 10).Value = Array("Vehicle", "SSFC trips", "Your trips", "SSFC deductions (posted heads)", "Yours (" & ColLetter(cAA) & ", " & ColLetter(cAD) & ":" & ColLetter(cAK) & ")", "Yours - SSFC", "SSFC NET", "Your SSFC Net (" & ColLetter(cAL) & ")", "Yours - SSFC", "Status")
+    ws.Cells(r, 1).Resize(1, 10).Value = Array("Vehicle", "SSFC trips", "Your trips", "SSFC deductions (posted heads)", "Yours (" & ColLetter(cAA) & ", " & ColLetter(cDed(0)) & ":" & ColLetter(cDed(7)) & ")", "Yours - SSFC", "SSFC NET", "Your SSFC Net (" & ColLetter(cAL) & ")", "Yours - SSFC", "Status")
     Hdr ws.Range(ws.Cells(r, 1), ws.Cells(r, 10))
     Dim v0 As Long, vN As Long: v0 = r + 1
     Dim crit As String
+    Dim netV As Double, hasN As Boolean
     For i = 1 To nV
+        If VehIndex(v(i).veh) <> i Then GoTo NextVeh      ' its second table is in its first line
         r = r + 1
         crit = TRCol(cVeh) & ",$A" & r & "," & TRCol(cMonth) & "," & ms
         ws.Cells(r, 1).Value = V(i).veh
-        ws.Cells(r, 2).Value = V(i).nT
+        ws.Cells(r, 2).Value = TripsOf(v(i).veh)
         ws.Cells(r, 3).Formula = "=COUNTIFS(" & crit & "," & TRCol(cLW) & ","">0"")"
         ws.Cells(r, 4).Value = DedSum(V(i).veh, "") - DedSum(V(i).veh, "emi")
         fx = "=SUMIFS(" & TRCol(cAA) & "," & crit & ")"
-        For k = cAD To cAK
-            fx = fx & "+SUMIFS(" & TRCol(k) & "," & crit & ")"
+        For k = 0 To 7
+            fx = fx & "+SUMIFS(" & TRCol(cDed(k)) & "," & crit & ")"
         Next k
         ws.Cells(r, 5).Formula = fx
         ws.Cells(r, 6).Formula = "=ROUND(E" & r & "-D" & r & ",2)"
-        If V(i).hasNet Then
-            ws.Cells(r, 7).Value = V(i).net
+        netV = 0: hasN = False
+        For j = 1 To nV
+            If v(j).veh = v(i).veh And v(j).hasNet Then netV = netV + v(j).net: hasN = True
+        Next j
+        If hasN Then
+            ws.Cells(r, 7).Value = netV
             ws.Cells(r, 9).Formula = "=ROUND(H" & r & "-G" & r & ",2)"
         End If
         ws.Cells(r, 8).Formula = "=SUMIFS(" & TRCol(cAL) & "," & crit & ")"
         ws.Cells(r, 11).Formula = "=IF(C" & r & "<>B" & r & ",""TRIPS DIFFER; "","""")&IF(ABS(F" & r & ")>1,""DEDUCTIONS DIFFER; "","""")&IF(ABS(N(I" & r & "))>100,""NET DIFFERS; "","""")"
         ws.Cells(r, 10).Formula = "=IF(K" & r & "="""",""OK"",LEFT(K" & r & ",LEN(K" & r & ")-2))"
+NextVeh:
     Next i
     vN = r
     ws.Columns(11).Hidden = True
@@ -1239,24 +1581,23 @@ Private Sub BuildCheckSheet(wsTR As Worksheet, monthRows As Collection, posted A
     ws.Cells(r, 1).Resize(1, 7).Value = Array("Vehicle", "Head", "Column", "SSFC Rs", "Yours", "Yours - SSFC", "Status")
     Hdr ws.Range(ws.Cells(r, 1), ws.Cells(r, 7))
     Dim d0 As Long, dN As Long: d0 = r + 1
-    Dim heads As Variant, hc As Long, ssfcAmt As Double, regAmt As Double
-    heads = Array("Fastag", "Maintenance", "Tyre", "Over / unload", "RTO entry", "RTO challan", "Shortage", "Document exp.", "SSFC Misc (other labels)")
+    Dim hc As Long, ssfcAmt As Double, regAmt As Double
     For i = 1 To nV
-        For k = 0 To 8
-            If k < 8 Then hc = cAD + k Else hc = cAA
+        For k = 0 To IIf(VehIndex(v(i).veh) = i, 8, -1)
+            hc = HeadColNo(k)
             ssfcAmt = 0
             For j = 1 To nD
-                If D(j).veh = V(i).veh And D(j).col <> "" Then
-                    If ColOfLetter(D(j).col) = hc Then ssfcAmt = ssfcAmt + D(j).amount
+                If d(j).veh = v(i).veh And d(j).col <> "" Then
+                    If HeadIndex(d(j).col) = k Then ssfcAmt = ssfcAmt + d(j).amount
                 End If
             Next j
             regAmt = 0
             For Each rw In monthRows
-                If NormVeh(wsTR.Cells(rw, cVeh).Value) = V(i).veh Then regAmt = regAmt + NZ(wsTR.Cells(rw, hc))
+                If NormVeh(aTR(rw, cVeh)) = v(i).veh Then regAmt = regAmt + Num(aTR(rw, hc))
             Next rw
             If ssfcAmt <> 0 Or regAmt <> 0 Then
                 r = r + 1
-                ws.Cells(r, 1).Resize(1, 4).Value = Array(V(i).veh, heads(k), ColLetter(hc), ssfcAmt)
+                ws.Cells(r, 1).Resize(1, 4).Value = Array(v(i).veh, HeadName(k), ColLetter(hc), ssfcAmt)
                 ws.Cells(r, 5).Formula = "=SUMIFS(" & TRCol(hc) & "," & TRCol(cVeh) & ",$A" & r & "," & TRCol(cMonth) & "," & ms & ")"
                 ws.Cells(r, 6).Formula = "=ROUND(E" & r & "-D" & r & ",2)"
                 ws.Cells(r, 7).Formula = "=IF(ABS(F" & r & ")<=1,""OK"",IF(F" & r & "<0,""LESS IN YOURS - POST IT"",""MORE IN YOURS""))"
@@ -1385,7 +1726,7 @@ Private Sub BuildCheckSheet(wsTR As Worksheet, monthRows As Collection, posted A
     Hdr ws.Range(ws.Cells(r, 1), ws.Cells(r, 5))
     For i = 1 To nD
         r = r + 1
-        ws.Cells(r, 1).Resize(1, 5).Value = Array(D(i).veh, D(i).label, KindName(D(i).kind), IIf(D(i).col = "", "not posted", D(i).col), D(i).amount)
+        ws.Cells(r, 1).Resize(1, 5).Value = Array(D(i).veh, D(i).label, KindName(D(i).kind), IIf(d(i).col = "", "not posted", ColLetterOf(d(i).col)), D(i).amount)
         If D(i).col = "" Then ws.Cells(r, 4).Font.Color = RGB(192, 0, 0)
     Next i
     If nB > 0 Then
@@ -1467,9 +1808,7 @@ End Sub
 ' a whole column of another sheet, found by its heading in row 1: "'HSD Data'!$J:$J" ("" if not there)
 Private Function ColRef(ByVal sheetName As String, ByVal keys As String) As String
     Dim ws As Worksheet, k As Long, key As String
-    On Error Resume Next
-    Set ws = ThisWorkbook.Worksheets(sheetName)
-    On Error GoTo 0
+    Set ws = FindSheet(sheetName)
     If ws Is Nothing Then Exit Function
     For k = 1 To 40
         key = KeyOf(ws.Cells(1, k).Value)
@@ -1488,9 +1827,9 @@ Private Function TRCell(ByVal c As Long, ByVal r As Long) As String
     TRCell = "'" & TR_SHEET & "'!$" & ColLetter(c) & "$" & r
 End Function
 
-' a posting column letter -> the Trip Register column it is (AA is the SSFC Misc column, wherever it is)
-Private Function ColOfLetter(ByVal letter As String) As Long
-    If UCase(letter) = "AA" Then ColOfLetter = cAA Else ColOfLetter = ColNumFromLetter(letter)
+' the column letter a deduction code is in now (AD = the Fastag column, wherever it is)
+Private Function ColLetterOf(ByVal code As String) As String
+    If HeadIndex(code) >= 0 Then ColLetterOf = ColLetter(HeadColNo(HeadIndex(code)))
 End Function
 
 Private Sub Hdr(rg As Range)
@@ -1500,92 +1839,312 @@ Private Sub Hdr(rg As Range)
 End Sub
 
 '==================================================================
-'  BACKUP / RESTORE  (Y, AA and AD:AK of the month's rows)
+'  BACKUP / RESTORE  (Y, AA and AD:AK of every row a run may change)
 '==================================================================
-Private Sub BackupRows(wsTR As Worksheet, monthRows As Collection)
-    Dim ws As Worksheet
-    On Error Resume Next
-    Set ws = ThisWorkbook.Worksheets(BAK_SHEET)
-    On Error GoTo 0
-    If ws Is Nothing Then
-        Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
-        ws.Name = BAK_SHEET
-    Else
-        ws.Cells.Clear
+' Each run adds its rows under a run number; the last 12 runs are kept. A row is kept with its vehicle
+' and trip no., so Restore finds the trip even after rows were added, deleted or sorted.
+Private Sub BackupRows(wsTR As Worksheet, rows2 As Collection)
+    Dim ws As Worksheet, run As Long, last As Long, rw As Variant, k As Long, n As Long, out() As Variant
+    Set ws = SheetNamed(BAK_SHEET)
+    run = LastRunNo() + 1
+    If Txt(ws.Range("M2").Value) <> "Run" Then
+        ws.Range("A2:Q2").Value = Array("TRrow", "Y", "AD", "AE", "AF", "AG", "AH", "AI", "AJ", "AK", "MonthSerial", "AA", "Run", "Vehicle", "Trip", "Taken", "Statement")
+        ws.Range("A2:Q2").Font.Bold = True
     End If
-    ws.Range("A1").Value = "Backup of " & Format(gMonth, "mmm yyyy") & " taken " & Format(Now, "dd-mmm-yy hh:mm") & " (v9)"
-    ws.Range("A2:L2").Value = Array("TRrow", "Y", "AD", "AE", "AF", "AG", "AH", "AI", "AJ", "AK", "MonthSerial", "AA")
-    Dim rowB As Long, rw As Variant, cc As Long
-    rowB = 3
-    For Each rw In monthRows
-        ws.Cells(rowB, 1).Value = CLng(rw)
-        ws.Cells(rowB, 2).Value = wsTR.Cells(rw, cY).Value
-        For cc = 0 To 7
-            ws.Cells(rowB, 3 + cc).Value = wsTR.Cells(rw, cAD + cc).Value
-        Next cc
-        ws.Cells(rowB, 11).Value = CLng(gMonth)
-        ws.Cells(rowB, 12).Value = wsTR.Cells(rw, cAA).Value
-        rowB = rowB + 1
+    ws.Range("A1").Value = "Backups of the Trip Register's SSFC columns, taken before each posting (the last " & KEEP_RUNS & " runs). SSFC_Menu, 2 = Restore puts back the newest."
+    last = LastRowOf(ws): If last < 2 Then last = 2
+    ' runs too old to keep (rows are in run order, so they are at the top)
+    Dim r As Long, cut As Long: cut = 2
+    For r = 3 To last
+        If Num(ws.Cells(r, 13).Value) <= run - KEEP_RUNS Then cut = r Else Exit For
+    Next r
+    If cut > 2 Then ws.Range(ws.Cells(3, 1), ws.Cells(cut, 1)).EntireRow.Delete: last = last - (cut - 2)
+    ReDim out(1 To rows2.Count, 1 To 17)
+    For Each rw In rows2
+        n = n + 1
+        out(n, 1) = CLng(rw): out(n, 2) = aTR(rw, cY)
+        For k = 0 To 7
+            out(n, 3 + k) = aTR(rw, cDed(k))
+        Next k
+        out(n, 11) = CLng(gMonth): out(n, 12) = aTR(rw, cAA): out(n, 13) = run
+        out(n, 14) = NormVeh(aTR(rw, cVeh)): out(n, 15) = Txt(aTR(rw, cTrip))
+        out(n, 16) = Format(Now, "dd-mmm-yyyy hh:mm"): out(n, 17) = gFile
     Next rw
-    ' matched trips outside the month (Y is posted on them too)
-    Dim i As Long, inMonth As Boolean
-    For i = 1 To nT
-        If T(i).trRow > 0 Then
-            inMonth = False
-            For Each rw In monthRows
-                If CLng(rw) = T(i).trRow Then inMonth = True: Exit For
-            Next rw
-            If Not inMonth Then
-                ws.Cells(rowB, 1).Value = T(i).trRow
-                ws.Cells(rowB, 2).Value = wsTR.Cells(T(i).trRow, cY).Value
-                For cc = 0 To 7
-                    ws.Cells(rowB, 3 + cc).Value = wsTR.Cells(T(i).trRow, cAD + cc).Value
-                Next cc
-                ws.Cells(rowB, 11).Value = CLng(gMonth)
-                ws.Cells(rowB, 12).Value = wsTR.Cells(T(i).trRow, cAA).Value
-                rowB = rowB + 1
+    ws.Range(ws.Cells(last + 1, 1), ws.Cells(last + n, 17)).Value = out
+End Sub
+
+Private Function LastRunNo() As Long
+    Dim ws As Worksheet
+    Set ws = FindSheet(BAK_SHEET)
+    If ws Is Nothing Then Exit Function
+    LastRunNo = CLng(Num(ws.Cells(LastRowOf(ws), 13).Value))
+End Function
+
+' puts a run's rows back (run 0: a backup made by v9) and removes it from the backups.
+' Returns how many rows couldn't be put back, or -1 when there is no such backup
+Private Function PutBack(wsTR As Worksheet, ByVal run As Long) As Long
+    Dim ws As Worksheet, r As Long, r0 As Long, last As Long, rw As Long, k As Long, a As Variant, lost As Long, vs As String, tn As String, q As Long
+    PutBack = -1
+    Set ws = FindSheet(BAK_SHEET)
+    If ws Is Nothing Then Exit Function
+    last = LastRowOf(ws)
+    If last < 3 Then Exit Function
+    a = ws.Range(ws.Cells(1, 1), ws.Cells(last, 17)).Value
+    Dim calcWas As XlCalculation: calcWas = Application.Calculation
+    Application.Calculation = xlCalculationManual
+    LoadRegister wsTR
+    ' (from the bottom: in a v9 backup a row saved twice keeps its first, older values)
+    For r = last To 3 Step -1
+        If CLng(Num(a(r, 13))) = run And Num(a(r, 1)) > TR_HDR_ROWS Then
+            r0 = r: rw = CLng(Num(a(r, 1))): vs = Txt(a(r, 14)): tn = UCase(Txt(a(r, 15)))
+            If vs <> "" Then
+                If Not IsTripRow(rw, vs, tn) Then
+                    rw = 0
+                    For q = TR_HDR_ROWS + 1 To gRowsTR
+                        If IsTripRow(q, vs, tn) Then rw = q: Exit For
+                    Next q
+                End If
+            End If
+            If rw = 0 Then
+                lost = lost + 1
+            Else
+                RestoreCell wsTR.Cells(rw, cY), a(r, 2)
+                For k = 0 To 7
+                    RestoreCell wsTR.Cells(rw, cDed(k)), a(r, 3 + k)
+                Next k
+                If Txt(a(2, 12)) = "AA" Then RestoreCell wsTR.Cells(rw, cAA), a(r, 12)
             End If
         End If
+    Next r
+    If r0 > 0 Then ws.Range(ws.Cells(r0, 1), ws.Cells(last, 1)).EntireRow.Delete
+    Application.Calculation = calcWas
+    Application.Calculate
+    PutBack = lost
+End Function
+
+Private Sub RestoreCell(c As Range, ByVal x As Variant)
+    If c.HasFormula And HasAlpha(CStr(c.Formula)) Then Exit Sub
+    If IsEmpty(x) Then
+        c.ClearContents
+    ElseIf CStr(x) = "" Then
+        c.ClearContents
+    Else
+        c.Value = x
+    End If
+End Sub
+
+Private Function IsTripRow(ByVal r As Long, ByVal vs As String, ByVal tn As String) As Boolean
+    If r <= TR_HDR_ROWS Or r > gRowsTR Then Exit Function
+    IsTripRow = (NormVeh(aTR(r, cVeh)) = vs And UCase(Txt(aTR(r, cTrip))) = tn)
+End Function
+
+Sub RestoreLastRun()
+    Dim wsTR As Worksheet, ws As Worksheet, last As Long, run As Long, lost As Long, r As Long, n As Long, note As String, mon As Date
+    On Error GoTo Fail
+    Set wsTR = FindSheet(TR_SHEET)
+    Set ws = FindSheet(BAK_SHEET)
+    If ws Is Nothing Or wsTR Is Nothing Then MsgBox "No backup found.", vbExclamation: Exit Sub
+    last = LastRowOf(ws)
+    If last < 3 Then MsgBox "No backup left to restore.", vbExclamation: Exit Sub
+    If FindRegisterColumns(wsTR) <> "" Then MsgBox "The Trip Register's headings (row " & TR_HDR_ROWS & ") are not all there: " & FindRegisterColumns(wsTR), vbExclamation: Exit Sub
+    If wsTR.ProtectContents Then MsgBox "The Trip Register sheet is protected. Unprotect it first.", vbExclamation: Exit Sub
+    run = CLng(Num(ws.Cells(last, 13).Value))
+    mon = CDateOr0(CDbl(Num(ws.Cells(last, 11).Value)))
+    For r = 3 To last
+        If CLng(Num(ws.Cells(r, 13).Value)) = run Then n = n + 1
+    Next r
+    note = IIf(run = 0, Txt(ws.Range("A1").Value), "the run of " & Txt(ws.Cells(last, 16).Value) & " (" & Txt(ws.Cells(last, 17).Value) & ")")
+    If MsgBox("Put the Trip Register back as it was before " & note & "?" & vbLf & vbLf & _
+              "Month: " & Format(mon, "mmmm yyyy") & "   Rows: " & n & vbLf & _
+              "Only Cash Office (Y), SSFC Misc (AA) and the deductions (AD:AK) of those trips change.", vbYesNo + vbQuestion, "Restore") <> vbYes Then Exit Sub
+    lost = PutBack(wsTR, run)
+    If mon > 0 And run > 0 Then DropFromLog mon
+    MsgBox "Restored " & (n - lost) & " trips." & IIf(lost > 0, vbLf & lost & " trip(s) of that backup are no longer in the register - nothing was changed for them.", "") & vbLf & _
+           IIf(LastRunNo() > 0, "Run Restore again to go one run further back.", ""), vbInformation, "Restore"
+    Exit Sub
+Fail:
+    MsgBox "Error " & Err.Number & ": " & Err.Description, vbCritical, "Restore"
+End Sub
+
+'==================================================================
+'  SSFC LOG: what every posted statement had (so a later one can be checked against it)
+'==================================================================
+' Kind | Statement (month) | Vehicle | LR / bill no. | Date | Tonnes | Rs | Your trip | What | File
+Private Sub WriteLog()
+    Dim ws As Worksheet, n As Long, i As Long, out() As Variant, last As Long
+    If nT + nB = 0 Then Exit Sub
+    Set ws = SheetNamed(LOG_SHEET)
+    DropFromLog gMonth
+    ws.Range("A1:J1").Value = Array("Kind", "Statement", "Vehicle", "LR / bill no.", "Date", "Tonnes", "Rs", "Your trip", "What", "File")
+    ws.Range("A1:J1").Font.Bold = True
+    ReDim out(1 To nT + nB, 1 To 10)
+    For i = 1 To nT
+        n = n + 1
+        out(n, 1) = "TRIP": out(n, 2) = CLng(gMonth): out(n, 3) = t(i).veh: out(n, 4) = t(i).lr
+        If t(i).loadDate > 0 Then out(n, 5) = CLng(t(i).loadDate)
+        out(n, 6) = t(i).loadWt: out(n, 7) = t(i).total
+        If t(i).trRow > 0 Then out(n, 8) = Txt(aTR(t(i).trRow, cTrip))
+        out(n, 10) = gFile
+    Next i
+    For i = 1 To nB
+        n = n + 1
+        out(n, 1) = "BILL": out(n, 2) = CLng(gMonth): out(n, 3) = b(i).veh: out(n, 4) = b(i).billNo
+        If b(i).dt > 0 Then out(n, 5) = CLng(b(i).dt)
+        out(n, 7) = b(i).amount: out(n, 9) = b(i).desc: out(n, 10) = gFile
+    Next i
+    last = LastRowOf(ws)
+    ws.Range(ws.Cells(last + 1, 4), ws.Cells(last + n, 4)).NumberFormat = "@"
+    ws.Range(ws.Cells(last + 1, 1), ws.Cells(last + n, 10)).Value = out
+    ws.Range(ws.Cells(2, 2), ws.Cells(last + n, 2)).NumberFormat = "mmm-yy"
+    ws.Range(ws.Cells(2, 5), ws.Cells(last + n, 5)).NumberFormat = "dd-mmm-yy"
+    ws.Columns("A:J").AutoFit
+End Sub
+
+' the log's values, or Empty when there is none
+Private Function LogRows(ByRef n As Long) As Variant
+    Dim ws As Worksheet
+    n = 0
+    Set ws = FindSheet(LOG_SHEET)
+    If ws Is Nothing Then Exit Function
+    n = LastRowOf(ws)
+    If n < 2 Then n = 0: Exit Function
+    LogRows = ws.Range(ws.Cells(1, 1), ws.Cells(n, 10)).Value
+End Function
+
+Private Sub DropFromLog(ByVal mon As Date)
+    Dim ws As Worksheet, r As Long
+    Set ws = FindSheet(LOG_SHEET)
+    If ws Is Nothing Then Exit Sub
+    For r = LastRowOf(ws) To 2 Step -1
+        If CLng(Num2(ws.Cells(r, 2).Value)) = CLng(mon) Then ws.Rows(r).Delete
+    Next r
+End Sub
+
+' the register trips an earlier run of the same statement month posted on: "vehicle|trip"
+Private Function RowsPostedFor(ByVal mon As Date) As SDict
+    Dim posted2 As SDict
+    Dim a As Variant, n As Long, r As Long
+    Set posted2 = New SDict
+    a = LogRows(n)
+    For r = 2 To n
+        If Txt(a(r, 1)) = "TRIP" And CLng(Num2(a(r, 2))) = CLng(mon) And Txt(a(r, 8)) <> "" Then posted2.SetItem Txt(a(r, 3)) & "|" & UCase(Txt(a(r, 8))), True
+    Next r
+    Set RowsPostedFor = posted2
+End Function
+
+' " (paid in SSFC's Aug 2026 statement)" when another month's statement had the trip
+Private Function PaidIn(ByVal veh As String, ByVal trip As String) As String
+    Dim a As Variant, n As Long, r As Long
+    a = LogRows(n)
+    For r = 2 To n
+        If Txt(a(r, 1)) = "TRIP" And Txt(a(r, 3)) = veh And UCase(Txt(a(r, 8))) = UCase(trip) And CLng(Num2(a(r, 2))) <> CLng(gMonth) Then
+            PaidIn = " (it is in SSFC's " & Format(CDate(Num2(a(r, 2))), "mmm yyyy") & " statement)": Exit Function
+        End If
+    Next r
+End Function
+
+' this statement against the earlier ones: a trip or a bill in two of them, and trips no statement has
+Private Sub CheckAgainstLog()
+    Dim a As Variant, n As Long, r As Long, i As Long, m As Long, hasPrev As Boolean, prev As Date, mon As String
+    a = LogRows(n)
+    If n = 0 Then Exit Sub
+    prev = DateSerial(Year(gMonth), Month(gMonth) - 1, 1)
+    Dim seen As SDict: Set seen = New SDict
+    For r = 2 To n
+        m = CLng(Num2(a(r, 2)))
+        If m = CLng(prev) Then hasPrev = True
+        If Txt(a(r, 1)) = "TRIP" And Txt(a(r, 8)) <> "" Then seen.SetItem Txt(a(r, 3)) & "|" & UCase(Txt(a(r, 8))), True
+        If m <> CLng(gMonth) And m > 0 Then
+            mon = Format(CDate(m), "mmm yyyy")
+            If Txt(a(r, 1)) = "TRIP" Then
+                For i = 1 To nT
+                    If t(i).veh = Txt(a(r, 3)) And Abs(t(i).loadWt - Num(a(r, 6))) < 0.011 And t(i).loadDate > 0 Then
+                        If Abs(CLng(t(i).loadDate) - Num2(a(r, 5))) <= 1 Then AddFind "CHECK", "trip", t(i).veh, t(i).diesel, Short(t(i).veh) & " trip loaded " & DM(t(i).loadDate) & " (" & t(i).loadWt & " T) was already in SSFC's " & mon & " statement - its diesel " & Rs(t(i).diesel) & " and cash office may be charged twice"
+                    End If
+                Next i
+            ElseIf Txt(a(r, 1)) = "BILL" Then
+                For i = 1 To nB
+                    If b(i).veh = Txt(a(r, 3)) And b(i).amount > 0 And Abs(b(i).amount - Num(a(r, 7))) < 0.5 Then
+                        If RealBillNo(b(i).billNo) And b(i).billNo = Txt(a(r, 4)) Then
+                            AddFind "CLAIM", "bill", b(i).veh, b(i).amount, Short(b(i).veh) & ": bill no. " & b(i).billNo & " (""" & b(i).desc & """, " & Rs(b(i).amount) & ") was already charged in SSFC's " & mon & " statement"
+                        ElseIf b(i).dt > 0 And CLng(b(i).dt) = CLng(Num2(a(r, 5))) And UCase(b(i).desc) = UCase(Txt(a(r, 9))) And b(i).desc <> "" And (Not RealBillNo(b(i).billNo) Or Not RealBillNo(Txt(a(r, 4)))) Then
+                            AddFind "CLAIM", "bill", b(i).veh, b(i).amount, Short(b(i).veh) & ": """ & b(i).desc & """ of " & DM(b(i).dt) & " (" & Rs(b(i).amount) & ") was already charged in SSFC's " & mon & " statement"
+                        End If
+                    End If
+                Next i
+            End If
+        End If
+    Next r
+    ' last month's trips that neither its statement nor this one has
+    If Not hasPrev Then Exit Sub
+    For i = 1 To nT
+        If t(i).trRow > 0 Then seen.SetItem t(i).veh & "|" & UCase(Txt(aTR(t(i).trRow, cTrip))), True
+    Next i
+    Dim vs As String, tn As String, due As Double
+    For r = TR_HDR_ROWS + 1 To gRowsTR
+        If Num(aTR(r, cLW)) > 0 Then
+            If MonthOfCell(aTR(r, cMonth), aTR(r, cLoadDate)) = prev Then
+                vs = NormVeh(aTR(r, cVeh)): tn = Txt(aTR(r, cTrip))
+                If Not seen.Exists(vs & "|" & UCase(tn)) Then
+                    due = Num(aTR(r, cBhada)) - Num(aTR(r, cDslAmt))
+                    AddFind "CLAIM", "trip", vs, due, Short(vs) & " " & tn & " (row " & r & ", loaded " & DM(CDateOr0(aTR(r, cLoadDate))) & ", " & Num(aTR(r, cLW)) & " T) is in neither SSFC's " & Format(prev, "mmm yyyy") & " statement nor this one - unpaid: freight less diesel " & Rs(due)
+                End If
+            End If
+        End If
+    Next r
+End Sub
+
+' the same trip twice in this statement
+Private Sub CheckRepeats()
+    Dim i As Long, j As Long
+    For i = 2 To nT
+        For j = 1 To i - 1
+            If t(i).veh = t(j).veh And Abs(t(i).loadWt - t(j).loadWt) < 0.011 And t(i).loadDate > 0 And t(i).loadDate = t(j).loadDate Then
+                AddFind "CHECK", "trip", t(i).veh, t(i).diesel, Short(t(i).veh) & " trip loaded " & DM(t(i).loadDate) & " (" & t(i).loadWt & " T) is in this statement twice - its diesel " & Rs(t(i).diesel) & " and cash office are charged twice too"
+                Exit For
+            End If
+        Next j
     Next i
 End Sub
 
-Sub RestoreLastRun()
-    Dim wsTR As Worksheet, ws As Worksheet
+Private Function RealBillNo(ByVal s As String) As Boolean
+    RealBillNo = (Trim(s) <> "" And Trim(s) <> "0" And Trim(s) <> "-")
+End Function
+
+' a sheet of this workbook, or Nothing
+Private Function FindSheet(ByVal nm As String) As Worksheet
     On Error Resume Next
-    Set wsTR = ThisWorkbook.Worksheets(TR_SHEET)
-    Set ws = ThisWorkbook.Worksheets(BAK_SHEET)
-    On Error GoTo 0
-    If ws Is Nothing Or wsTR Is Nothing Then MsgBox "No backup found.", vbExclamation: Exit Sub
-    If MsgBox("Restore the Trip Register to the backup?" & vbLf & ws.Range("A1").Value, vbYesNo + vbQuestion, "Restore") <> vbYes Then Exit Sub
-    FindRegisterColumns wsTR
-    Dim last As Long, r As Long, rw As Long, cc As Long, hasAA As Boolean
-    hasAA = (UCase(Trim(CStr(ws.Range("L2").Value))) = "AA")
-    last = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
-    Application.Calculation = xlCalculationManual
-    ' a trip row backed up twice keeps its first (older) values
-    For r = last To 3 Step -1
-        rw = CLng(ws.Cells(r, 1).Value)
-        If rw > TR_HDR_ROWS Then
-            wsTR.Cells(rw, cY).Value = ws.Cells(r, 2).Value
-            For cc = 0 To 7
-                wsTR.Cells(rw, cAD + cc).Value = ws.Cells(r, 3 + cc).Value
-            Next cc
-            If hasAA Then wsTR.Cells(rw, cAA).Value = ws.Cells(r, 12).Value
-        End If
-    Next r
-    Application.Calculation = xlCalculationAutomatic
-    Application.Calculate
-    MsgBox "Restored " & (last - 2) & " rows.", vbInformation
-End Sub
+    Set FindSheet = ThisWorkbook.Worksheets(nm)
+End Function
+
+' a sheet of this workbook, made (at the end) when it isn't there
+Private Function SheetNamed(ByVal nm As String) As Worksheet
+    Dim sh As Worksheet
+    Set sh = FindSheet(nm)
+    If sh Is Nothing Then
+        Set sh = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
+        sh.Name = nm
+    End If
+    Set SheetNamed = sh
+End Function
+
+' the last row with anything in column A (End(xlUp) stops short when a filter hides rows)
+Private Function LastRowOf(ws As Worksheet) As Long
+    Dim r As Long
+    r = ws.UsedRange.Row + ws.UsedRange.Rows.Count - 1
+    Do While r > 1
+        If Not IsEmpty(ws.Cells(r, 1).Value) Then Exit Do
+        r = r - 1
+    Loop
+    LastRowOf = r
+End Function
 
 '==================================================================
 '  CONFIG (optional keyword -> column overrides)
 '==================================================================
 Private Sub EnsureConfig()
     Dim ws As Worksheet
-    On Error Resume Next
-    Set ws = ThisWorkbook.Worksheets(CFG_SHEET)
-    On Error GoTo 0
+    Set ws = FindSheet(CFG_SHEET)
     If Not ws Is Nothing Then Exit Sub
     Set ws = ThisWorkbook.Worksheets.Add(After:=ThisWorkbook.Worksheets(ThisWorkbook.Worksheets.Count))
     ws.Name = CFG_SHEET
@@ -1599,10 +2158,17 @@ End Sub
 Private Function LoadMap() As Collection
     Dim ws As Worksheet, c As New Collection, r As Long, last As Long
     Set ws = ThisWorkbook.Worksheets(CFG_SHEET)
-    last = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    Dim key As String, code As String
+    last = LastRowOf(ws)
     For r = 2 To last
-        If Trim(CStr(ws.Cells(r, 1).Value)) <> "" Then
-            c.Add Array(UCase(Trim(CStr(ws.Cells(r, 1).Value))), UCase(Trim(CStr(ws.Cells(r, 2).Value))))
+        key = UCase(Txt(ws.Cells(r, 1).Value)): code = UCase(Txt(ws.Cells(r, 2).Value))
+        If key <> "" Then
+            If code = "SKIP" Or HeadIndex(code) >= 0 Then
+                c.Add Array(key, code)
+            Else
+                ' anything else could post over a formula or the wrong column
+                AddFind "CHECK", "config", "", 0, "'" & CFG_SHEET & "' row " & r & ": """ & code & """ is not a deduction column (AD AE AF AG AH AI AJ AK AA or SKIP) - that row was ignored"
+            End If
         End If
     Next r
     Set LoadMap = c
@@ -1623,19 +2189,21 @@ Private Function KindOf(ByVal label As String) As String
     If Trim(s) = "" Then Exit Function
     If InStr(s, " NET ") > 0 Then KindOf = "net": Exit Function
     If InStr(s, " TOTAL ") > 0 Then KindOf = "total": Exit Function
-    Dim rto As Boolean: rto = (InStr(s, "RTO") > 0 Or InStr(s, "R T O") > 0)
+    Dim rto As Boolean: rto = (InStr(s, " RTO") > 0 Or InStr(s, " R T O ") > 0 Or InStr(s, "LESSRTO") > 0)
     If rto And (InStr(s, "CHAL") > 0 Or InStr(s, "FINE") > 0) Then KindOf = "rtoChallan": Exit Function
     If rto And (InStr(s, "ENT") > 0 Or InStr(s, "TAX") > 0 Or InStr(s, "PERMIT") > 0) Then KindOf = "rtoEntry": Exit Function
     If rto Then KindOf = "rtoChallan": Exit Function
-    If InStr(s, "FAST") > 0 Or InStr(s, "TOLL") > 0 Then KindOf = "fastag": Exit Function
+    If InStr(s, "BREAKFAST") > 0 Or InStr(s, "LUNCH") > 0 Or InStr(s, "DINNER") > 0 Then KindOf = "fooding": Exit Function
+    If InStr(s, "FASTNER") > 0 Or InStr(s, "FASTENER") > 0 Or InStr(s, "OVERHAUL") > 0 Or InStr(s, "NUMBER PLATE") > 0 Then KindOf = "maint": Exit Function
+    If InStr(s, "FAST") > 0 Or InStr(s, " TOLL") > 0 Then KindOf = "fastag": Exit Function
     If InStr(s, "INSTAL") > 0 Or InStr(s, "INSTL") > 0 Or InStr(s, " EMI ") > 0 Or InStr(s, "LOAN") > 0 Then KindOf = "emi": Exit Function
-    If InStr(s, "TYRE") > 0 Or InStr(s, "TIRE") > 0 Or InStr(s, "TYER") > 0 Then KindOf = "tyre": Exit Function
-    If InStr(s, "OVER") > 0 Or InStr(s, "UNLOAD") > 0 Or InStr(s, "OVLD") > 0 Then KindOf = "lessOver": Exit Function
-    If InStr(s, "DOC") > 0 Then KindOf = "docExp": Exit Function
+    If InStr(s, "TYRE") > 0 Or InStr(s, " TIRE") > 0 Or InStr(s, "TYER") > 0 Then KindOf = "tyre": Exit Function
+    If InStr(s, " OVER") > 0 Or InStr(s, "LESSOVER") > 0 Or InStr(s, "UNLOAD") > 0 Or InStr(s, "UNLODING") > 0 Or InStr(s, "OVLD") > 0 Then KindOf = "lessOver": Exit Function
+    If InStr(s, " DOC") > 0 Then KindOf = "docExp": Exit Function
     If InStr(s, "UNION") > 0 Then KindOf = "union": Exit Function
     If InStr(s, "GPS") > 0 Then KindOf = "gps": Exit Function
     If InStr(s, "SHORT") > 0 Then KindOf = "shortage": Exit Function
-    If InStr(s, " LD ") > 0 Or InStr(s, " L D ") > 0 Or InStr(s, "LATE") > 0 Or InStr(s, "DELAY") > 0 Or InStr(s, "DETENTION") > 0 Then KindOf = "ld": Exit Function
+    If InStr(s, " LD ") > 0 Or InStr(s, " L D ") > 0 Or InStr(s, " LATE ") > 0 Or InStr(s, "DELAY") > 0 Or InStr(s, "DETENTION") > 0 Then KindOf = "ld": Exit Function
     If InStr(s, "PENAL") > 0 Or InStr(s, "FINE") > 0 Then KindOf = "penalty": Exit Function
     If InStr(s, "FOOD") > 0 Or InStr(s, "KHANA") > 0 Or InStr(s, "MEAL") > 0 Then KindOf = "fooding": Exit Function
     If InStr(s, "MAINT") > 0 Or InStr(s, "MANT") > 0 Or InStr(s, "REPAIR") > 0 Or InStr(s, "DEEP") > 0 Or InStr(s, "SERVICE") > 0 Or InStr(s, "WORKSHOP") > 0 Then KindOf = "maint": Exit Function
@@ -1953,7 +2521,7 @@ Private Function OtherRouteOfRate(ByVal rate As Double, ByVal port As String, By
     On Error GoTo 0
     If ws Is Nothing Then Exit Function
     Dim r As Long, last As Long
-    last = ws.Cells(ws.Rows.Count, 1).End(xlUp).Row
+    last = LastRowOf(ws)
     For r = 2 To last
         If Abs(NZ(ws.Cells(r, 3)) - rate) < 0.5 Then
             If Not (UCase(Trim(CStr(ws.Cells(r, 1).Value))) = UCase(Trim(port)) And UCase(Trim(CStr(ws.Cells(r, 2).Value))) = UCase(Trim(dest))) Then
@@ -2020,6 +2588,7 @@ End Function
 
 ' a heading as a key: "Price/Ton" -> "priceton", "SSFC Diesel Ltr " -> "ssfcdieselltr"
 Private Function KeyOf(ByVal v As Variant) As String
+    If IsError(v) Then Exit Function
     KeyOf = LCase(Replace(AlnumOnly(UCase(CStr(v))), " ", ""))
 End Function
 
@@ -2040,15 +2609,71 @@ Private Function HasAlpha(ByVal s As String) As Boolean
     Next i
 End Function
 
+' a cell as a number, also when typed as text: "1,250", "Rs 1,250/-", "(500)", "500-"
 Private Function Num(ByVal v As Variant) As Double
-    On Error Resume Next
     If IsEmpty(v) Or IsError(v) Then Exit Function
     If VarType(v) = vbString Then
-        Dim s As String: s = Replace(Replace(Trim(CStr(v)), ",", ""), ChrW(8377), "")
-        If IsNumeric(s) And s <> "" Then Num = CDbl(s)
-    ElseIf IsNumeric(v) Then
-        Num = CDbl(v)
+        Dim s As String: s = CleanNum(CStr(v))
+        If s <> "" Then Num = CDbl(s)
+    ElseIf VarType(v) <> vbDate And VarType(v) <> vbBoolean Then
+        If IsNumeric(v) Then Num = CDbl(v)
     End If
+End Function
+
+' a serial from a date cell, or a number
+Private Function Num2(ByVal v As Variant) As Double
+    If VarType(v) = vbDate Then Num2 = CDbl(CDate(v)) Else Num2 = Num(v)
+End Function
+
+Private Function IsNum(ByVal v As Variant) As Boolean
+    If IsEmpty(v) Or IsError(v) Then Exit Function
+    If VarType(v) = vbString Then
+        IsNum = (CleanNum(CStr(v)) <> "")
+    ElseIf VarType(v) <> vbDate And VarType(v) <> vbBoolean Then
+        IsNum = IsNumeric(v)
+    End If
+End Function
+
+' the digits of an amount typed as text, "" when it isn't one
+Private Function CleanNum(ByVal s As String) As String
+    Dim neg As Boolean, i As Long, ch As String, dots As Long, digits As Long
+    s = Replace(Replace(Replace(UCase(Trim(s)), ",", ""), ChrW(8377), ""), " ", "")
+    If Right(s, 2) = "/-" Then s = Left(s, Len(s) - 2)
+    If Left(s, 3) = "RS." Then s = Mid(s, 4)
+    If Left(s, 2) = "RS" Then s = Mid(s, 3)
+    If Len(s) > 2 And Left(s, 1) = "(" And Right(s, 1) = ")" Then neg = True: s = Mid(s, 2, Len(s) - 2)
+    If Left(s, 1) = "-" Then
+        neg = Not neg: s = Mid(s, 2)
+    ElseIf Right(s, 1) = "-" Then
+        neg = Not neg: s = Left(s, Len(s) - 1)
+    End If
+    If Len(s) = 0 Or Len(s) > 15 Then Exit Function
+    For i = 1 To Len(s)
+        ch = Mid(s, i, 1)
+        If ch = "." Then
+            dots = dots + 1
+        ElseIf ch >= "0" And ch <= "9" Then
+            digits = digits + 1
+        Else
+            Exit Function
+        End If
+    Next i
+    If dots > 1 Or digits = 0 Then Exit Function
+    CleanNum = IIf(neg, "-", "") & s
+End Function
+
+' a cell as trimmed text ("" for an error)
+Private Function Txt(ByVal v As Variant) As String
+    If IsEmpty(v) Or IsError(v) Then Exit Function
+    Txt = Trim(CStr(v))
+End Function
+
+' the vehicles of the statement (one in two tables counts once)
+Private Function VehCount() As Long
+    Dim i As Long
+    For i = 1 To nV
+        If VehIndex(v(i).veh) = i Then VehCount = VehCount + 1
+    Next i
 End Function
 
 Private Function NZ(c As Range) As Double
@@ -2102,15 +2727,4 @@ Private Function ColLetter(ByVal nCol As Long) As String
         nCol = (nCol - 1) \ 26
     Loop
     ColLetter = s
-End Function
-
-Private Function ColNumFromLetter(ByVal s As String) As Long
-    Dim i As Long, n As Long
-    s = UCase(Trim(s))
-    If s = "" Then Exit Function
-    For i = 1 To Len(s)
-        If Mid(s, i, 1) < "A" Or Mid(s, i, 1) > "Z" Then Exit Function
-        n = n * 26 + (Asc(Mid(s, i, 1)) - 64)
-    Next i
-    ColNumFromLetter = n
 End Function
