@@ -145,6 +145,16 @@ export function bulkerSvg(opts = {}) {
 </svg>`;
 }
 
+// The same bulker as a small picture for a list: a few flat shapes, no gradients, so ten
+// of them cost less than one full drawing. fill: 0 (empty) … 1 (as full as it gets)
+export function bulkerThumb(fill = 0) {
+  const y = r1(27 - 15 * Math.min(1, Math.max(0, fill)));
+  return `<svg class="bulker-thumb" viewBox="0 0 106 40" aria-hidden="true"><path d="M8,3 H76 Q82,3 82,10 V23 L44,30 L4,24 V10 Q4,3 8,3 Z" fill="#e39a26"/><path d="M8,3 H76 Q81,3 82,8 H4 Q5,3 8,3 Z" fill="#1f3b8f"/>
+    <path d="M9,11 H77 V22 L44,27 L9,23 Z" fill="#1b2229"/>${fill > 0 ? `<path d="M9,${y} H77 V22 L44,27 L9,23 Z" fill="#f1efe8"/>` : ''}
+    <path d="M6,31 H100" stroke="#474d55" stroke-width="2"/><path d="M87,31 V14 Q87,10 91,10 H99 Q102,10 102.5,13 L104,26 V31 Z" fill="#fff" stroke="#aab1b8" stroke-width=".8"/><path d="M96,13 H100.5 L102,21 H96 Z" fill="#2b3a49"/>
+    ${[13, 22, 31, 78, 87, 98].map((x) => `<circle cx="${x}" cy="34" r="4" fill="#23262b"/><circle cx="${x}" cy="34" r="1.6" fill="#c3c9cf"/>`).join('')}</svg>`;
+}
+
 // One lane per trip on a shared day axis: started → diesel fills → loaded →
 // fills → unloaded (or today, for one still on the road).
 // rows: [{ label, sub, start, load, unload, fills: [iso], best, live, mark }]

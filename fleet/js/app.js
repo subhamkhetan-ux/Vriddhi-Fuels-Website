@@ -11,10 +11,9 @@ import { monthlyTrend, PARTS, rateChanges, rateEras, routes as trendRoutes, summ
 import {
   CHARGE_RULES, defaultSettings, driverCheck, monthlyCharges, tyreBill, routeFor, routePairs, tripKms, vehicleFlags, withDefaults,
 } from './rules.js';
-import { demoData } from './demo.js';
 import { bookFromSheetJS, extractFleet } from './parse.js';
 import { memoryStore, supabaseStore } from './store.js';
-import { bulkerSvg, lanesLegend, lanesSvg, RTO_GROSS, TAGLINE } from './bulker.js';
+import { bulkerSvg, bulkerThumb, lanesLegend, lanesSvg, RTO_GROSS, TAGLINE } from './bulker.js';
 import { byDriver, liveBehind, performance, SLOW_DAYS, STAGES } from './perf.js';
 import { liveTrips } from './live.js';
 import { sameDriver } from './drivers.js';
@@ -27,11 +26,6 @@ import { loanFromTerms, loanStatus, loansSummary, ordinal, parseSchedule, sugges
 import { dayBook, entries as dayEntries, KINDS as DAY_KINDS, ranges as dayRanges, shiftRange, sums as daySums } from './daybook.js';
 import { blocking, compareUploads } from './changes.js';
 import { plateText } from './bulker.js';
-import {
-  daybookPagesSvg, driverBriefSvg, driverPagesSvg, loansPagesSvg, ownerBriefSvg, fleetPagesSvg, PAGE, PAGE_PT, reconPagesSvg, roadCardSvg, ssfcCheckPagesSvg, ssfcPagesSvg, tripCardSvg, vehiclePagesSvg,
-} from './share-svg.js';
-import { compactStatement, expandStatement, KINDS as SSFC_KINDS, readStatement, statementFromText } from './ssfcstmt.js';
-import { findingKey, reconcile, settledView } from './ssfcrecon.js';
 import { brandFontCss, bulkerCss, canShareFiles, hindiFontCss, download, jpegFromSvg, pdfFromSvgs, pdfText, toDataUrl, zipBlob } from './render.js';
 import {
   addDays, addMonths, dateYear, daysBetween, esc, fmtDate, indian, litres, localToday, longDate, money, monthLong, monthName, monthOf,
@@ -41,6 +35,17 @@ import {
 const SUPABASE_JS = 'https://esm.sh/@supabase/supabase-js@2';
 const SHEETJS = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs';
 const BRAND = '<img class="brand-mark" src="assets/logo-mark.png" alt=""><span>Shree Shyam <b>Fleet</b></span>';
+
+// Opened only now and then, so loaded when they're first needed, not with the app:
+// the share pictures, and the reader and checks of SSFC's statement
+let Pics = null;
+const loadPics = async () => { Pics = Pics || await import('./share-svg.js'); };
+let Ssfc = null;
+const loadSsfc = async () => {
+  if (Ssfc) return;
+  const [stmt, recon] = await Promise.all([import('./ssfcstmt.js'), import('./ssfcrecon.js')]);
+  Ssfc = { ...stmt, ...recon, SSFC_KINDS: stmt.KINDS };
+};
 
 const root = document.getElementById('app');
 const state = {
@@ -161,6 +166,7 @@ async function boot() {
   const cfg = window.FLEET_CONFIG || {};
   if (params.has('demo')) {
     state.demo = true;
+    const { demoData } = await import('./demo.js');
     state.store = memoryStore(demoData(today()), { settings: demoSettings() });
     state.ssfcStmts = null;
     return enter();
@@ -334,27 +340,36 @@ async function signOut() {
 // ---------------------------------------------------------------------------
 // shell + routing
 // ---------------------------------------------------------------------------
+// line icons (24 × 24), drawn in the text's colour
+const ICON = {
+  home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', daybook: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3', trips: 'M6 7a2 2 0 100-4 2 2 0 000 4zM18 21a2 2 0 100-4 2 2 0 000 4zM6 7v6a4 4 0 004 4h6',
+  truck: 'M2 6h12v10H2zM14 10h4l4 3v3h-8zM6.5 19a2 2 0 100-4 2 2 0 000 4zM17.5 19a2 2 0 100-4 2 2 0 000 4z', driver: 'M12 11a4 4 0 100-8 4 4 0 000 8zM4 21c0-4 3.6-7 8-7s8 3 8 7',
+  tyre: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM12 3v5.500M12 15.500V21M3 12h5.500M15.5 12H21', bank: 'M3 9l9-5 9 5zM5 9v8M10 9v8M14 9v8M19 9v8M3 20h18',
+  loan: 'M3 6h18v12H3zM3 10h18M7 15h4', diesel: 'M5 21V4h9v17M3 21h13M8 8h3M14 10h3v7a1.5 1.5 0 003 0V9l-3-3', setup: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM9 19.500a2.5 2.5 0 100-5 2.5 2.5 0 000 5z',
+  more: 'M4 7h16M4 12h16M4 17h16', book: 'M5 4h11a3 3 0 013 3v13H8a3 3 0 01-3-3zM5 17a3 3 0 013-3h11',
+};
+const icon = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
 // [href, name, name on a phone, icon, on a phone it's under More]
-const TABS = [['#/', 'Home', '', '🏠'], ['#/daybook', 'Day book', '', '📒'], ['#/trips', 'Trips', '', '🧾'], ['#/vehicles', 'Vehicles', 'Trucks', '🚛', true], ['#/drivers', 'Drivers', '', '👤', true],
-  ['#/costs', 'Tyre & Fastag', 'Tyres & Fastag', '🛞', true], ['#/ssfc', 'SSFC', 'SSFC account', '🏦', true], ['#/loans', 'Loans', 'Loans & EMI', '💳', true], ['#/diesel', 'Diesel', '', '⛽'], ['#/setup', 'Setup', '', '⚙️', true]];
+const TABS = [['#/', 'Home', '', 'home'], ['#/daybook', 'Day book', '', 'daybook'], ['#/trips', 'Trips', '', 'trips'], ['#/vehicles', 'Vehicles', 'Trucks', 'truck', true], ['#/drivers', 'Drivers', '', 'driver', true],
+  ['#/costs', 'Tyre & Fastag', 'Tyres & Fastag', 'tyre', true], ['#/ssfc', 'SSFC', 'SSFC account', 'bank', true], ['#/loans', 'Loans', 'Loans & EMI', 'loan', true], ['#/diesel', 'Diesel', '', 'diesel'], ['#/setup', 'Setup', '', 'setup', true]];
 
 function renderShell() {
   root.innerHTML = `
     <header class="top">
       <a class="brand" href="#/">${BRAND}</a>
-      ${state.demo ? '<span class="pill warn-pill" title="Nothing you do here is saved">Demo<span class="hide-sm"> · made-up data</span></span>' : ''}
+      ${state.demo ? '<span class="pill warn-pill" title="Nothing you do here is saved">Demo<span class="hide-md"> · made-up data</span></span>' : ''}
       ${state.localOnly ? '<span class="pill info-pill" title="Read from a file on this device; not saved">This device only</span>' : ''}
       ${state.preview ? '<span class="pill info-pill" title="This file was opened but not saved">Preview · not saved</span>' : ''}
+      <nav class="tabs" aria-label="Sections">
+        ${TABS.map(([href, name, , ic, more]) => `<a href="${href}" data-tab="${href}"${more ? ' class="in-more"' : ''}>${icon(ic)}${name}</a>`).join('')}
+        <button class="more-tab" type="button" id="more-tab" aria-haspopup="dialog">${icon('more')}More</button>
+      </nav>
       <span class="spacer"></span>
       <a class="btn ghost small hide-sm" href="../ledger/">Ledger ↗</a>
       ${themeButton()}
       <span class="who">${esc(state.me ? state.me.email : '')}</span>
-      <button class="btn ghost small" id="signout">${state.demo ? 'Leave demo' : state.client ? 'Sign out' : 'Close'}</button>
+      <button class="btn ghost small" id="signout">${state.demo ? 'Leave' : state.client ? 'Sign out' : 'Close'}</button>
     </header>
-    <nav class="tabs" aria-label="Sections">
-      ${TABS.map(([href, name, , icon, more]) => `<a href="${href}" data-tab="${href}"${more ? ' class="in-more"' : ''}><i class="tab-ic" aria-hidden="true">${icon}</i>${name}</a>`).join('')}
-      <button class="more-tab" type="button" id="more-tab" aria-haspopup="dialog"><i class="tab-ic" aria-hidden="true">☰</i>More</button>
-    </nav>
     <div id="newer"></div>
     <div id="mac-up"></div>
     <main id="main"></main>`;
@@ -372,8 +387,8 @@ function moreSheet() {
   wrap.className = 'share-sheet more-sheet';
   wrap.innerHTML = `<div class="share-box more-box" role="dialog" aria-modal="true" aria-label="More">
     <div class="row-between"><h3>More</h3><button class="icon" data-close aria-label="Close">✕</button></div>
-    <nav class="more-list">${TABS.filter((x) => x[4]).map(([href, name, short, icon]) => `<a href="${href}"><i aria-hidden="true">${icon}</i>${esc(short || name)}</a>`).join('')}
-      <a href="../ledger/"><i aria-hidden="true">📗</i>Ledger app ↗</a></nav>
+    <nav class="more-list">${TABS.filter((x) => x[4]).map(([href, name, short, ic]) => `<a href="${href}">${icon(ic)}${esc(short || name)}</a>`).join('')}
+      <a href="../ledger/">${icon('book')}Ledger app ↗</a></nav>
   </div>`;
   document.body.append(wrap);
   const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); window.removeEventListener('hashchange', close); };
@@ -656,7 +671,7 @@ function periodHtml() {
   const per = periods(today(), monthOf(state.data.latest));
   const p = currentPeriod();
   const c = state.custom || { from: per.fy.from, to: monthOf(today()) };
-  return `<div class="chips period" role="group" aria-label="Period">
+  return `<div class="chips period scroll-sm" role="group" aria-label="Period">
     ${PERIOD_KEYS.map((k) => `<button class="chip${p.key === k ? ' on' : ''}" data-period="${k}" aria-pressed="${p.key === k}">${k === 'custom' ? 'Custom' : per[k].label}</button>`).join('')}
   </div>
   ${p.key === 'custom' ? `<form class="custom-range" id="period-range">
@@ -823,28 +838,24 @@ async function viewHome() {
   if (recentFastag.length) todo.push({ kind: 'warn', href: '#/costs/fastag', text: `Fastag: ${plural(recentFastag.length, 'charge')} out of the usual trend in the last 3 months` });
   if (drivers.missing.length) todo.push({ kind: 'info', href: '#/setup', text: `Driver salary not set for ${drivers.missing.map((m) => m.route).join(', ')} — set it in Setup to check driver pay` });
   if (![...kms.values()].some((k) => k.km)) todo.push({ kind: 'info', href: '#/setup', text: 'Add each route\'s round trip (RTD/Trip in Km) to the Rates sheet, or its distance in Setup, to see km, mileage and cost per km' });
-  const onTrip = status.filter((s) => s.state !== 'idle');
   const loaded = status.filter((s) => s.state === 'loaded');
   const empty = status.filter((s) => s.state === 'empty');
   const idle = status.filter((s) => s.state === 'idle');
   const hu = state.ui.home || (state.ui.home = { sort: 'income', table: false });
   const roadLine = [loaded.length ? `${loaded.length} loaded → ${summarisePlaces(loaded.map((s) => s.trip.dest)).replace(/^\d+ → /, '')}` : '', empty.length ? `${empty.length} going to load` : '', `${idle.length} idle`].filter(Boolean).join(' · ');
   const TODO_N = 3;
+  const picked = pickedTruck();
   setMain(`
-    <section class="card greet greet-row logo-hero${play ? ' play' : ''}">
-      ${logoMark()}<div><h1 class="logo-word" aria-label="Shree Shyam Logistics"></h1>
-      <p class="greet-dates"><span><b>${esc(longDate(today()))}</b></span>
-      <span>Trip Register updated until <b>${esc(d.latest ? dateYear(d.latest) : '—')}</b></span></p></div>
+    <section class="now" id="now">
+      <div class="now-top"><h1>${esc(longDate(today()))}</h1>${shareBtn('share-road')}
+        <p class="muted small">${esc(roadLine)} · register updated until <b>${esc(d.latest ? dateYear(d.latest) : '—')}</b></p></div>
+      <div class="now-grid">
+        <div class="tk-list" role="group" aria-label="Trucks">${status.map((s) => truckTile(s, s.veh === picked)).join('')}</div>
+        <div class="stage" id="stage" aria-live="polite">${stageHtml(picked, { first: play })}</div>
+      </div>
     </section>
 
     ${tripCounterHtml()}
-
-    <section class="card">
-      <div class="row-between"><h3>On the road now</h3>${shareBtn('share-road')}</div>
-      <p class="road-line">${esc(roadLine)}</p>
-      <div class="road-list">${derived().liveTrips.map(roadRow).join('')}${idle.map(idleRow).join('')}</div>
-      <p class="muted small">Tap a truck for its diesel slips and trip.</p>
-    </section>
 
     ${todo.length ? `<section class="card"><h3>Needs a look <span class="muted small">${todo.length}</span></h3><div class="todos">${todo.slice(0, hu.allTodo ? 12 : TODO_N).map((t) => `<a class="todo ${t.kind}" href="${t.href}">${esc(t.text)}</a>`).join('')}</div>
       ${todo.length > TODO_N ? `<button class="btn ghost small todo-more" id="todo-more" type="button">${hu.allTodo ? 'Show fewer' : `Show ${Math.min(12, todo.length) - TODO_N} more`}</button>` : ''}</section>` : ''}
@@ -856,11 +867,12 @@ async function viewHome() {
   document.getElementById('todo-more')?.addEventListener('click', () => { hu.allTodo = !hu.allTodo; rerender(); });
   renderDashboard(document.getElementById('dash'));
   bindPeriod(document.getElementById('trip-counter'));
-  main().querySelectorAll('[data-sheet]').forEach((a) => a.addEventListener('click', (e) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;        // a new tab: the vehicle's page
-    e.preventDefault();
-    vehicleSheet(a.dataset.sheet);
-  }));
+  document.getElementById('now').addEventListener('click', (e) => {
+    const tile = e.target.closest('[data-truck]');
+    if (tile) pickTruck(tile.dataset.truck);
+    const sheet = e.target.closest('[data-sheet]');
+    if (sheet) vehicleSheet(sheet.dataset.sheet);
+  });
   main().querySelectorAll('[data-scroll]').forEach((b) => b.addEventListener('click', () => document.getElementById(b.dataset.scroll)?.scrollIntoView({ behavior: 'smooth', block: 'start' })));
   document.getElementById('share-road')?.addEventListener('click', () => sharePictures('Share the fleet', [roadOption(), fleetOption()]));
 }
@@ -905,35 +917,86 @@ function projHtml(pr, { full = false } = {}) {
     <div class="ln total"><span>Projected trip income</span><b class="${signed(pr.before)}">${rupees(pr.before)}</b></div></div>
     <p class="muted small">Freight, the diesel logged in HSD Data and any driver advance are actual; the rest is what this vehicle / route usually costs${pr.usual != null ? ` (trips on the route usually make ${rupees(pr.usual)} on the same basis)` : ''}. ${esc(month)}</p>`;
 }
-// a truck on the road, in one compact row: where it is, how far along, on pace or not, its diesel
-function roadRow(lt) {
-  const t = lt.t;
-  const p = lt.pace;
-  const who = driverNow(lt.veh);
-  const pace = p.best == null ? { cls: 'good', text: 'Just started' } : lt.status === 'late' ? { cls: 'late', text: `Late ${p.typical} d` } : lt.status === 'behind' ? { cls: 'behind', text: `Slow ${p.best} d` } : { cls: 'good', text: 'On time' };
-  const z = derived().tripDiesel.get(t.row);
-  const mf = derived().missingFills.get(t.row);
-  const done = lt.steps.filter((x) => x.done).length;
-  return `<a class="road-row ${pace.cls}" href="#/vehicle/${encodeURIComponent(lt.veh)}" data-sheet="${esc(lt.veh)}">
-    <span class="rr-top"><b class="rr-veh">${esc(shortVeh(lt.veh))}</b><span class="rr-route">${esc(t.port || '?')} → ${esc(t.dest || '?')}</span><span class="rr-pace ${pace.cls}">${esc(pace.text)}</span></span>
-    <span class="rr-pic">${bulkerFor(lt.stage === 'start' || lt.stage === 'out' ? null : t, { compact: true, veh: lt.veh, routeTrip: t })}</span>
-    <span class="rr-info">
-      <span class="rr-steps" aria-label="${done} of ${lt.steps.length} steps done">${lt.steps.map((x, i) => `<i class="${x.done ? 'done' : i === done ? 'next' : ''}"></i>`).join('')}</span>
-      <span class="rr-now">${esc(lt.phase.title)}</span>
-      <span class="rr-meta">Day ${lt.el}${lt.etaTypical ? ` · at ${esc(t.dest)} ~${dm(lt.etaTypical)}` : ''}${who ? ` · ${esc(who)}` : ''}</span>
-      ${dieselBarHtml(z, mf)}
-    </span>
-  </a>`;
+// ---- Home's trucks: a tile each, and the one picked shown whole ----
+const isLoaded = (lt) => !!lt && lt.stage !== 'start' && lt.stage !== 'out';
+function paceShort(lt) {
+  if (!lt) return { cls: 'idle', text: 'Idle' };
+  if (lt.pace.best == null) return { cls: 'good', text: 'Started' };
+  if (lt.status === 'late') return { cls: 'late', text: `Late ${lt.pace.typical} d` };
+  if (lt.status === 'behind') return { cls: 'behind', text: `Slow ${lt.pace.best} d` };
+  return { cls: 'good', text: 'On time' };
 }
-function idleRow(s) {
-  return `<a class="road-row idle" href="#/vehicle/${encodeURIComponent(s.veh)}" data-sheet="${esc(s.veh)}">
-    <span class="rr-top"><b class="rr-veh">${esc(shortVeh(s.veh))}</b><span class="rr-route">${s.last ? `Idle at ${esc(s.last.dest)}` : 'Idle'}</span><span class="rr-pace idle">${s.days != null ? `${s.days} d idle` : 'Idle'}</span></span>
-    <span class="rr-pic">${bulkerFor(null, { compact: true, veh: s.veh, routeTrip: s.last })}</span>
-    <span class="rr-info rr-meta">${s.last ? `Last trip ${esc(s.last.trip)}, unloaded ${dm(s.last.unloadDate)}` : 'No trip yet'}${driverNow(s.veh) ? ` · ${esc(driverNow(s.veh))}` : ''}</span>
-  </a>`;
+const liveOf = (veh) => derived().liveTrips.find((x) => x.veh === veh);
+// the truck last picked; at first the loaded one most behind, else any loaded one
+function pickedTruck() {
+  const { status, liveTrips: live } = derived();
+  if (status.some((s) => s.veh === state.ui.truck)) return state.ui.truck;
+  const loaded = live.filter(isLoaded).sort((a, b) => (b.pace.typical || 0) - (a.pace.typical || 0));
+  return (loaded[0] || live[0] || status[0] || {}).veh;
+}
+// how full a trip's load is against the best on its route around then (1 = as full as it gets)
+function loadShare(t) {
+  const b = t && t.loadWt ? derived().loads.get(t.row) : null;
+  return b && b.near ? { share: Math.min(1, t.loadWt / b.near), b } : null;
+}
+function truckTile(s, on) {
+  const lt = liveOf(s.veh);
+  const pace = paceShort(lt);
+  const full = isLoaded(lt) ? loadShare(lt.t) : null;
+  const where = lt ? `To ${(isLoaded(lt) ? lt.t.dest : lt.t.port) || '?'}` : s.last ? `At ${s.last.dest}` : 'No trip yet';
+  return `<button type="button" class="tk ${pace.cls}${on ? ' on' : ''}" data-truck="${esc(s.veh)}" aria-pressed="${on}">
+    <span class="tk-pic">${bulkerThumb(isLoaded(lt) ? (full ? full.share : 0.9) : 0)}</span>
+    <span class="tk-id"><b>${esc(shortVeh(s.veh))}</b><small>${esc(where)}</small><em>${esc(pace.text)}</em></span></button>`;
+}
+// a gauge of small bars, `share` of them lit
+function segGauge(share, label) {
+  const N = 16;
+  const lit = share > 0 ? Math.max(1, Math.round(Math.min(1, share) * N)) : 0;
+  return `<span class="seg" role="img" aria-label="${esc(label)}">${Array.from({ length: N }, (_, i) => `<i${i < lit ? ' class="lit"' : ''}></i>`).join('')}</span>`;
+}
+function stageHtml(veh, { first = false } = {}) {
+  const x = derived();
+  const s = x.status.find((v) => v.veh === veh);
+  if (!s) return '<p class="muted">No truck in the register yet.</p>';
+  const lt = liveOf(veh);
+  const t = lt ? lt.t : s.last;
+  const loaded = isLoaded(lt);
+  const full = loaded ? loadShare(t) : null;
+  const pace = paceShort(lt);
+  const z = t ? x.tripDiesel.get(t.row) : null;
+  const mf = t ? x.missingFills.get(t.row) : null;
+  const who = driverNow(veh);
+  const tone = mf ? 'warn' : dieselTone(z);
+  const pct = full ? Math.round(full.share * 100) : 0;
+  return `<div class="st-main">
+      <div class="st-head"><div><h2>${esc(veh)}</h2><p class="muted">${[t && routeOf(t), t && t.trip, who].filter(Boolean).map(esc).join(' · ')}</p></div>
+        ${full ? `<div class="st-pct"><b>${pct}%</b><small>of the best load</small></div>` : ''}</div>
+      <div class="st-truck ${first ? 'drive-in' : 'swap-in'}">${bulkerFor(loaded ? t : null, { compact: matchMedia('(max-width: 640px)').matches, animate: first, veh, routeTrip: t })}</div>
+      <div class="st-gauges">
+        <div class="gauge${loaded ? ' hot' : ''}"><span class="g-name">Load</span>${segGauge(full ? full.share : 0, full ? `${pct}% of the best load` : 'empty')}
+          <b>${loaded && t.loadWt ? `${t.loadWt.toFixed(2)} T` : 'Empty'}</b><small>${full ? (full.b.gapNear > 0.05 ? `${full.b.gapNear.toFixed(2)} T below the best then` : 'Best on the route then') : loaded ? '' : lt ? `loading at ${esc(t.port || '?')}` : 'waiting for a trip'}</small></div>
+        ${z && z.allotted ? `<div class="gauge ${tone}"><span class="g-name">Diesel${lt ? '' : ' · last trip'}</span>${segGauge(z.taken / z.allotted, `${L1(z.taken)} of ${L1(z.allotted)} allotted`)}
+          <b>${L1(z.taken)} <i>of ${L1(z.allotted)}${z.est ? ' (est.)' : ''}</i></b><small>${esc(dieselNote(z))}${mf ? ' · refill not entered?' : ''}</small></div>`
+    : '<div class="gauge"><span class="g-name">Diesel</span><b>—</b><small>no allotment for this trip</small></div>'}
+      </div>
+    </div>
+    <div class="st-trip">
+      <div class="st-trip-top"><b>${lt ? `Day ${lt.el}` : s.days != null ? `Idle ${s.days} d` : 'Idle'}</b><span class="st-pace ${pace.cls}">${esc(pace.text)}</span></div>
+      <p>${esc(lt ? lt.phase.title : s.last ? `Unloaded at ${s.last.dest}, ${dm(s.last.unloadDate)}` : 'No trip yet')}</p>
+      ${lt ? `<ol class="st-steps">${lt.steps.map((k, i) => { const done = lt.steps.map((v) => v.done).lastIndexOf(true); return `<li class="${i < done ? 'done' : i === done ? 'done here' : ''}"><b>${esc(k.name)}</b><small>${esc(k.place || '')}</small><em>${k.done ? dm(k.date) : k.best ? `best ${dm(k.best)}` : ''}</em></li>`; }).join('')}</ol>` : ''}
+      ${lt && lt.etaTypical ? `<p class="st-eta">At ${esc(t.dest)} about <b>${dm(lt.etaTypical)}</b></p>` : ''}
+      <div class="st-acts">${t ? `<button type="button" data-sheet="${esc(veh)}">Diesel slips</button><a href="#/trip/${t.row}">Trip</a>` : ''}<a href="#/vehicle/${encodeURIComponent(veh)}">Vehicle</a></div>
+    </div>`;
+}
+// another truck: only the stage is redrawn, not the page
+function pickTruck(veh) {
+  if (veh === state.ui.truck) return;
+  state.ui.truck = veh;
+  document.querySelectorAll('[data-truck]').forEach((b) => { const on = b.dataset.truck === veh; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  document.getElementById('stage').innerHTML = stageHtml(veh);
 }
 
-// the trip counter, under the logo: trips in the period — the fleet and each vehicle, a dot a trip coloured by its load
+// the trip counter: trips in the period — the fleet and each vehicle, a dot a trip coloured by its load
 function tripCounterHtml() {
   const d = state.data;
   const p = currentPeriod();
@@ -1244,6 +1307,13 @@ function dieselLine(z) {
   }
   return `${L1(z.taken)} of ${L1(z.allotted)}${z.extra > 0.5 ? ` — ${extraText(z)}` : ''} · balance after ${z.after > 0 ? '+' : z.after < 0 ? '−' : ''}${L1(z.after)}`;
 }
+// what its diesel means now: how much more may be filled, what's over, or the balance it left
+function dieselNote(z) {
+  const owedAll = z.after < -0.5 ? `${L1(-z.after)} owed in all` : '';
+  if (z.extra > 0.5) return [extraText(z), owedAll].filter(Boolean).join(' · ');
+  if (z.live) return z.mayTake > 0.5 ? `${L1(z.mayTake)} more may be filled` : `stop — no more this trip${owedAll ? ` (${owedAll})` : ''}`;
+  return `balance c/f ${z.after > 0.5 ? '+' : z.after < -0.5 ? '−' : ''}${L1(z.after)}`;
+}
 // a trip's diesel as a bar: full = the trip's allotment; the fill = taken (red past the allotment); a mark where
 // the trip has to stop when diesel is owed from before; and the balance it leaves
 function dieselBarHtml(z, mf = null) {
@@ -1253,16 +1323,12 @@ function dieselBarHtml(z, mf = null) {
   const limit = z.carryIn < -0.5 ? Math.max(0, A + z.carryIn) : null;           // what this trip may take after what's owed
   const tone = mf ? 'warn' : dieselTone(z);
   const bf = z.carryIn;                                                       // brought forward from the trips before
-  const owedAll = z.after < -0.5 ? `${L1(-z.after)} owed in all` : '';
-  const note = z.extra > 0.5 ? [extraText(z), owedAll].filter(Boolean).join(' · ')
-    : z.live ? (z.mayTake > 0.5 ? `${L1(z.mayTake)} more may be filled` : `stop — no more this trip${owedAll ? ` (${owedAll})` : ''}`)
-      : `balance c/f ${z.after > 0.5 ? '+' : z.after < -0.5 ? '−' : ''}${L1(z.after)}`;
   return `<span class="dbar ${tone}">
     <span class="dbar-top"><span>⛽ <b>${L1(z.taken)}</b> of ${L1(A)} allotted${z.est ? ' (est.)' : ''}</span><span class="dbar-bal ${bf < -BUFR(z).max - 0.5 ? 'bad-text' : bf < -0.5 ? 'warn-text' : bf > 0.5 ? 'good-text' : 'muted'}">Balance b/f ${bf > 0.5 ? '+' : bf < -0.5 ? '−' : ''}${L1(bf)}</span></span>
     <span class="dbar-track" role="img" aria-label="${esc(`${L1(z.taken)} of ${L1(A)} allotted`)}">
       <i class="dbar-fill" style="width:${pct(Math.min(z.taken, limit ?? A))}"></i>${limit != null && z.taken > limit ? `<i class="dbar-owed" style="left:${pct(limit)};width:${pct(Math.min(z.taken, A) - limit)}"></i>` : ''}${z.taken > A + 0.5 ? `<i class="dbar-over${XK(z) === 'buffer' ? ' buf' : ''}"></i>` : ''}${limit != null ? `<i class="dbar-limit" style="left:${pct(limit)}"></i>` : ''}
     </span>
-    <small>${esc(note)}${mf ? ' · refill not entered?' : ''}</small>
+    <small>${esc(dieselNote(z))}${mf ? ' · refill not entered?' : ''}</small>
   </span>`;
 }
 function dieselPanelHtml(z) {
@@ -1521,12 +1587,12 @@ async function viewDaybook() {
   m.querySelector('#share-drivers').addEventListener('click', () => sharePictures("Drivers' instructions (Hindi)", [{ label: 'हिंदी', make: async () => {
     const kit = await shareKit();
     const hi = await hindiFontCss();
-    return cardFiles(driverBriefSvg(driverBrief(state.data, briefCtx(), today()), { ...kit, fontCss: `${kit.fontCss}\n${hi}` }), `Driver instructions ${fmtDate(today())}`);
+    return cardFiles(Pics.driverBriefSvg(driverBrief(state.data, briefCtx(), today()), { ...kit, fontCss: `${kit.fontCss}\n${hi}` }), `Driver instructions ${fmtDate(today())}`);
   } }]));
-  m.querySelector('#share-owner').addEventListener('click', () => sharePictures("Owner's insight", [{ label: 'Insight', make: async () => cardFiles(ownerBriefSvg(ownerBrief(state.data, briefCtx(), today()), await shareKit()), `Daily insight ${fmtDate(today())}`) }]));
+  m.querySelector('#share-owner').addEventListener('click', () => sharePictures("Owner's insight", [{ label: 'Insight', make: async () => cardFiles(Pics.ownerBriefSvg(ownerBrief(state.data, briefCtx(), today()), await shareKit()), `Daily insight ${fmtDate(today())}`) }]));
   m.querySelector('#share-day')?.addEventListener('click', () => {
     const label = dayRangeText(ui.from, ui.to);
-    sharePictures('Day book', [{ label: 'Day book', make: async () => pageFiles(daybookPagesSvg(book, { ...(await shareKit()), label, what: ui.veh ? shortVeh(ui.veh) : '', driverOf: (v) => driverNow(v), loads: derived().loads, fills: derived().fills, flags: derived().irr.bySrc }), `Day book ${ui.from === ui.to ? fmtDate(ui.from) : `${fmtDate(ui.from)} to ${fmtDate(ui.to)}`}${ui.veh ? ` ${ui.veh}` : ''}`) }]);
+    sharePictures('Day book', [{ label: 'Day book', make: async () => pageFiles(Pics.daybookPagesSvg(book, { ...(await shareKit()), label, what: ui.veh ? shortVeh(ui.veh) : '', driverOf: (v) => driverNow(v), loads: derived().loads, fills: derived().fills, flags: derived().irr.bySrc }), `Day book ${ui.from === ui.to ? fmtDate(ui.from) : `${fmtDate(ui.from)} to ${fmtDate(ui.to)}`}${ui.veh ? ` ${ui.veh}` : ''}`) }]);
   });
 }
 
@@ -1780,11 +1846,11 @@ async function readStatementFile(f) {
   if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
     const text = await pdfText(f);
     if (!text.trim()) return { error: `${f.name} is a scanned copy — there's no text in it to read. Ask SSFC for the Excel file.` };
-    return statementFromText(text, { fileName: f.name });
+    return Ssfc.statementFromText(text, { fileName: f.name });
   }
   const XLSX = await loadSheetJS();
   const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellFormula: true, cellStyles: false, cellHTML: false, cellText: false });
-  return readStatement(bookFromSheetJS(XLSX, wb), { fileName: f.name });
+  return Ssfc.readStatement(bookFromSheetJS(XLSX, wb), { fileName: f.name });
 }
 async function addStatements(files) {
   const all = await ssfcStatements();
@@ -1798,7 +1864,7 @@ async function addStatements(files) {
       // a PDF doesn't replace the Excel file of the same month (the Excel has the bills)
       const had = all.get(st.month);
       if (had && !had.pdf && st.pdf) { errors.push(`${f.name}: ${monthLong(st.month)} is already in from the Excel file, which has the bills — kept that.`); continue; }
-      const c = compactStatement(st);
+      const c = Ssfc.compactStatement(st);
       if (had && had.settled) c.settled = had.settled;              // marked settled stays settled
       if (had && had.cleared) c.cleared = had.cleared;
       all.set(st.month, c);
@@ -1821,7 +1887,7 @@ function ssfcReport(month) {
   const key = `${month}|${state.rev}|${state.ssfcRev || 0}`;
   if (!state.ssfcReports || state.ssfcReportsOf !== state.data) { state.ssfcReports = new Map(); state.ssfcReportsOf = state.data; }
   if (state.ssfcReports.has(key)) return state.ssfcReports.get(key);
-  const all = [...state.ssfcStmts.values()].map(expandStatement);
+  const all = [...state.ssfcStmts.values()].map(Ssfc.expandStatement);
   const st = all.find((x) => x.month === month);
   if (!st) return null;
   let tyreExpected = null;
@@ -1829,7 +1895,7 @@ function ssfcReport(month) {
     const tb = derived().tyreBill;
     tyreExpected = new Map(tb.cells.filter((c) => c.month === month && c.expected != null).map((c) => [c.veh, c.expected]));
   } catch { /* no tyre rule */ }
-  const rep = reconcile(st, state.data, { others: all.filter((x) => x !== st), tyreExpected });
+  const rep = Ssfc.reconcile(st, state.data, { others: all.filter((x) => x !== st), tyreExpected });
   state.ssfcReports.set(key, rep);
   return rep;
 }
@@ -1846,7 +1912,7 @@ const SC_AREA = { trip: 'Trip', rate: 'Rate', diesel: 'Diesel', deduction: 'Dedu
 const SC_LEVEL = { bad: ['SSFC owes you / must explain', 'bad'], warn: ['Doesn\'t add up · ask for proof · post it', 'warn'], info: ['Good to know', 'info'] };
 
 async function viewSsfcCheck(month) {
-  const all = await ssfcStatements();
+  const [all] = await Promise.all([ssfcStatements(), loadSsfc()]);
   const months = [...all.keys()].sort();
   if (!month || !all.has(month)) month = months[months.length - 1] || '';
   const ui = state.ui.ssfcCheck || (state.ui.ssfcCheck = { area: '' });
@@ -1862,10 +1928,10 @@ async function viewSsfcCheck(month) {
   const t = rep.totals;
   const c = all.get(month);
   // what's still open: a month marked settled, or a finding ticked settled, drops out
-  const V = settledView(rep, c);
+  const V = Ssfc.settledView(rep, c);
   const chip = (m) => {
     const r = ssfcReport(m);
-    const v = r ? settledView(r, all.get(m)) : null;
+    const v = r ? Ssfc.settledView(r, all.get(m)) : null;
     const tag = !v ? '' : v.monthSettled ? ' <span class="sc-ok" title="Settled">✓</span>' : v.atStake > 0 ? ` <span class="sc-due">${money(v.atStake)}</span>` : '';
     return `<a class="chip${m === month ? ' on' : ''}" href="#/ssfc/check/${m}">${esc(monthName(m))}${tag}</a>`;
   };
@@ -1873,9 +1939,9 @@ async function viewSsfcCheck(month) {
   const earlier = months.filter((m) => m < latest && !(all.get(m) || {}).settled);
   const areas = [...new Set(V.open.map((x) => x.area))];
   const shown = V.open.filter((x) => !ui.area || x.area === ui.area);
-  const clearedOn = (x) => (c.cleared || {})[findingKey(x)];
+  const clearedOn = (x) => (c.cleared || {})[Ssfc.findingKey(x)];
   const item = (x, done = false) => {
-    const k = findingKey(x);
+    const k = Ssfc.findingKey(x);
     const btn = V.monthSettled || x.level === 'info' ? '' : done
       ? `<button class="sc-tick" type="button" data-reopen="${k}" title="Show it again">Reopen</button>`
       : `<button class="sc-tick" type="button" data-settle="${k}" title="Dealt with — stop showing it">✓ Settled</button>`;
@@ -1898,7 +1964,7 @@ async function viewSsfcCheck(month) {
       <td class="r">${rupees(v.cashOffice)}</td><td class="r">${rupees(v.dedTotal)}</td>
       <td class="r"><b>${v.net != null ? rupees(v.net) : '—'}</b>${netOff ? `<small class="warn-text"> yours ${rupees(v.regNet)}</small>` : ''}</td></tr>`;
   }).join('');
-  const st = expandStatement(c);
+  const st = Ssfc.expandStatement(c);
   const details = st.vehicles.map((v) => {
     const pairs = rep.pairs.filter((p) => p.veh === v.veh);
     const bills = st.expenses.filter((e) => e.veh === v.veh);
@@ -1909,9 +1975,9 @@ async function viewSsfcCheck(month) {
         <td class="r">${rupees(s.ssfcDiesel)}<small class="muted"> ${indian(s.ssfcLitres)} L</small></td><td class="r">${rupees(s.cashOffice)}</td><td class="r">${s.total != null ? rupees(s.total) : '—'}</td>
         <td>${r ? `<a href="#/trip/${r.row}">${esc(r.trip)}</a>` : '<span class="pill warn-pill">not in register</span>'}</td></tr>`).join('')}
       </tbody></table></div>
-      ${v.deductions.length ? `<div class="sc-deds">${v.deductions.map((d) => `<span><small>${esc(d.label)}</small><b>${rupees(d.amount)}</b><i>${esc((SSFC_KINDS[d.kind] || {}).name || d.kind)}</i></span>`).join('')}</div>` : ''}
+      ${v.deductions.length ? `<div class="sc-deds">${v.deductions.map((d) => `<span><small>${esc(d.label)}</small><b>${rupees(d.amount)}</b><i>${esc((Ssfc.SSFC_KINDS[d.kind] || {}).name || d.kind)}</i></span>`).join('')}</div>` : ''}
       ${bills.length ? `<div class="table-wrap"><table class="compact"><thead><tr><th>Bill date</th><th>What (as SSFC wrote it)</th><th>Head</th><th class="r">Amount</th></tr></thead><tbody>
-        ${bills.map((e) => `<tr><td>${e.date ? fmtDate(e.date) : '—'}</td><td>${esc(e.desc)}${e.def ? ' <span class="pill warn-pill">DEF</span>' : ''}${e.bill ? ` <small class="muted">#${esc(e.bill)}</small>` : ''}</td><td class="small">${esc(e.cat || (SSFC_KINDS[e.kind] || {}).name || '')}</td><td class="r">${rupees(e.amount)}</td></tr>`).join('')}
+        ${bills.map((e) => `<tr><td>${e.date ? fmtDate(e.date) : '—'}</td><td>${esc(e.desc)}${e.def ? ' <span class="pill warn-pill">DEF</span>' : ''}${e.bill ? ` <small class="muted">#${esc(e.bill)}</small>` : ''}</td><td class="small">${esc(e.cat || (Ssfc.SSFC_KINDS[e.kind] || {}).name || '')}</td><td class="r">${rupees(e.amount)}</td></tr>`).join('')}
       </tbody></table></div>` : ''}
     </details>`;
   }).join('');
@@ -1983,8 +2049,8 @@ function bindSsfcCheck(rep, open = rep, earlier = []) {
   m.querySelector('#share-sc')?.addEventListener('click', async () => {
     const base = `SSFC check ${monthLong(rep.month)}`;
     sharePictures(base, [
-      { label: 'To claim and check', make: async () => pageFiles(ssfcCheckPagesSvg(open, { ...(await shareKit()) }), base) },
-      { label: 'With the notes', make: async () => pageFiles(ssfcCheckPagesSvg(open, { ...(await shareKit()), infos: true }), base) },
+      { label: 'To claim and check', make: async () => pageFiles(Pics.ssfcCheckPagesSvg(open, { ...(await shareKit()) }), base) },
+      { label: 'With the notes', make: async () => pageFiles(Pics.ssfcCheckPagesSvg(open, { ...(await shareKit()), infos: true }), base) },
     ]);
   });
   // settled: one finding, the month, or every month before the latest
@@ -2188,9 +2254,9 @@ async function pageFiles(svgs, base) {
   base = safeName(base);
   const files = [];
   for (let i = 0; i < svgs.length; i++) {
-    files.push(new File([await jpegFromSvg(svgs[i], PAGE)], `${base}${svgs.length > 1 ? ` (${i + 1} of ${svgs.length})` : ''}.jpeg`, { type: 'image/jpeg' }));
+    files.push(new File([await jpegFromSvg(svgs[i], Pics.PAGE)], `${base}${svgs.length > 1 ? ` (${i + 1} of ${svgs.length})` : ''}.jpeg`, { type: 'image/jpeg' }));
   }
-  return { files, pdf: async () => download(await pdfFromSvgs(svgs, PAGE, PAGE_PT), `${base}.pdf`) };
+  return { files, pdf: async () => download(await pdfFromSvgs(svgs, Pics.PAGE, Pics.PAGE_PT), `${base}.pdf`) };
 }
 async function cardFiles({ svg, size }, base) {
   return { files: [new File([await jpegFromSvg(svg, size)], `${safeName(base)}.jpeg`, { type: 'image/jpeg' })] };
@@ -2224,6 +2290,7 @@ async function sharePictures(title, options) {
     body.innerHTML = loadingHtml('Drawing the pictures…');
     let set;
     try {
+      await loadPics();
       if (!made.has(i)) made.set(i, options[i].make());
       set = await made.get(i);
     } catch (err) {
@@ -2261,14 +2328,14 @@ async function sharePictures(title, options) {
   sheet.querySelectorAll('[data-variant]').forEach((b) => b.addEventListener('click', () => show(Number(b.dataset.variant))));
   await show(0);
 }
-const shareBtn = (id, label = 'Share') => `<button class="btn small share-btn" id="${id}" type="button"><span aria-hidden="true">⇪</span> ${esc(label)}</button>`;
+const shareBtn = (id, label = 'Share') => `<button class="btn ghost small share-btn" id="${id}" type="button"><span aria-hidden="true">⇪</span> ${esc(label)}</button>`;
 
 // what each screen shares
 function shareSsfc() {
   const { account: a } = derived();
   const make = (gst) => async () => {
     const kit = await shareKit();
-    return pageFiles(ssfcPagesSvg(a, { gst, ...kit, checks: state.data.checks }), `SSFC account ${fmtDate(today())}${gst ? '' : ' without GST'}`);
+    return pageFiles(Pics.ssfcPagesSvg(a, { gst, ...kit, checks: state.data.checks }), `SSFC account ${fmtDate(today())}${gst ? '' : ' without GST'}`);
   };
   sharePictures('SSFC account', [{ label: 'With GST', make: make(true) }, { label: 'Without GST', make: make(false) }]);
 }
@@ -2281,16 +2348,16 @@ function shareVehicle(veh) {
   const emi = [...mine].reverse().find((t) => t.emi)?.emi || 0;
   const opts = [{ label: `Statement · ${periodRange(p)}`, make: async () => {
     const kit = await shareKit();
-    return pageFiles(vehiclePagesSvg(veh, mine.filter((t) => inPeriod(t, p)), { ...kit, period: periodRange(p), recon: rv, driver: driverNow(veh), driverOf: dc.byPayments ? dc.tripDriver : null, emi, loads: derived().loads }),
+    return pageFiles(Pics.vehiclePagesSvg(veh, mine.filter((t) => inPeriod(t, p)), { ...kit, period: periodRange(p), recon: rv, driver: driverNow(veh), driverOf: dc.byPayments ? dc.tripDriver : null, emi, loads: derived().loads }),
       `${veh} statement ${periodRange(p)}`);
   } }];
-  if (rv && rv.list.length) opts.push({ label: 'Diesel recon', make: async () => pageFiles(reconPagesSvg(rv, { ...(await shareKit()), since: recon.since }), `${veh} diesel recon ${fmtDate(today())}`) });
+  if (rv && rv.list.length) opts.push({ label: 'Diesel recon', make: async () => pageFiles(Pics.reconPagesSvg(rv, { ...(await shareKit()), since: recon.since }), `${veh} diesel recon ${fmtDate(today())}`) });
   sharePictures(`${veh}`, opts);
 }
 function shareRecon(veh) {
   const { recon } = derived();
   const rv = recon.vehicles.find((x) => x.veh === veh);
-  sharePictures(`${veh} · diesel recon`, [{ label: 'Diesel recon', make: async () => pageFiles(reconPagesSvg(rv, { ...(await shareKit()), since: recon.since }), `${veh} diesel recon ${fmtDate(today())}`) }]);
+  sharePictures(`${veh} · diesel recon`, [{ label: 'Diesel recon', make: async () => pageFiles(Pics.reconPagesSvg(rv, { ...(await shareKit()), since: recon.since }), `${veh} diesel recon ${fmtDate(today())}`) }]);
 }
 function shareTrip(t) {
   const d = state.data;
@@ -2299,7 +2366,7 @@ function shareTrip(t) {
   const info = dc.tripInfo(t);
   sharePictures(`${t.trip} · ${shortVeh(t.veh)}`, [{ label: 'Trip', make: async () => {
     const kit = await shareKit();
-    const card = tripCardSvg(t, {
+    const card = Pics.tripCardSvg(t, {
       ...kit, bulker: pictureBulker(bulkerFor(t.loadWt ? t : null, { veh: t.veh, routeTrip: t }), kit.images.mark), bulkerCss: bulkerCss(),
       fills: d.hsd.filter((h) => h.veh === t.veh && h.trip === t.trip).sort((a, b) => (a.date < b.date ? -1 : 1)),
       recon: rec, driver: dc.tripDriver(t), paid: info ? info.paid : [], check: dc.rows.find((r) => r.t === t) || null, load: derived().loads.get(t.row) || null, diesel: derived().tripDiesel.get(t.row) || null,
@@ -2312,7 +2379,7 @@ function shareDriver(veh, i) {
   const sp = dc.spells.filter((x) => x.veh === veh)[i];
   if (!sp) return;
   const rows = dc.rows.filter((r) => r.spell === sp);
-  sharePictures(`${sp.label} · ${shortVeh(veh)}`, [{ label: 'Driver statement', make: async () => pageFiles(driverPagesSvg(sp, rows, { ...(await shareKit()), now: sp.current }), `${sp.label} ${veh} ${fmtDate(today())}`) }]);
+  sharePictures(`${sp.label} · ${shortVeh(veh)}`, [{ label: 'Driver statement', make: async () => pageFiles(Pics.driverPagesSvg(sp, rows, { ...(await shareKit()), now: sp.current }), `${sp.label} ${veh} ${fmtDate(today())}`) }]);
 }
 function fleetOption() {
   const p = currentPeriod();
@@ -2321,7 +2388,7 @@ function fleetOption() {
   return { label: `Fleet report · ${periodRange(p)}`, make: async () => {
     const trips = d.trips.filter((t) => inPeriod(t, p));
     const ms = trips.map((t) => t.month).filter(Boolean).sort();
-    return pageFiles(fleetPagesSvg(trips, {
+    return pageFiles(Pics.fleetPagesSvg(trips, {
       ...(await shareKit()), period: periodRange(p), vehicles: byVehicle(trips, vehiclesOf(d)), routes: byRoute(trips),
       months: ms.length ? monthly(trips, ms[0], ms[ms.length - 1]) : [], driverOf: (v) => driverNow(v), account, onRoad: status.filter((s) => s.state !== 'idle').length,
     }), `Fleet report ${periodRange(p)}`);
@@ -2346,7 +2413,7 @@ function roadOption() {
         bulker: pictureBulker(t ? bulkerFor(showLoad ? t : null, { veh: s.veh, routeTrip: t, compact: true }) : bulkerFor(null, { veh: s.veh, compact: true }), kit.images.mark),
       };
     }).sort((a, b) => ['loaded', 'empty', 'idle'].indexOf(a.state) - ['loaded', 'empty', 'idle'].indexOf(b.state));
-    return cardFiles(roadCardSvg(rows, { ...kit, bulkerCss: css }), `On the road ${fmtDate(today())}`);
+    return cardFiles(Pics.roadCardSvg(rows, { ...kit, bulkerCss: css }), `On the road ${fmtDate(today())}`);
   } };
 }
 
@@ -3051,7 +3118,7 @@ function loanShareSheet(only = null) {
     const all = ks.length === keys.length;
     const name = all ? '' : ks.length <= 3 ? ks.map(label).join(', ') : `${plural(ks.length, 'vehicle')}: ${ks.map((k) => (k.startsWith('loan:') ? k.slice(5) : shortVeh(k))).join(', ')}`;
     const file = `Loans and EMI ${all ? '' : `${ks.length === 1 ? label(ks[0]).replace(/\s+/g, '') : plural(ks.length, 'vehicle')} `}${fmtDate(t)}`;
-    sharePictures(all ? 'Loans & EMI' : `Loans & EMI · ${ks.length === 1 ? label(ks[0]) : plural(ks.length, 'vehicle')}`, [{ label: 'Loans', make: async () => pageFiles(loansPagesSvg(loansSummary(sel, t), { ...(await shareKit()), asOn: t, truckOf: (l) => loanTruck(l), name, schedules }), file) }]);
+    sharePictures(all ? 'Loans & EMI' : `Loans & EMI · ${ks.length === 1 ? label(ks[0]) : plural(ks.length, 'vehicle')}`, [{ label: 'Loans', make: async () => pageFiles(Pics.loansPagesSvg(loansSummary(sel, t), { ...(await shareKit()), asOn: t, truckOf: (l) => loanTruck(l), name, schedules }), file) }]);
   });
   sheet.querySelector('#pick-go').focus();
 }

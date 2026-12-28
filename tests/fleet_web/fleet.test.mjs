@@ -6,6 +6,7 @@ import { extractFleet } from '../../fleet/js/parse.js';
 import {
   attention, byRoute, costBreakdown, dateIssues, dieselRecon, fleetStatus, fuel, inPeriod, monthly, periods, ssfcAccount, totals,
 } from '../../fleet/js/analyse.js';
+import { bulkerThumb } from '../../fleet/js/bulker.js';
 import { demoData } from '../../fleet/js/demo.js';
 import { memoryStore } from '../../fleet/js/store.js';
 import { fyStart, money, serialToIso, toIso } from '../../fleet/js/util.js';
@@ -219,4 +220,13 @@ test('demo data and the in-memory store work end to end', async () => {
   dieselRecon(latest.payload);
   await s.save('again.xlsm', d);
   assert.equal((await s.uploads()).length, 2);
+});
+
+test('the small bulker picture shows its load, and stays light', () => {
+  const powder = (svg) => (svg.match(/#f1efe8/g) || []).length;
+  assert.equal(powder(bulkerThumb(0)), 0);
+  assert.equal(powder(bulkerThumb(0.9)), 1);
+  assert.notEqual(bulkerThumb(0.5), bulkerThumb(1));
+  assert.equal(bulkerThumb(3), bulkerThumb(1));                  // never over the top
+  assert.ok(!/gradient|filter|id=/i.test(bulkerThumb(1)));
 });
