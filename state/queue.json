@@ -13172,6 +13172,27 @@
       },
       "queued_at": "2026-12-28T13:15:28.681476+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "3436fdf28ab9ea97",
+      "gmail_msg_id": "1885827825947033379",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "28/12/26",
+      "date_serial": 46384,
+      "amount": 1192800.0,
+      "raw_payer": "GREAT RIVER COY PVT LT",
+      "customer": "Great River Coy Private Limited",
+      "candidates": [
+        "Great River Coy Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-28T14:00:29.926276+00:00",
+      "status": "matched"
     }
   ]
 }
