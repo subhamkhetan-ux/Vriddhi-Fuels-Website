@@ -6,7 +6,7 @@ import { byRoute, byVehicle, dieselRecon, inPeriod, monthly, ssfcAccount, vehicl
 import { driverCheck, withDefaults } from '../../fleet/js/rules.js';
 import { bulkerSvg } from '../../fleet/js/bulker.js';
 import {
-  driverPagesSvg, fleetPagesSvg, PAGE, placeBulker, reconPagesSvg, roadCardSvg, ssfcPagesSvg, tripCardSvg, vehiclePagesSvg,
+  driverPagesSvg, fleetPagesSvg, PAGE, placeBulker, reconPagesSvg, roadCardSvg, ssfcCardSvg, ssfcPagesSvg, tripCardSvg, vehiclePagesSvg,
 } from '../../fleet/js/share-svg.js';
 
 const TODAY = '2026-10-11';
@@ -67,4 +67,22 @@ test('a driver statement, the fleet report and on the road now', () => {
   const road = roadCardSvg([{ veh: 'XX01AB1001', state: 'loaded', title: 'Kakinada → BALCO', phase: 'Loaded', sub: 'T001', pace: 'On the best pace', paceColor: 'good', bulker: bulkerSvg({ state: 'loaded', load: 40, plate: 'XX01AB1001' }) }], { asOn: TODAY });
   clean(road.svg);
   assert.ok(road.svg.includes('1 of 1 bulker on a trip'));
+});
+
+test('each SSFC card is a picture of its own, only as tall as what is on it', () => {
+  const a = ssfcAccount(d.ssfc, TODAY);
+  const height = (svg) => Number(svg.match(/ height="(\d+)"/)[1]);
+  const says = { summary: 'To come in SSL account', invoices: 'INVOICES PENDING', months: 'CASH DIFF', payments: 'PAYMENTS RECEIVED' };
+  for (const [card, text] of Object.entries(says)) {
+    const pages = ssfcCardSvg(a, card, { asOn: TODAY });
+    pages.forEach(clean);
+    assert.ok(pages.join('').toUpperCase().includes(text.toUpperCase()), card);
+    if (pages.length === 1) assert.ok(height(pages[0]) < PAGE.height * 1.6 && height(pages[0]) !== PAGE.height, `${card} is as tall as its content`);
+    else pages.forEach((p) => assert.equal(height(p), PAGE.height));
+  }
+  // the cleared invoices only when asked for; the pending total the same either way
+  const cleared = a.withGst.filter((b) => b.pending <= 0.005).length;
+  const count = (o) => (ssfcCardSvg(a, 'invoices', o).join('').match(/>Cleared</g) || []).length;
+  assert.equal(count({}), 0);
+  assert.equal(count({ all: true }), cleared);
 });
