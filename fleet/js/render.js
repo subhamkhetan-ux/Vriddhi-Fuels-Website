@@ -57,9 +57,10 @@ export async function jpegFromSvg(svg, size) {
 // pages (same size) -> one PDF Blob; `pt` = the page in points
 export async function pdfFromSvgs(svgs, size, pt) {
   const { jsPDF } = await loadScript(JSPDF, () => window.jspdf);
-  const pdf = new jsPDF({ unit: 'pt', format: [pt.width, pt.height], orientation: 'portrait', compress: true });
+  const orientation = pt.height < pt.width ? 'landscape' : 'portrait';      // jsPDF swaps the sides otherwise
+  const pdf = new jsPDF({ unit: 'pt', format: [pt.width, pt.height], orientation, compress: true });
   for (let i = 0; i < svgs.length; i++) {
-    if (i) pdf.addPage([pt.width, pt.height], 'portrait');
+    if (i) pdf.addPage([pt.width, pt.height], orientation);
     pdf.addImage(await svgToJpeg(svgs[i], size, 1.5), 'JPEG', 0, 0, pt.width, pt.height);
   }
   return pdf.output('blob');

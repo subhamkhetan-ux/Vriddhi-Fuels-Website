@@ -1715,8 +1715,8 @@ async function viewSsfc() {
   <a class="todo sc-link" href="#/ssfc/check"><b>Check SSFC's monthly statement →</b><span class="muted small">Every trip, rate, diesel fill, deduction, bill and DEF refill in their account, against your books — what SSFC owes you or must explain.</span></a>
 
   <section class="card">
-    <div class="row-between"><h3>Invoices · cleared oldest first</h3>
-      <div class="chips small-chips" role="group" aria-label="GST"><button class="chip${ui.gst ? ' on' : ''}" data-gst="1">With GST</button><button class="chip${!ui.gst ? ' on' : ''}" data-gst="0">Without GST</button></div></div>
+    <div class="row-between one-line"><h3>Invoices · cleared oldest first</h3>${cardShare('invoices', 'invoices')}</div>
+    <div class="chips small-chips" role="group" aria-label="GST"><button class="chip${ui.gst ? ' on' : ''}" data-gst="1">With GST</button><button class="chip${!ui.gst ? ' on' : ''}" data-gst="0">Without GST</button></div>
     <p class="muted small">Every payment (SSL account + own diesel + cash) clears the months not invoiced first, then each invoice in order — like the Ledger sheet's clearance table. ${plural(pending.length, 'invoice')} still pending: <b>${rupees(pending.reduce((x, b) => x + b.pending, 0))}</b>.</p>
     <div class="pend-list">
       <div class="pend-row head"><span>Month</span><span>Invoice</span><span class="r">Amount</span><span class="r">Pending</span><span class="r">Age</span></div>
@@ -1731,7 +1731,7 @@ async function viewSsfc() {
   </section>
 
   <section class="card">
-    <h3>Earned vs received, month by month</h3>
+    <div class="row-between one-line"><h3>Earned vs received, month by month</h3>${cardShare('months', 'earned vs received')}</div>
     ${legend([{ name: 'SSFC net + GST', color: 'var(--s-sales)' }, { name: 'Received', color: 'var(--s-paid)' }])}
     ${groupedBars(a.months.map((m) => ({ ...m, owed: m.net + m.igst })), [{ key: 'owed', name: 'SSFC net + GST', color: 'var(--s-sales)' }, { key: 'paid', name: 'Received', color: 'var(--s-paid)' }], {
     label: 'SSFC net amount with GST and payments received per month',
@@ -1743,13 +1743,14 @@ async function viewSsfc() {
     </tbody></table></div>
   </section>
 
-  <section class="card"><h3>Payments received</h3>
+  <section class="card"><div class="row-between one-line"><h3>Payments received</h3>${cardShare('payments', 'payments received')}</div>
     <div class="table-wrap"><table class="compact"><thead><tr><th>Date</th><th>How</th><th>Against</th><th class="r">Amount</th></tr></thead><tbody>
       ${[...a.payments].reverse().map((x) => `<tr><td>${x.date ? fmtDate(x.date) : monthName(x.month)}</td><td>${esc(x.how)}</td><td class="small">${monthName(x.month)} · ${esc(x.veh)}${x.remarks ? ` · ${esc(x.remarks)}` : ''}</td><td class="r"><b>${rupees(x.account + x.other)}</b></td></tr>`).join('')}
     </tbody></table></div></section>`);
   main().querySelectorAll('[data-gst]').forEach((b) => b.addEventListener('click', () => { ui.gst = b.dataset.gst === '1'; rerender(); }));
   document.getElementById('inv-all').addEventListener('click', () => { ui.all = !ui.all; rerender(); });
   document.getElementById('share-ssfc').addEventListener('click', shareSsfc);
+  bindCardShare((card) => shareSsfcCard(a, card, ui));
   bindCharts(main());
 }
 
@@ -1903,6 +1904,7 @@ async function viewSsfcCheck(month) {
     const pairs = rep.pairs.filter((p) => p.veh === v.veh);
     const bills = st.expenses.filter((e) => e.veh === v.veh);
     return `<details class="sc-veh" id="sc-${esc(v.veh)}"><summary><b>${esc(v.veh)}</b> <span class="muted small">${plural(v.trips.length, 'trip')} · deductions ${rupees(v.deductions.reduce((a, d) => a + d.amount, 0))} · net ${v.net != null ? rupees(v.net) : '—'}</span></summary>
+      <p class="row-gap">${cardShare('trips', v.veh, v.veh)}</p>
       <div class="table-wrap"><table class="compact"><thead><tr><th>Loaded</th><th>LR</th><th class="r">Load</th><th class="r">Unload</th><th class="r">Rate</th><th class="r">Diesel</th><th class="r">Cash office</th><th class="r">Total</th><th>Your trip</th></tr></thead><tbody>
       ${pairs.map(({ s, t: r }) => `<tr><td>${s.loadDate ? fmtDate(s.loadDate) : '—'}${s.loadDateFix ? ' <span class="pill warn-pill" title="SSFC saved this date day/month swapped">fixed</span>' : ''}</td><td class="small">${esc(s.lr || '')}</td>
         <td class="r">${tonnes(s.loadWt)}</td><td class="r">${s.unloadWt != null ? tonnes(s.unloadWt) : '—'}</td><td class="r">₹${indian(s.rate)}</td>
@@ -1945,35 +1947,37 @@ async function viewSsfcCheck(month) {
   </section>
 
   <section class="card">
-    <div class="row-between"><h3>Findings</h3>${V.monthSettled ? '' : `<button class="btn small" id="sc-settle-month" type="button">✓ Mark ${esc(monthName(month))} settled</button>`}</div>
+    <div class="row-between"><h3>Findings</h3><span class="row-gap">${V.monthSettled ? '' : `<button class="btn small" id="sc-settle-month" type="button">✓ Mark ${esc(monthName(month))} settled</button>`}${cardShare('findings', 'findings')}</span></div>
     <div class="row-between">${areas.length > 1 ? `<div class="chips small-chips" role="group" aria-label="Show"><button class="chip${!ui.area ? ' on' : ''}" data-area="">All</button>${areas.map((a) => `<button class="chip${ui.area === a ? ' on' : ''}" data-area="${esc(a)}">${esc(SC_AREA[a] || a)}</button>`).join('')}</div>` : ''}</div>
     ${V.monthSettled ? '' : shown.some((x) => x.level !== 'info') ? '' : `<p class="good-text">✓ Nothing open — nothing in SSFC's favour, and nothing that doesn't add up${V.settled.length ? ' that isn\'t settled' : ''}.</p>`}
     ${group('bad')}${group('warn')}${group('info')}
     ${V.settled.length ? `<details class="sc-more"><summary><h3 class="sc-head info">${V.monthSettled ? 'The findings, as they were' : 'Settled'} <span class="muted small">${plural(V.settled.length, 'finding')}</span></h3></summary>${V.settled.map((x) => item(x, true)).join('')}</details>` : ''}
   </section>
 
-  <section class="card"><h3>Each vehicle</h3>
+  <section class="card"><div class="row-between one-line"><h3>Each vehicle</h3>${cardShare('vehicles', 'each vehicle')}</div>
     <p class="muted small">Trips in SSFC's statement (/ in your register that month), and SSFC's figures; where yours differ they're shown beside them.</p>
     <div class="table-wrap"><table class="compact"><thead><tr><th>Vehicle</th><th class="r">Trips</th><th class="r">Freight</th><th class="r">Diesel</th><th class="r">Cash office</th><th class="r">Deductions</th><th class="r">Net</th></tr></thead><tbody>${vRows}</tbody>
       <tfoot><tr><td><b>All</b></td><td class="r">${t.trips}</td><td class="r">${rupees(t.freight)}</td><td class="r">${rupees(t.diesel)}</td><td class="r">${rupees(t.cashOffice)}</td><td class="r">${rupees(t.deductions)}</td><td class="r"><b>${rupees(t.net)}</b></td></tr></tfoot></table></div>
   </section>
 
-  ${DT.length ? `<section class="card"><div class="row-between"><h3>Diesel, trip by trip</h3>${dtOff.length && dtOff.length < DT.length ? `<button class="btn ghost small" id="sc-dt-all" type="button">${ui.dtAll ? 'Only the ones that differ' : `All ${DT.length} trips`}</button>` : ''}</div>
+  ${DT.length ? `<section class="card"><div class="row-between"><h3>Diesel, trip by trip</h3><span class="row-gap">${dtOff.length && dtOff.length < DT.length ? `<button class="btn ghost small" id="sc-dt-all" type="button">${ui.dtAll ? 'Only the ones that differ' : `All ${DT.length} trips`}</button>` : ''}${cardShare('diesel', 'diesel, trip by trip')}</span></div>
     <p class="muted small">Each trip in SSFC's statement is paired with your trip by its loaded weight, and SSFC's diesel on it — litres, and the pump <i>cash</i> (diesel bought for cash: its litres aren't on the statement) — set against ${DT.some((x) => x.useHsd) ? 'the fills from SSFC tagged to that trip in HSD Data, and' : ''} your Trip Register's SSFC Diesel (P / Q). The difference is SSFC's ₹ − yours. ${dtOff.length ? `${plural(dtOff.length, 'trip')} differ${dtOff.length === 1 ? 's' : ''}.` : 'Every trip agrees.'}</p>
     ${dtOff.length || ui.dtAll ? `<div class="table-wrap"><table class="compact"><thead><tr><th>Trip</th><th class="r">SSFC charged</th><th class="r">HSD Data (SSFC fills)</th><th class="r">Your P / Q</th><th class="r">Difference</th><th></th></tr></thead><tbody>
       ${(ui.dtAll ? DT : dtOff).map(dtRow).join('')}</tbody></table></div>` : ''}
   </section>` : ''}
 
-  ${D.bills ? `<section class="card"><h3>DEF / AdBlue — SSFC's bills vs your Urea DEF sheet</h3>
+  ${D.bills ? `<section class="card"><div class="row-between one-line"><h3>DEF / AdBlue — SSFC's bills vs your Urea DEF sheet</h3>${cardShare('def', 'DEF')}</div>
     <p class="muted small">Every DEF line in SSFC's bills (however it's spelt — AD BLUE, URIA, CLEARLUE, DEF bucket…) paired with a refill bought from SSFC in your Urea DEF sheet, same vehicle, within 3 days. ${D.paired} of ${D.bills} pair up.</p>
     <div class="table-wrap"><table class="compact"><thead><tr><th>Vehicle</th><th class="r">SSFC charged</th><th class="r">Your sheet</th><th class="r">No refill of yours</th><th class="r">Price diff.</th></tr></thead><tbody>
       ${D.vehicles.map((v) => `<tr${v.unmatched || v.priceDiff > 1 ? ' class="sc-flag"' : ''}><td><b>${esc(v.veh)}</b></td><td class="r">${rupees(v.ssfcRs)} <small class="muted">${plural(v.ssfcN, 'bill')}</small></td><td class="r">${rupees(v.oursRs)} <small class="muted">${indian(v.oursL)} L</small></td>
         <td class="r">${v.unmatched ? `<b class="bad-text">${rupees(v.unmatchedRs)}</b> <small class="muted">${plural(v.unmatched, 'bill')}</small>` : '—'}</td><td class="r ${v.priceDiff > 1 ? 'bad-text' : ''}">${Math.abs(v.priceDiff) > 1 ? rupees(v.priceDiff) : '—'}</td></tr>`).join('')}
     </tbody></table></div></section>` : ''}
 
-  <section class="card"><h3>Trips, deductions and bills, vehicle by vehicle</h3>${details}
+  <section class="card"><div class="row-between one-line"><h3>Trips, deductions and bills, vehicle by vehicle</h3>${cardShare('trips', 'every vehicle')}</div>${details}
     <p class="row-gap"><button class="btn ghost small" id="sc-remove" type="button">Remove ${esc(monthName(month))}'s statement</button></p></section>`);
-  bindSsfcCheck(rep, { ...rep, issues: V.open, totals: { ...t, atStake: V.atStake, bad: V.bad, warn: V.warn } }, earlier);
+  const open = { ...rep, issues: V.open, totals: { ...t, atStake: V.atStake, bad: V.bad, warn: V.warn } };
+  bindSsfcCheck(rep, open, earlier);
+  bindCardShare((card, veh) => shareCheckCard(open, card, { veh, shown, settled: V.settled, area: ui.area, dtAll: ui.dtAll, st }));
 }
 function bindSsfcCheck(rep, open = rep, earlier = []) {
   const m = main();
@@ -1984,6 +1988,7 @@ function bindSsfcCheck(rep, open = rep, earlier = []) {
     const base = `SSFC check ${monthLong(rep.month)}`;
     sharePictures(base, [
       { label: 'To claim and check', make: async () => pageFiles(ssfcCheckPagesSvg(open, { ...(await shareKit()) }), base) },
+      { label: 'Summary only', make: async () => fittedFiles((await cardPics()).ssfcCheckCardSvg(open, 'summary', await shareKit()), `${base} summary`) },
       { label: 'With the notes', make: async () => pageFiles(ssfcCheckPagesSvg(open, { ...(await shareKit()), infos: true }), base) },
     ]);
   });
@@ -2263,6 +2268,46 @@ async function sharePictures(title, options) {
 }
 const shareBtn = (id, label = 'Share') => `<button class="btn small share-btn" id="${id}" type="button"><span aria-hidden="true">⇪</span> ${esc(label)}</button>`;
 
+// Each card of the SSFC screens shares itself: a button in its corner, and a picture cut to what's on it.
+const cardShare = (card, what, veh = '') => `<button class="btn ghost small share-btn" data-card="${card}"${veh ? ` data-veh="${esc(veh)}"` : ''} type="button" aria-label="Share ${esc(what)}"><span aria-hidden="true">⇪</span> Share</button>`;
+const bindCardShare = (share) => main().querySelectorAll('[data-card]').forEach((b) => b.addEventListener('click', () => share(b.dataset.card, b.dataset.veh || '')));
+const cardPics = () => import('./share-svg.js');
+async function fittedFiles(svgs, name) {
+  const { PAGE: P, PAGE_PT: PT } = await cardPics();
+  const base = safeName(name);
+  const size = { width: P.width, height: Number(svgs[0].match(/ height="(\d+)"/)[1]) };      // one page: as tall as the card; more: A4's shape
+  const files = [];
+  for (let i = 0; i < svgs.length; i++) files.push(new File([await jpegFromSvg(svgs[i], size)], `${base}${svgs.length > 1 ? ` (${i + 1} of ${svgs.length})` : ''}.jpeg`, { type: 'image/jpeg' }));
+  return { files, pdf: async () => download(await pdfFromSvgs(svgs, size, { width: PT.width, height: (PT.width * size.height) / size.width }), `${base}.pdf`) };
+}
+function shareSsfcCard(a, card, ui) {
+  const name = { invoices: 'SSFC invoices', months: 'SSFC earned vs received', payments: 'SSFC payments received' }[card];
+  const gst = ui.gst ? '' : ' without GST';
+  const make = (label, o = {}, extra = '') => ({ label, make: async () => fittedFiles((await cardPics()).ssfcCardSvg(a, card, { gst: ui.gst, ...o, ...(await shareKit()) }), `${name}${extra} ${fmtDate(today())}`) });
+  const list = card !== 'invoices' ? [make(name)] : [make('Pending', {}, gst), make('All, with cleared', { all: true }, `${gst} all`)];
+  sharePictures(name, card === 'invoices' && ui.all ? list.reverse() : list);
+}
+// v: { veh, shown: the findings on screen (one area, if chosen), settled, area, dtAll, st }
+function shareCheckCard(rep, card, v) {
+  const what = { findings: 'findings', vehicles: 'each vehicle', diesel: 'diesel trip by trip', def: 'DEF', trips: v.veh || 'vehicle by vehicle' }[card];
+  const name = `SSFC ${monthLong(rep.month)} ${what}`;
+  const make = (label, o = {}, extra = '') => ({ label, make: async () => {
+    const [pics, stmt, kit] = await Promise.all([cardPics(), import('./ssfcstmt.js'), shareKit()]);
+    return fittedFiles(pics.ssfcCheckCardSvg(rep, card, { veh: v.veh, st: v.st, kindName: (k) => (stmt.KINDS[k] || {}).name || k, ...o, ...kit }), `${name}${extra}`);
+  } });
+  if (card === 'findings') {
+    const f = { issues: v.shown, area: v.area ? SC_AREA[v.area] || v.area : '' };
+    const list = [make('To claim and check', f)];
+    if (v.shown.some((x) => x.level === 'info')) list.push(make('With the notes', { ...f, infos: true }, ' with notes'));
+    if (v.settled.length) list.push(make('Settled', { issues: v.settled, infos: true, settled: true }, ' settled'));
+    sharePictures(name, v.shown.length || !v.settled.length ? list : list.reverse());
+  } else if (card === 'diesel') {
+    const off = rep.dieselTrips.filter((d) => d.status !== 'ok').length;
+    const list = [make('The ones that differ'), ...(off < rep.dieselTrips.length ? [make('Every trip', { dtAll: true }, ' all')] : [])];
+    sharePictures(name, v.dtAll ? list.reverse() : list);
+  } else sharePictures(name, [make(what)]);
+}
+
 // what each screen shares
 function shareSsfc() {
   const { account: a } = derived();
@@ -2270,7 +2315,8 @@ function shareSsfc() {
     const kit = await shareKit();
     return pageFiles(ssfcPagesSvg(a, { gst, ...kit, checks: state.data.checks }), `SSFC account ${fmtDate(today())}${gst ? '' : ' without GST'}`);
   };
-  sharePictures('SSFC account', [{ label: 'With GST', make: make(true) }, { label: 'Without GST', make: make(false) }]);
+  const summary = async () => fittedFiles((await cardPics()).ssfcCardSvg(a, 'summary', { ...(await shareKit()), checks: state.data.checks }), `SSFC account summary ${fmtDate(today())}`);
+  sharePictures('SSFC account', [{ label: 'With GST', make: make(true) }, { label: 'Without GST', make: make(false) }, { label: 'Summary only', make: summary }]);
 }
 function shareVehicle(veh) {
   const p = currentPeriod();

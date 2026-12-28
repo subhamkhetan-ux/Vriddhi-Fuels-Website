@@ -258,7 +258,8 @@ function splitBar(parts, total, title = 'Where the freight went') {
 
 // ---- pages and cards ----------------------------------------------------------------------
 // spec: { what, tag, name, sub, asOn, hero: { label, amount, right }, tiles, blocks,
-//         footNote, images, fontCss, extraCss }
+//         footNote, images, fontCss, extraCss, tight: one picture as tall as what's on it, if that's
+//         not much over a page }
 function firstHead(spec, w) {
   const pad = 56;
   let y = 48;
@@ -294,11 +295,13 @@ function laterHead(spec, w, pageNo, pages) {
 const footText = (spec) => `Shree Shyam Logistics  ·  Driving Your Progress  ·  ${spec.footNote || 'from the Trip Register'}`;
 
 export function pagesSvg(spec) {
-  const { width: w, height: h } = PAGE;
+  const w = PAGE.width;
   const pad = 56;
   const cw = w - 2 * pad;
-  const bottom = h - 100;
   const top1 = firstHead(spec, w).y;
+  const all = top1 + sum(spec.blocks.filter(Boolean), (b) => b.h);
+  const one = spec.tight && all < PAGE.height * 1.5;
+  const bottom = one ? Infinity : PAGE.height - 100;
   const topN = laterHead(spec, w, 2, 2).y;
   const pages = [];
   let cur = [];
@@ -319,6 +322,7 @@ export function pagesSvg(spec) {
   }
   pages.push(cur);
   const n = pages.length;
+  const h = one ? Math.ceil(all + 110) : PAGE.height;
   return pages.map((list, i) => {
     const head = i === 0 ? firstHead(spec, w) : laterHead(spec, w, i + 1, n);
     let yy = head.y;
@@ -371,7 +375,76 @@ function freightSplit(trips) {
 
 // ---- SSFC account ----------------------------------------------------------------------------
 // a: analyse.js ssfcAccount(); gst: clear with GST (the invoices' amounts) or without
+const invoiceTable = (list, total) => table([
+  { label: 'Month', at: 18 }, { label: 'Invoice', at: 230, max: 360 }, { label: 'Amount', at: -330, align: 'end' }, { label: 'Pending', at: -120, align: 'end' }, { label: 'Age', at: -18, align: 'end' },
+], [...list].reverse().map((b) => ({ cells: [
+  { text: `${monY(b.month)}${b.toMonth && b.toMonth !== b.month ? ` – ${monY(b.toMonth)}` : ''}`, weight: 700 },
+  { text: b.no || 'Not invoiced yet', weight: 700, sub: `${plural(b.vehicles, 'vehicle row')}${b.status === 'part' ? ` · ${rupees(b.cleared)} cleared` : ''}` },
+  rupees(b.amount), b.pending > 0.005 ? { text: rupees(b.pending), weight: 800, color: C.amber } : { text: 'Cleared', weight: 700, color: C.good },
+  b.age == null ? '' : { text: `${b.age} d`, color: b.age > 90 ? C.bad : b.age > 45 ? C.warn : C.muted, weight: 700 },
+] })), { total: ['Total pending', '', '', { text: rupees(total), color: C.amber }, ''] });
+const monthTable = (a, cashDiff = false) => {
+  const extra = (x) => (cashDiff ? [x] : []);
+  return table([
+    { label: 'Month', at: 18 }, { label: 'Invoice', at: 200, max: 250 }, { label: 'SSFC net', at: -660, align: 'end' }, { label: 'Invoiced', at: -500, align: 'end' }, { label: 'GST', at: -340, align: 'end' }, ...extra({ label: 'Cash diff', at: -180, align: 'end' }), { label: 'Received', at: -18, align: 'end' },
+  ], [...a.months].reverse().map((m) => ({ cells: [
+    { text: monY(m.month), weight: 700, sub: plural(m.vehicles, 'vehicle') }, { text: m.invoices.join(', ') || '—', size: 16, color: m.invoices.length ? C.ink : C.faint },
+    rupees(m.net), m.base ? rupees(m.base) : '—', m.igst ? rupees(m.igst) : '—', ...extra(m.billed ? rupees(m.net - m.billed) : '—'), { text: m.paid ? rupees(m.paid) : '—', color: m.paid ? C.good : C.faint },
+  ] })), { total: ['Total', '', rupees(a.net), '', rupees(a.igst), ...extra(''), { text: rupees(a.paid), color: C.good }] });
+};
+const paymentTable = (a) => table([
+  { label: 'Date', at: 18 }, { label: 'How', at: 200, max: 330 }, { label: 'Against', at: 560, max: 360 }, { label: 'Amount', at: -18, align: 'end' },
+], [...a.payments].reverse().map((x) => ({ cells: [
+  { text: x.date ? dMonY(x.date) : monY(x.month), weight: 700 }, { text: x.how, size: 16 },
+  { text: `${monY(x.month)} · ${shortVeh(x.veh)}`, size: 16, sub: x.invoice || x.remarks || '' }, { text: rupees(x.account + x.other), weight: 800, color: C.good },
+] })));
+// two bars a month: earned (with GST) and received
+function monthBars(months) {
+  const H = 260;
+  const top = Math.max(1, ...months.flatMap((m) => [m.net + m.igst, m.paid]));
+  return block(H + 90, (x, y, w) => {
+    const step = w / months.length;
+    const bw = Math.min(34, step / 3);
+    const bar = (bx, v, fill) => { const h = Math.max(0, (v / top) * H); return h ? R(bx, y + 44 + H - h, bw, h, { rx: Math.min(6, h / 2), fill }) : ''; };
+    const key = (kx, fill, name) => `<circle cx="${kx + 7}" cy="${y + 14}" r="7" fill="${fill}"/>${T(kx + 22, y + 20, name, { size: 16 })}`;
+    return `${key(x, C.s1, 'SSFC net + GST')}${key(x + 210, C.good, 'Received')}${R(x, y + 44 + H, w, 1.5, { opacity: 0.2 })}${months.map((m, i) => {
+      const cx = x + step * (i + 0.5);
+      return `${bar(cx - bw - 2, m.net + m.igst, C.s1)}${bar(cx + 2, m.paid, C.good)}${T(cx, y + H + 70, MON[Number(m.month.slice(5, 7)) - 1], { size: 15, fill: C.muted, anchor: 'middle' })}`;
+    }).join('')}`;
+  });
+}
+
+// One card of the SSFC account as its own picture: card 'summary' | 'invoices' | 'months' | 'payments'.
+// all: the cleared invoices too.
+export function ssfcCardSvg(a, card, { gst = true, all = false, checks = null, asOn = '', images = {}, fontCss = '' } = {}) {
+  const base = { what: 'SSFC account', name: a.party.name, asOn, images, fontCss, tight: true };
+  if (card === 'summary') {
+    const s = ssfcSpec(a, { gst, checks });
+    return pagesSvg({ ...s, ...base, blocks: s.memoBlocks });
+  }
+  if (card === 'invoices') {
+    const list = gst ? a.withGst : a.exGstList;
+    const pending = list.filter((b) => b.pending > 0.005);
+    const due = sum(pending, (b) => b.pending);
+    return pagesSvg({ ...base, tag: gst ? 'INVOICES · WITH GST' : 'INVOICES · WITHOUT GST', sub: 'cleared oldest first',
+      hero: { label: 'PENDING', amount: rupees(due), right: [['INVOICES PENDING', String(pending.length)], ['OLDEST', pending.length && pending[0].age != null ? `${pending[0].age} days` : '—']] },
+      blocks: invoiceTable(all ? list : pending, due), footNote: 'payments clear the months not invoiced first, then each invoice in order' });
+  }
+  if (card === 'months') {
+    return pagesSvg({ ...base, tag: 'MONTH BY MONTH', sub: 'earned vs received',
+      hero: { label: 'EARNED (SSFC NET)', amount: rupees(a.net), right: [['RECEIVED', rupees(a.paid)], ['GST', rupees(a.igst)]] },
+      blocks: [monthBars(a.months), ...monthTable(a, true)], footNote: 'payments are in the month they were entered against' });
+  }
+  const last = [...a.payments].sort((x, y) => ((x.date || x.month) < (y.date || y.month) ? 1 : -1))[0];
+  return pagesSvg({ ...base, tag: 'PAYMENTS RECEIVED', sub: `${plural(a.payments.length, 'payment')}`,
+    hero: { label: 'RECEIVED', amount: rupees(a.paid), right: [['IN SSL ACCOUNT', rupees(a.paidAcct)], ['LAST PAYMENT', last ? `${rupees(last.account + last.other)} · ${last.date ? dMon(last.date) : monY(last.month)}` : '—']] },
+    blocks: paymentTable(a) });
+}
+
 export function ssfcPagesSvg(a, { gst = true, asOn = '', images = {}, fontCss = '', checks = null } = {}) {
+  return pagesSvg({ ...ssfcSpec(a, { gst, checks }), asOn, images, fontCss });
+}
+function ssfcSpec(a, { gst, checks }) {
   const list = gst ? a.withGst : a.exGstList;
   const pending = list.filter((b) => b.pending > 0.005);
   const lastPay = [...a.payments].sort((x, y) => ((x.date || x.month) < (y.date || y.month) ? 1 : -1))[0];
@@ -379,34 +452,18 @@ export function ssfcPagesSvg(a, { gst = true, asOn = '', images = {}, fontCss = 
   const blocks = [];
   if (a.memos && a.memos.length) blocks.push(facts(a.memos.map((m) => [m.label, rupees(m.amount)]), { title: 'Also with SSFC' }));
   if (checks && checks.ssfcTotal != null && gst) blocks.push(note(Math.abs(checks.ssfcTotal - a.total) < 1 ? '✓ Same as the Ledger sheet’s Total Outstanding' : `The Ledger sheet shows ${rupees(checks.ssfcTotal)}`, Math.abs(checks.ssfcTotal - a.total) < 1 ? C.good : C.warn));
+  const memoBlocks = [...blocks];
   blocks.push(gap(8));
   blocks.push(section(`Pending invoices · cleared oldest first${gst ? '' : ' (without GST)'}`, `${plural(pending.length, 'invoice')} · ${rupees(sum(pending, (b) => b.pending))}`));
-  const age = (b) => (b.age == null ? '' : { text: `${b.age} d`, color: b.age > 90 ? C.bad : b.age > 45 ? C.warn : C.muted, weight: 700 });
-  blocks.push(...table([
-    { label: 'Month', at: 18 }, { label: 'Invoice', at: 230, max: 360 }, { label: 'Amount', at: -330, align: 'end' }, { label: 'Pending', at: -120, align: 'end' }, { label: 'Age', at: -18, align: 'end' },
-  ], [...pending].reverse().map((b) => ({ cells: [
-    { text: `${monY(b.month)}${b.toMonth && b.toMonth !== b.month ? ` – ${monY(b.toMonth)}` : ''}`, weight: 700 },
-    { text: b.no || 'Not invoiced yet', weight: 700, sub: `${plural(b.vehicles, 'vehicle row')}${b.status === 'part' ? ` · ${rupees(b.cleared)} cleared` : ''}` },
-    rupees(b.amount), { text: rupees(b.pending), weight: 800, color: C.amber }, age(b),
-  ] })), { total: ['Total pending', '', '', { text: rupees(sum(pending, (b) => b.pending)), color: C.amber }, ''] }));
+  blocks.push(...invoiceTable(pending, sum(pending, (b) => b.pending)));
   blocks.push(gap());
   blocks.push(section('Month by month', `earned ${rupees(a.net)} · received ${rupees(a.paid)}`));
-  blocks.push(...table([
-    { label: 'Month', at: 18 }, { label: 'Invoice', at: 200, max: 250 }, { label: 'SSFC net', at: -660, align: 'end' }, { label: 'Invoiced', at: -500, align: 'end' }, { label: 'GST', at: -340, align: 'end' }, { label: 'Received', at: -18, align: 'end' },
-  ], [...a.months].reverse().map((m) => ({ cells: [
-    { text: monY(m.month), weight: 700, sub: plural(m.vehicles, 'vehicle') }, { text: m.invoices.join(', ') || '—', size: 16, color: m.invoices.length ? C.ink : C.faint },
-    rupees(m.net), m.base ? rupees(m.base) : '—', m.igst ? rupees(m.igst) : '—', { text: m.paid ? rupees(m.paid) : '—', color: m.paid ? C.good : C.faint },
-  ] })), { total: ['Total', '', rupees(a.net), '', rupees(a.igst), { text: rupees(a.paid), color: C.good }] }));
+  blocks.push(...monthTable(a));
   blocks.push(gap());
   blocks.push(section('Payments received', `${plural(a.payments.length, 'payment')} · ${rupees(a.paid)}`, C.good));
-  blocks.push(...table([
-    { label: 'Date', at: 18 }, { label: 'How', at: 200, max: 330 }, { label: 'Against', at: 560, max: 360 }, { label: 'Amount', at: -18, align: 'end' },
-  ], [...a.payments].reverse().map((x) => ({ cells: [
-    { text: x.date ? dMonY(x.date) : monY(x.month), weight: 700 }, { text: x.how, size: 16 },
-    { text: `${monY(x.month)} · ${shortVeh(x.veh)}`, size: 16, sub: x.invoice || x.remarks || '' }, { text: rupees(x.account + x.other), weight: 800, color: C.good },
-  ] }))));
-  return pagesSvg({
-    what: 'SSFC account statement', tag: 'SSFC ACCOUNT', name: a.party.name, asOn, images, fontCss,
+  blocks.push(...paymentTable(a));
+  return {
+    memoBlocks, what: 'SSFC account statement', tag: 'SSFC ACCOUNT', name: a.party.name,
     sub: `${a.party.gstin ? `GSTIN ${a.party.gstin}  ·  ` : ''}bulker hiring  ·  ${monY(a.months[0] && a.months[0].month)} – ${monY(a.months.length && a.months[a.months.length - 1].month)}`,
     hero: { label: gst ? 'SSFC OWES US (WITH GST)' : 'SSFC OWES US (WITHOUT GST)', amount: rupees(owed), right: [
       [gst ? 'WITHOUT GST' : 'WITH GST', rupees(gst ? a.exGst : a.total)],
@@ -419,7 +476,7 @@ export function ssfcPagesSvg(a, { gst = true, asOn = '', images = {}, fontCss = 
       { label: 'Received', value: rupees(a.paid), sub: `${rupees(a.paidAcct)} in account`, color: C.good },
     ],
     blocks, footNote: 'payments clear the months not invoiced first, then each invoice in order',
-  });
+  };
 }
 
 // ---- a vehicle's statement for a period -----------------------------------------------------
@@ -951,21 +1008,29 @@ function finding(x) {
 ${lines.map((l, i) => T(bx + 26, y + 28 + i * 26, l, { size: 18, weight: 500 })).join('')}
 ${x.amount ? T(bx + w - 8, y + 28, rupees(x.amount), { size: 20, weight: 800, fill: col, anchor: 'end' }) : ''}`);
 }
-export function ssfcCheckPagesSvg(rep, { asOn = '', images = {}, fontCss = '', infos = false } = {}) {
-  const t = rep.totals;
+function findingBlocks(issues, infos, none = 'Every trip, rate, diesel fill, deduction and bill checks out against the books.') {
   const blocks = [];
   for (const level of ['bad', 'warn', ...(infos ? ['info'] : [])]) {
-    const list = rep.issues.filter((x) => x.level === level);
+    const list = issues.filter((x) => x.level === level);
     if (!list.length) continue;
     const at = sum(list, (x) => x.amount);
     blocks.push(section(LEVEL[level][0], `${plural(list.length, 'finding')}${at && level === 'bad' ? ` · ${rupees(at)}` : ''}`, LEVEL[level][1]));
     blocks.push(...list.map(finding));
     blocks.push(gap(14));
   }
-  if (!rep.issues.some((x) => x.level !== 'info')) blocks.push(note('Every trip, rate, diesel fill, deduction and bill checks out against the books.', C.good, 18));
-  blocks.push(section('Each vehicle', `${plural(t.trips, 'trip')} paid`));
-  blocks.push(...table(
-    [{ label: 'Vehicle', at: 18, max: 230 }, { label: 'Freight', at: -840, align: 'end' }, { label: 'Diesel', at: -650, align: 'end' }, { label: 'Cash office', at: -470, align: 'end' }, { label: 'Deductions', at: -280, align: 'end' }, { label: 'Net', at: -18, align: 'end' }],
+  if (!issues.some((x) => x.level !== 'info')) blocks.push(note(none, C.good, 18));
+  return blocks;
+}
+const checkTiles = (t) => [
+  { label: 'Freight', value: rupees(t.freight), sub: 'weight × rate', color: C.s1 },
+  { label: 'Diesel', value: rupees(t.diesel), sub: 'SSFC\'s pumps + Vriddhi', color: C.s4 },
+  { label: 'Cash office', value: rupees(t.cashOffice), sub: 'cash given to drivers', color: C.s3 },
+  { label: 'Deductions', value: rupees(t.deductions), sub: 'fastag, maint., RTO…', color: C.s5 },
+];
+function checkVehTable(rep) {
+  const t = rep.totals;
+  return table(
+    [{ label: 'Vehicle', at: 18, max: 300 }, { label: 'Freight', at: -840, align: 'end' }, { label: 'Diesel', at: -650, align: 'end' }, { label: 'Cash office', at: -470, align: 'end' }, { label: 'Deductions', at: -280, align: 'end' }, { label: 'Net', at: -18, align: 'end' }],
     rep.vehicles.map((v) => {
       const n = rep.issues.filter((x) => x.veh === v.veh && x.level === 'bad').length;
       return { tint: n ? C.bad : null, cells: [
@@ -975,46 +1040,116 @@ export function ssfcCheckPagesSvg(rep, { asOn = '', images = {}, fontCss = '', i
       ] };
     }),
     { total: ['All', rupees(t.freight), rupees(t.diesel), rupees(t.cashOffice), rupees(t.deductions), rupees(t.net)] },
-  ));
+  );
+}
+function checkDieselTable(dt) {
+  const ST = { more: ['SSFC more', C.bad], less: ['Yours more', C.warn], moved: ['Next / last trip', C.warn], register: ['Correct P / Q', C.warn], litres: ['Litres differ', C.muted], ok: ['Same', C.good] };
+  return table(
+    [{ label: 'Trip', at: 18, max: 300 }, { label: 'SSFC charged', at: -720, align: 'end' }, { label: 'Yours', at: -440, align: 'end' }, { label: 'Difference', at: -200, align: 'end' }, { label: '', at: -18, align: 'end' }],
+    dt.map((x) => ({ tint: x.status === 'more' ? C.bad : null, cells: [
+      { text: `${shortVeh(x.veh)} ${x.trip}`, weight: 800, sub: `${dMon(x.loadDate)} · ${tonnes(x.loadWt)}` },
+      { text: rupees(x.ssfcRs), sub: `${ind(x.ssfcL)} L${x.cash ? ` + ${rupees(x.cash)} cash` : ''}` },
+      { text: rupees(x.useHsd ? x.hsdRs : x.regRs), sub: `${ind(x.useHsd ? x.hsdL : x.regL)} L · ${x.useHsd ? 'HSD Data' : 'register P / Q'}` },
+      { text: signedRupees(x.dRs), weight: 800, color: x.dRs > 0 && x.status !== 'moved' ? C.bad : C.ink },
+      { text: ST[x.status][0], weight: 700, color: ST[x.status][1] },
+    ] })),
+  );
+}
+function checkDefTable(rep) {
+  return table(
+    [{ label: 'Vehicle', at: 18, max: 230 }, { label: 'SSFC charged', at: -700, align: 'end' }, { label: 'Your sheet', at: -460, align: 'end' }, { label: 'No refill of yours', at: -200, align: 'end' }, { label: 'Price diff.', at: -18, align: 'end' }],
+    rep.def.vehicles.map((v) => ({ tint: v.unmatched || v.priceDiff > 1 ? C.bad : null, cells: [
+      { text: v.veh, weight: 800 }, { text: rupees(v.ssfcRs), sub: plural(v.ssfcN, 'bill') }, { text: rupees(v.oursRs), sub: `${plural(v.oursN, 'refill')} · ${ind(v.oursL)} L` },
+      { text: v.unmatched ? rupees(v.unmatchedRs) : '—', weight: 800, color: v.unmatched ? C.bad : C.muted, sub: v.unmatched ? plural(v.unmatched, 'bill') : '' },
+      { text: Math.abs(v.priceDiff) > 1 ? signedRupees(v.priceDiff) : '—', weight: 800, color: v.priceDiff > 1 ? C.bad : C.muted },
+    ] })),
+  );
+}
+// one vehicle: its findings, trips, deductions and the bills behind them
+function checkVehBlocks(rep, st, veh, kindName) {
+  const v = st.vehicles.find((x) => x.veh === veh);
+  const bills = st.expenses.filter((e) => e.veh === veh);
+  const mine = rep.issues.filter((x) => x.veh === veh && x.level !== 'info');
+  const ded = sum(v.deductions, (d) => d.amount);
+  const kg = (n) => (n != null ? tonnes(n) : '—');
+  const out = [];
+  if (mine.length) out.push(...findingBlocks(mine, false));
+  out.push(section('Trips', plural(v.trips.length, 'trip')));
+  out.push(...table([
+    { label: 'Loaded', at: 18, max: 100 }, { label: 'LR', at: 125, max: 130 }, { label: 'Load', at: -820, align: 'end' }, { label: 'Unload', at: -700, align: 'end' }, { label: 'Rate', at: -590, align: 'end' }, { label: 'Diesel', at: -450, align: 'end' }, { label: 'Cash office', at: -310, align: 'end' }, { label: 'Total', at: -160, align: 'end' }, { label: 'Your trip', at: -18, align: 'end', max: 130 },
+  ], rep.pairs.filter((p) => p.veh === veh).map(({ s, t }) => ({ tint: t ? null : C.warn, cells: [
+    { text: s.loadDate ? dMon(s.loadDate) : '—', weight: 700 }, { text: s.lr || '', size: 16 }, { text: kg(s.loadWt), size: 16 }, { text: kg(s.unloadWt), size: 16 }, `₹${ind(s.rate, s.rate % 1 ? 2 : 0)}`,
+    { text: rupees(s.ssfcDiesel), sub: `${ind(s.ssfcLitres)} L` }, rupees(s.cashOffice), { text: s.total != null ? rupees(s.total) : '—', weight: 800 }, t ? { text: t.trip, weight: 700 } : { text: 'not in yours', size: 16, color: C.warn },
+  ] }))));
+  if (v.deductions.length) out.push(gap(14), facts([...v.deductions.map((d) => [`${d.label}  ·  ${kindName(d.kind)}`, rupees(d.amount)]), ['Total deducted', rupees(ded), { strong: true, rule: true }]], { title: 'Deductions' }));
+  if (bills.length) {
+    out.push(section('Bills behind them', `${plural(bills.length, 'bill')} · ${rupees(sum(bills, (e) => e.amount))}`));
+    out.push(...table([{ label: 'Bill date', at: 18 }, { label: 'What (as SSFC wrote it)', at: 150, max: 560 }, { label: 'Head', at: 740, max: 240 }, { label: 'Amount', at: -18, align: 'end' }],
+      bills.map((e) => ({ cells: [{ text: e.date ? dMon(e.date) : '—', weight: 700 }, { text: `${e.desc}${e.bill ? `  #${e.bill}` : ''}`, size: 16 }, { text: e.cat || kindName(e.kind), size: 16, color: C.muted }, { text: rupees(e.amount), weight: 800 }] }))));
+  }
+  return out;
+}
+
+// One card of the statement check as its own picture: card 'summary' | 'findings' | 'vehicles' | 'diesel' | 'def' | 'trips'.
+// issues: the findings to show (as filtered on screen); infos: the notes too; settled: they're the settled ones;
+// veh: only that vehicle ('trips'); dtAll: every trip, not only those that differ; st: the statement, expanded.
+export function ssfcCheckCardSvg(rep, card, { issues = rep.issues, infos = false, settled = false, area = '', veh = '', dtAll = false, st = rep.stmt, kindName = String, asOn = '', images = {}, fontCss = '' } = {}) {
+  const t = rep.totals;
+  const month = monthLong(rep.month);
+  const base = { what: 'SSFC statement check', name: `SSFC statement · ${month}`, asOn, images, fontCss, tight: true, footNote: `SSFC's ${month} statement` };
+  const claim = { label: t.atStake ? 'TO CLAIM FROM SSFC' : 'NOTHING TO CLAIM', amount: rupees(t.atStake), right: [['SSFC NET', rupees(t.net)], ['TRIPS PAID', String(t.trips)]] };
+  if (card === 'summary') return pagesSvg({ ...base, tag: 'SSFC CHECK', sub: `${plural(t.trips, 'trip')} · ${plural(rep.vehicles.length, 'vehicle')} · ${plural(t.bad, 'thing')} to claim, ${plural(t.warn, 'to check', 'to check')}`, hero: claim, tiles: checkTiles(t), blocks: [] });
+  if (card === 'findings') {
+    const bad = issues.filter((x) => x.level === 'bad');
+    const at = settled || area ? sum(bad, (x) => x.amount) : t.atStake;
+    return pagesSvg({ ...base, tag: `${settled ? 'SETTLED FINDINGS' : 'FINDINGS'}${area ? ` · ${area.toUpperCase()}` : ''}`,
+      hero: { label: settled ? 'SETTLED' : at ? 'TO CLAIM FROM SSFC' : 'NOTHING TO CLAIM', amount: rupees(at), right: [['TO CLAIM', plural(bad.length, 'finding')], ['TO CHECK', plural(issues.filter((x) => x.level === 'warn').length, 'finding')]] },
+      blocks: findingBlocks(issues, infos, 'Nothing open for this month.') });
+  }
+  if (card === 'vehicles') return pagesSvg({ ...base, tag: 'EACH VEHICLE', sub: `${plural(t.trips, 'trip')} · ${plural(rep.vehicles.length, 'vehicle')}`, hero: { label: 'SSFC NET', amount: rupees(t.net), right: [['FREIGHT', rupees(t.freight)], ['DEDUCTIONS', rupees(t.deductions)]] }, blocks: checkVehTable(rep) });
+  if (card === 'diesel') {
+    const every = rep.dieselTrips || [];
+    const off = every.filter((x) => x.status !== 'ok');
+    const more = off.filter((x) => x.status === 'more');
+    return pagesSvg({ ...base, tag: 'DIESEL, TRIP BY TRIP', sub: 'SSFC\'s diesel on each trip against yours',
+      hero: { label: more.length ? 'SSFC CHARGED MORE BY' : 'NOTHING CHARGED EXTRA', amount: rupees(sum(more, (x) => x.dRs)), right: [['ON', plural(more.length, 'trip')], ['TRIPS THAT DIFFER', `${off.length} of ${every.length}`]] },
+      blocks: off.length || dtAll ? checkDieselTable(dtAll ? every : off) : [note('Every trip\'s diesel matches.', C.good, 18)] });
+  }
+  if (card === 'def') {
+    const vs = rep.def.vehicles;
+    return pagesSvg({ ...base, tag: 'DEF / ADBLUE', sub: 'SSFC\'s bills vs your Urea DEF sheet', hero: { label: 'NO REFILL OF YOURS', amount: rupees(sum(vs, (v) => v.unmatchedRs)), right: [['BILLS PAIRED', `${rep.def.paired} of ${rep.def.bills}`], ['SSFC CHARGED', rupees(sum(vs, (v) => v.ssfcRs))]] }, blocks: checkDefTable(rep) });
+  }
+  const one = rep.vehicles.find((v) => v.veh === veh);
+  if (one) {
+    return pagesSvg({ ...base, tag: `STATEMENT · ${month.toUpperCase()}`, name: veh, sub: plural(one.trips, 'trip'),
+      hero: { label: 'SSFC NET', amount: one.net != null ? rupees(one.net) : '—', right: [['FREIGHT', rupees(one.freight)], ['DEDUCTIONS', rupees(one.dedTotal)]] }, blocks: checkVehBlocks(rep, st, veh, kindName) });
+  }
+  return pagesSvg({ ...base, tag: 'VEHICLE BY VEHICLE', sub: 'trips, deductions and bills', hero: { label: 'SSFC NET', amount: rupees(t.net), right: [['FREIGHT', rupees(t.freight)], ['DEDUCTIONS', rupees(t.deductions)]] },
+    blocks: rep.vehicles.flatMap((v) => [band(v.veh, `${plural(v.trips, 'trip')} · net ${v.net != null ? rupees(v.net) : '—'}`), ...checkVehBlocks(rep, st, v.veh, kindName), gap(24)]) });
+}
+
+export function ssfcCheckPagesSvg(rep, { asOn = '', images = {}, fontCss = '', infos = false } = {}) {
+  const t = rep.totals;
+  const blocks = [...findingBlocks(rep.issues, infos)];
+  blocks.push(section('Each vehicle', `${plural(t.trips, 'trip')} paid`));
+  blocks.push(...checkVehTable(rep));
   const dt = (rep.dieselTrips || []).filter((x) => x.status !== 'ok');
   if (dt.length) {
-    const ST = { more: ['SSFC more', C.bad], less: ['Yours more', C.warn], moved: ['Next / last trip', C.warn], register: ['Correct P / Q', C.warn], litres: ['Litres differ', C.muted] };
     blocks.push(gap(14));
     blocks.push(section('Diesel, trip by trip', `${plural(dt.length, 'trip')} differ${dt.length === 1 ? 's' : ''}`));
-    blocks.push(...table(
-      [{ label: 'Trip', at: 18, max: 300 }, { label: 'SSFC charged', at: -720, align: 'end' }, { label: 'Yours', at: -440, align: 'end' }, { label: 'Difference', at: -200, align: 'end' }, { label: '', at: -18, align: 'end' }],
-      dt.map((x) => ({ tint: x.status === 'more' ? C.bad : null, cells: [
-        { text: `${shortVeh(x.veh)} ${x.trip}`, weight: 800, sub: `${dMon(x.loadDate)} · ${tonnes(x.loadWt)}` },
-        { text: rupees(x.ssfcRs), sub: `${ind(x.ssfcL)} L${x.cash ? ` + ${rupees(x.cash)} cash` : ''}` },
-        { text: rupees(x.useHsd ? x.hsdRs : x.regRs), sub: `${ind(x.useHsd ? x.hsdL : x.regL)} L · ${x.useHsd ? 'HSD Data' : 'register P / Q'}` },
-        { text: signedRupees(x.dRs), weight: 800, color: x.dRs > 0 && x.status !== 'moved' ? C.bad : C.ink },
-        { text: ST[x.status][0], weight: 700, color: ST[x.status][1] },
-      ] })),
-    ));
+    blocks.push(...checkDieselTable(dt));
   }
   if (rep.def && rep.def.bills) {
     blocks.push(gap(14));
     blocks.push(section('DEF / AdBlue — SSFC\'s bills vs your Urea DEF sheet', `${rep.def.paired} of ${rep.def.bills} bills paired`));
-    blocks.push(...table(
-      [{ label: 'Vehicle', at: 18, max: 230 }, { label: 'SSFC charged', at: -700, align: 'end' }, { label: 'Your sheet', at: -460, align: 'end' }, { label: 'No refill of yours', at: -200, align: 'end' }, { label: 'Price diff.', at: -18, align: 'end' }],
-      rep.def.vehicles.map((v) => ({ tint: v.unmatched || v.priceDiff > 1 ? C.bad : null, cells: [
-        { text: v.veh, weight: 800 }, { text: rupees(v.ssfcRs), sub: plural(v.ssfcN, 'bill') }, { text: rupees(v.oursRs), sub: `${plural(v.oursN, 'refill')} · ${ind(v.oursL)} L` },
-        { text: v.unmatched ? rupees(v.unmatchedRs) : '—', weight: 800, color: v.unmatched ? C.bad : C.muted, sub: v.unmatched ? plural(v.unmatched, 'bill') : '' },
-        { text: Math.abs(v.priceDiff) > 1 ? signedRupees(v.priceDiff) : '—', weight: 800, color: v.priceDiff > 1 ? C.bad : C.muted },
-      ] })),
-    ));
+    blocks.push(...checkDefTable(rep));
   }
   blocks.push(note(`Checked against the Trip Register, HSD Data, Urea DEF, Rates and Ledger sheets${rep.stmt.pdf ? ' · from the PDF (no bill sheet in it)' : ''}.`));
   return pagesSvg({
     what: 'SSFC statement check', tag: 'SSFC CHECK', name: `SSFC statement · ${monthLong(rep.month)}`, asOn, images, fontCss,
     sub: `${plural(t.trips, 'trip')} · ${plural(rep.vehicles.length, 'vehicle')} · ${plural(t.bad, 'thing')} to claim, ${plural(t.warn, 'to check', 'to check')}`,
     hero: { label: t.atStake ? 'TO CLAIM FROM SSFC' : 'NOTHING TO CLAIM', amount: rupees(t.atStake), right: [['SSFC NET', rupees(t.net)], ['TRIPS PAID', String(t.trips)]] },
-    tiles: [
-      { label: 'Freight', value: rupees(t.freight), sub: 'weight × rate', color: C.s1 },
-      { label: 'Diesel', value: rupees(t.diesel), sub: 'SSFC\'s pumps + Vriddhi', color: C.s4 },
-      { label: 'Cash office', value: rupees(t.cashOffice), sub: 'cash given to drivers', color: C.s3 },
-      { label: 'Deductions', value: rupees(t.deductions), sub: 'fastag, maint., RTO…', color: C.s5 },
-    ],
+    tiles: checkTiles(t),
     blocks, footNote: `SSFC's ${monthLong(rep.month)} statement`,
   });
 }

@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { dateOf, tripDates, kindOf, defLine, readStatement, statementFromText, vehOf } from '../../fleet/js/ssfcstmt.js';
 import { reconcile, statementMath, defCheck } from '../../fleet/js/ssfcrecon.js';
+import { PAGE, ssfcCheckCardSvg, ssfcCheckPagesSvg } from '../../fleet/js/share-svg.js';
 
 const A = 'XX01AB1001';
 const B = 'XX01AB1002';
@@ -418,4 +419,28 @@ test('settled: a whole month, or one finding, drops out of what is open', async 
   // the same finding found again has the same key; a changed one doesn't
   assert.equal(findingKey({ ...def }), findingKey(def));
   assert.notEqual(findingKey({ ...def, text: `${def.text}!` }), findingKey(def));
+});
+
+// ---- the pictures: the whole check, and each card by itself -----------------------------------
+test('each card of the statement check is a picture of its own', () => {
+  const st = readStatement(book(statementRows(), expenseRows()), { fileName: 'demo.xlsx' });
+  const rep = reconcile(st, books());
+  const draw = (card, o) => {
+    const pages = ssfcCheckCardSvg(rep, card, o);
+    for (const p of pages) assert.doesNotMatch(p, /undefined|NaN|\[object Object\]/, card);
+    if (pages.length === 1) assert.ok(Number(pages[0].match(/ height="(\d+)"/)[1]) !== PAGE.height, card);
+    return pages.join('');
+  };
+  for (const card of ['summary', 'findings', 'vehicles', 'diesel', 'def', 'trips']) assert.ok(draw(card).includes('SSFC'), card);
+  assert.ok(draw('diesel', { dtAll: true }).includes('1002 T001'));
+  // findings: only those on screen; the claim is their sum when one area is chosen
+  const def = rep.issues.filter((x) => x.area === 'def');
+  const some = draw('findings', { issues: def, area: 'DEF' });
+  assert.ok(some.includes('FINDINGS · DEF') && !some.includes('HYDRA'));
+  // one vehicle: its own trips, deductions and bills, nobody else's
+  const one = draw('trips', { veh: B, kindName: (k) => `kind ${k}` });
+  assert.ok(one.includes('LR201') && one.includes('LESS HYDRA') && one.includes('CLEARLUE'));
+  assert.ok(!one.includes('LR101') && !one.includes('AD BLUE 20 LTR'));
+  assert.ok(draw('trips').includes('LR101'));
+  assert.ok(ssfcCheckPagesSvg(rep).join('').includes('DIESEL, TRIP BY TRIP') === (rep.dieselTrips || []).some((x) => x.status !== 'ok'));
 });
