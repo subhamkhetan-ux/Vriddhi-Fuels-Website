@@ -17,7 +17,7 @@ const base = () => {
   row = 3;
   return {
     latest: '2026-03-10',
-    trips: [trip('XX01', 1, '2026-03-01'), trip('XX01', 2, '2026-03-10', { unloadDate: null, status: 'loaded' }), trip('XX02', 1, '2026-03-02')],
+    trips: [trip('XX02', 1, '2026-03-02'), trip('XX01', 1, '2026-03-01'), trip('XX01', 2, '2026-03-10', { unloadDate: null, status: 'loaded' })],
     hsd: [{ date: '2026-03-01', veh: 'XX01', bill: 'B1', qty: 300, amount: 27000, trip: 'T001/DEMO' }],
     urea: [], driverPay: [{ row: 2, date: '2026-03-02', veh: 'XX01', amount: 1000, name: 'Ramesh', note: '' }],
     roster: [{ veh: 'XX01', name: 'Ramesh' }], ssfc: { rows: [{ month: '2026-03', veh: 'XX01', net: 70000 }] },
@@ -28,8 +28,8 @@ const copy = (x) => JSON.parse(JSON.stringify(x));
 test('a day\'s edits: new trip, an unloading filled in, a new advance — nothing blocks', () => {
   const prev = base();
   const next = copy(prev);
-  next.trips[1].unloadDate = '2026-03-15';
-  next.trips[1].unloadWt = 39.9;
+  next.trips[2].unloadDate = '2026-03-15';
+  next.trips[2].unloadWt = 39.9;
   next.trips.splice(1, 0, trip('XX02', 2, '2026-03-12'));        // a row inserted: rows move
   next.trips.forEach((t, i) => { t.row = 3 + i; });
   next.driverPay.push({ row: 3, date: '2026-03-12', veh: 'XX02', amount: 2000, name: 'Dinesh', note: '' });
@@ -134,4 +134,18 @@ test('the reader reports Excel error cells and half-filled payment rows', () => 
   assert.match(w, /Driver Payment row 4: no driver name — counted/);
   assert.equal(d.driverPay.length, 2);
   assert.equal(extractFleet(book).warnings.filter((x) => /#VALUE/.test(x)).length, 1);   // read twice: reported once
+});
+
+test('trip dates that can\'t be right stop an upload — unless they were saved before', () => {
+  const trip = (row, id, start, loadDate, unloadDate) => ({ row, veh: 'XX01A1001', trip: id, start, loadDate, unloadDate });
+  const data = (...trips) => ({ trips, latest: '2026-12-07', hsd: [], urea: [], driverPay: [], roster: [] });
+  const good = [trip(3, 'T001', '2026-11-28', '2026-12-03', '2026-12-07'), trip(4, 'T002', '2026-12-07', '2026-12-09', null)];
+  const prev = data(...good);
+  const stops = (...trips) => compareUploads(prev, data(...trips)).risks.filter((r) => r.level === 'stop').map((r) => r.text).join();
+  assert.equal(stops(...good), '');                                                                                    // the same day is fine
+  assert.match(stops({ ...good[0], unloadDate: '2026-11-07' }, good[1]), /T001 unloaded before it was loaded/);       // 7/11 typed for 7/12
+  assert.match(stops({ ...good[0], loadDate: '2026-11-03' }, good[1]), /T001 loaded before the trip started/);
+  assert.match(stops(good[0], { ...good[1], start: '2026-12-06' }), /T002 started before its previous trip \(T001\) was unloaded/);
+  const old = data(good[0], { ...good[1], start: '2026-12-06' });
+  assert.equal(blocking(compareUploads(old, old)), false);                                                            // known already: only listed
 });

@@ -188,10 +188,16 @@ test('diesel recon: Excel\'s own rows as they are, the newest rule after them', 
 
 test('flags dates that look mistyped and lists what needs a look', () => {
   const d = extractFleet(book());
-  const odd = dateIssues(d, TODAY);
-  assert.deepEqual(odd.map((x) => x.t.trip), ['T005/JSG']);
   const todo = attention(d, TODAY, { recon: dieselRecon(d), account: ssfcAccount(d.ssfc, TODAY) });
-  assert.match(todo[0].text, /1 trip has a date/);
+  // over before December 2026: settled, left alone
+  assert.deepEqual(dateIssues(d, TODAY), []);
+  assert.ok(!todo.some((t) => /look mistyped/.test(t.text)));
+  // the same trip a year later is flagged
+  const next = (iso) => iso && `${Number(iso.slice(0, 4)) + 1}${iso.slice(4)}`;
+  const t5 = d.trips.find((t) => t.trip === 'T005/JSG');
+  for (const k of ['start', 'loadDate', 'unloadDate']) t5[k] = next(t5[k]);
+  assert.deepEqual(dateIssues(d, next(TODAY)).map((x) => x.t.trip), ['T005/JSG']);
+  assert.match(attention(d, next(TODAY))[0].text, /1 trip has a date/);
   assert.ok(todo.some((t) => /T001\/BALCO: 0.20 T short/.test(t.text)));
 });
 

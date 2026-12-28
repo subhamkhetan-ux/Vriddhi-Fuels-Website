@@ -274,7 +274,7 @@ fleet member with the password kept in the Mac's Keychain
 | `js/share-svg.js` | The share pictures (pages and cards) |
 | `js/render.js` | Pictures → JPEG / PDF / zip, the font and the bulker's look for them |
 | `js/checks.js` | Checks on a freshly read workbook (formulas, duplicates, advances, names) |
-| `js/changes.js` | What an upload changes against the saved one; when to stop and ask |
+| `js/changes.js` | What an upload changes against the saved one; when to stop and ask — also on new trip dates that can't be right (unloaded before loading, loaded before the trip's start, started before the vehicle's previous trip was unloaded), which shift trip IDs and the expenses tagged to them |
 | `js/drivers.js` | Who drove which trip (Driver Payment sheet), names matched loosely, the driver now |
 | `js/rules.js` | Setup's rules: route values, km per trip, driver pay check, tyre / fastag trend |
 | `assets/` | The logo: the mark, and the wordmark for dark (light letters) and light (navy) |
