@@ -295,13 +295,16 @@ export function urea(rows, p) {
 // ---- what needs a look ------------------------------------------------------------------------------
 // Dates that can't be right: unloaded after today, or before loading, or a
 // trip that took longer than two months (usually a day/month typed the wrong
-// way round in Excel).
+// way round in Excel). Trips that were over before DATES_FROM are settled and
+// left alone, whatever their dates say.
+export const DATES_FROM = '2026-12-01';
 export function dateIssues(data, today) {
   const out = [];
   const last = new Map();                                      // each vehicle's trip before this one
   for (const t of data.trips) {
     const prev = last.get(t.veh);
     last.set(t.veh, t);
+    if (![t.start, t.loadDate, t.unloadDate].some((d) => d && d >= DATES_FROM)) continue;
     let why = '';
     if (t.unloadDate && t.unloadDate > today) why = `unload date ${t.unloadDate.slice(8)}-${t.unloadDate.slice(5, 7)}-${t.unloadDate.slice(0, 4)} is after today`;
     else if (t.loadDate && t.unloadDate && t.unloadDate < t.loadDate) why = 'unloaded before it was loaded';
