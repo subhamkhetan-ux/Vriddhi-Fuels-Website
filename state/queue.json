@@ -13130,6 +13130,27 @@
       },
       "queued_at": "2026-12-28T11:45:40.463605+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "6468a8f3e4bafa0e",
+      "gmail_msg_id": "1885820429070535933",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "28/12/26",
+      "date_serial": 46384,
+      "amount": 100740.0,
+      "raw_payer": "KRISHNA INFRATECH",
+      "customer": "KRISHNA INFRATECH PVT LTD",
+      "candidates": [
+        "KRISHNA INFRATECH PVT LTD"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-28T12:00:47.885758+00:00",
+      "status": "matched"
     }
   ]
 }
