@@ -62,6 +62,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import cards as cards_mod
 from . import decant, fueltrans, telegram
+from .sdms import SdmsTasks
 from .feed import FuelTransFeed
 from .auto import AutoDecant, AutoError
 from .capture import CaptureError, Session, parse_ids
@@ -257,6 +258,7 @@ class Station:
         self._no_cards_told = 0.0        # when Telegram last got "no tank cards" with the screen
         self.seen_at = time.time()       # when the page was last open in front of someone
         self.last = _read_json(home / "last.json", {})
+        self.sdms = SdmsTasks(self)      # IOCL SDMS Pro: our own TT's acknowledgement, the open indents (sdms.py)
         self.auto = AutoDecant(self)
         self.phone = PhoneStock(self)    # a phone's "Check stock now" / "Monitor the stock" (decant home page)
         self.pumps = Pumps(home, self._fueltrans_url, notify=notify)   # the Pumps tab (pumps.py)
@@ -1358,6 +1360,7 @@ class Station:
             "last": self.last,
             "auto": self.auto.view(),
             "auto_last": self.auto.last,
+            "sdms": self.sdms.view(),
             "sessions": self.sessions(),
         }
 
@@ -1516,6 +1519,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"results": self.station.upload_last(body.get("tanks") or [])})
             if path == "/api/settings":
                 return self._json(200, {"settings": self.station.save_settings(body)})
+            if path == "/api/sdms/indents":
+                return self._json(202, {"sdms": self.station.sdms.check_indents()})
             if path == "/api/auto/check":
                 return self._json(200, self.station.auto.check(str(body.get("invoice_no") or ""), body.get("plan") or {}))
             if path == "/api/auto/takeover":

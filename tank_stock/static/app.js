@@ -1198,6 +1198,40 @@
     if (row.childNodes.length) box.appendChild(row);
   }
 
+  // IOCL SDMS Pro's open indents, read on the server when asked (sdms.py)
+  let indentsKey = "";
+  function renderIndents() {
+    const sd = state.sdms || {};
+    const busy = sd.busy?.what === "reading the open indents";
+    $("indentsGo").disabled = !sd.login_saved || Boolean(sd.busy);
+    const ind = sd.indents;
+    if (!sd.login_saved) setStatus("indentsStatus", "Save the SDMS Pro login on the server first (infra/fueltrans/sdms-login.sh).", true);
+    else if (busy) setStatus("indentsStatus", `Reading SDMS Pro's open indents… (started ${ago(sd.busy.since)})`);
+    else if (sd.busy) setStatus("indentsStatus", `SDMS Pro is busy (${sd.busy.what}); try again in a minute.`);
+    else if (ind?.error) setStatus("indentsStatus", `Couldn't read them (${when(ind.at)}): ${ind.error}`, true);
+    else if (ind) setStatus("indentsStatus", ind.rows?.length ? `${ind.rows.length} open indent${ind.rows.length === 1 ? "" : "s"}, as of ${when(ind.at)}.`
+      : `No open indents, as of ${when(ind.at)}.${ind.note ? ` (${ind.note})` : ""}`);
+    else setStatus("indentsStatus", "");
+    const key = JSON.stringify(ind && !ind.error ? [ind.at, ind.columns, ind.rows] : null);
+    if (key === indentsKey) return;                  // (redrawn only when it changed)
+    indentsKey = key;
+    const box = $("indentsTable");
+    box.textContent = "";
+    if (!ind?.rows?.length) return;
+    const table = el("table");
+    const head = el("tr");
+    for (const c of ind.columns || []) head.appendChild(el("th", "", c));
+    table.appendChild(el("thead")).appendChild(head);
+    const body = el("tbody");
+    for (const r of ind.rows) {
+      const tr = el("tr");
+      for (const c of r) tr.appendChild(el("td", "", c));
+      body.appendChild(tr);
+    }
+    table.appendChild(body);
+    box.appendChild(table);
+  }
+
   function render() {
     if (!setup) renderAuto();
     chips($("pick"), picked, () => { keep("ts-picked", [...picked]); renderResult(); });
@@ -1205,6 +1239,7 @@
     renderResult();
     renderLive();
     renderTanks();
+    renderIndents();
     if (openNo !== null) renderTankSheet();
   }
 
@@ -1226,7 +1261,7 @@
     if (polling) return;
     polling = true;
     try { await refresh(); } finally { polling = false; }
-    if (state?.busy || waiting || state?.live || autoActive()) {   // live: the figures as they come
+    if (state?.busy || waiting || state?.live || autoActive() || state?.sdms?.busy) {   // live: the figures as they come
       if (waiting && !state.busy) waiting = false;
       pollIn(state?.live?.feed ? 1000 : state?.live && !state.busy ? 3000 : 2500);   // (live data: as the Pumps tab)
     }
@@ -1278,6 +1313,14 @@
   $("liveStart").addEventListener("click", () => { pending = "Starting…"; $("ctlText").textContent = pending; send("api/live/start", liveSettings(), "", "liveErr"); });
   $("liveStop").addEventListener("click", () => { pending = "Stopping…"; $("ctlText").textContent = pending; send("api/live/stop", {}, "", "liveErr"); });
 
+  $("indentsGo").addEventListener("click", async () => {
+    try {
+      await api("POST", "api/sdms/indents", {});
+      await poll();
+    } catch (e) {
+      setStatus("indentsStatus", e.message, true);
+    }
+  });
   $("tsClose").addEventListener("click", closeTank);
   $("tankSheet").addEventListener("close", () => { openNo = null; });
   $("tankSheet").addEventListener("click", (e) => { if (e.target === $("tankSheet")) closeTank(); });   // (the backdrop)

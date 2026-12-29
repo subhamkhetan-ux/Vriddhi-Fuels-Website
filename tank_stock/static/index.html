@@ -71,6 +71,11 @@
   a.note { display: block; margin-top: 6px; color: var(--accent); }
   .status { margin-top: 10px; font-size: 13.5px; color: var(--muted); }
   .status.err { color: var(--warn); }
+  .tablewrap { overflow-x: auto; margin-top: 10px; -webkit-overflow-scrolling: touch; }
+  .tablewrap table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .tablewrap th { text-align: left; font-size: 11px; letter-spacing: .3px; text-transform: uppercase; color: var(--faint);
+                  padding: 8px 8px 6px; border-bottom: 1px solid var(--glass-line); white-space: nowrap; }
+  .tablewrap td { padding: 9px 8px; border-bottom: 1px solid var(--glass-line-soft); color: var(--ink); vertical-align: top; }
 
   /* ---- chips, buttons, fields ---- */
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -370,6 +375,14 @@
     </div>
     <div class="note" style="margin-top:8px">Send for decantation reads these tanks, saves them to the decant app with their proof picture, and ends live monitoring. Capture only shows them here, to save or upload.</div>
     <div class="status" id="status"></div>
+  </section>
+
+  <section id="indents">
+    <h2>IOCL open indents</h2>
+    <div class="note">From IOCL SDMS Pro's Open Indents: each indent's order number, dates, material and status. Reading it takes about a minute.</div>
+    <div class="row"><button class="alt" id="indentsGo" type="button">Check open indents</button></div>
+    <div class="status" id="indentsStatus" role="status"></div>
+    <div class="tablewrap" id="indentsTable"></div>
   </section>
 
   <section id="result" hidden>

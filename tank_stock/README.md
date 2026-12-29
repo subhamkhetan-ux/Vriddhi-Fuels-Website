@@ -233,6 +233,31 @@ page can send pump controls there).
   ... as its Pump Status page shows them); Telegram is told when one comes on
   or clears on a watched nozzle (a setting on the page).
 
+## IOCL SDMS Pro (`sdms.py`)
+
+The server also uses IOCL SDMS Pro (utkarsh.indianoil.co.in/sdmspro, which
+only answers from India) with the RO's SAP code and password:
+
+- **Our own TT's acknowledgement.** When the automatic decantation sends our
+  own TT's "IOCL ACK4 <invoice>" message on Telegram, the server also
+  acknowledges the receipt in SDMS Pro → TT Acknowledgement:
+  1. it logs in, working out the sum SDMS Pro asks;
+  2. it fetches the last week's invoices;
+  3. it sets Vehicle Condition to **Excellent**;
+  4. it presses **Acknowledge**, then checks the status again.
+
+  It presses only when exactly one row has that invoice number and that row
+  shows our TT. Anything else stops it before the press. Telegram says how it
+  went, with a picture of the row; "do it by hand" if it didn't. It runs
+  once per invoice (`sdms-acks.json`). Transport TTs are left alone.
+- **Open indents.** The Tank stock page's "Check open indents" reads SDMS
+  Pro's Open Indents table (order no, dates, material, status, issue).
+
+Each task runs in its own process with its own Chromium, which closes when
+the task ends. Save the login once, in a terminal on the server:
+`bash infra/fueltrans/sdms-login.sh`. It saves `sdms-login.json`,
+owner-only, then checks the login by reading the open indents.
+
 ## Saving to the decant app
 
 The decant app keeps each tank's latest stock as one row of its Supabase table

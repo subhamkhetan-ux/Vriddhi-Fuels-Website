@@ -75,6 +75,11 @@ print(json.dumps({"source": "fueltrans", "url": os.environ["FT_URL"],
   echo "Saved (owner-only)."
 fi
 
+if ! sudo test -s "$HOME_DIR/sdms-login.json"; then
+  echo "IOCL SDMS Pro (our own TT's acknowledgement, open indents): save its login with"
+  echo "  bash infra/fueltrans/sdms-login.sh   (in a terminal: ssh -t …)"
+fi
+
 say "4/7 The tank-stock service (replacing the AnyDesk one)"
 TS_NAME="" TS_LOGIN=""
 if command -v tailscale >/dev/null 2>&1; then

@@ -1630,6 +1630,37 @@ def test_our_own_tt_s_acknowledgement_goes_once_half_the_truck_is_in(rig):
     assert rig.told.count("IOCL ACK4 7011294526") == 1                  # (not again at the end)
 
 
+def test_our_own_tt_s_ack_message_starts_its_sdms_pro_acknowledgement(rig, monkeypatch):
+    """As our own TT's "IOCL ACK4 <inv>" goes, its receipt is acknowledged in
+    SDMS Pro too (sdms.py), once; a transport TT's isn't."""
+    asked = []
+    monkeypatch.setattr(rig.st.sdms, "acknowledge", lambda *a: asked.append(a) or True)
+    app = dz.settings_with({"ownTTs": [{"tt": "OD23U8210", "chambers": [5, 5, 4, 4, 4]}]}, decant.DEFAULT_TANKS)
+    real = rig.cloud.settings
+    rig.cloud.settings = lambda timeout=30: {**real(timeout), "app": app}
+    a = start(rig, {"1": "T1", "2": "T2", "3": "T2", "4": "T3", "5": "T3"})
+    rig.world.flows = [(1, 60, 4990, 495), (2, 100, 4985, 495), (2, 640, 3992, 420), (3, 1200, 3990, 400), (3, 1660, 3990, 400)]
+    drive(rig, 1150)
+    assert wait_for(lambda: "IOCL ACK4 7011294526" in rig.told)
+    assert asked and asked[0][0] == "7011294526" and dz.norm_tt(asked[0][1]) == "OD23U8210" and asked[0][2] == "13/10/2026"
+    assert any("acknowledging its receipt in SDMS Pro too" in m for m in rig.told)
+    drive(rig, 6000)
+    assert a.phase == "finished", a.info
+    assert len(asked) == 1
+
+
+def test_a_transport_tt_is_not_acknowledged_in_sdms_pro(rig, monkeypatch):
+    asked = []
+    monkeypatch.setattr(rig.st.sdms, "acknowledge", lambda *a: asked.append(a) or True)
+    _transport_tt(rig)
+    a = start(rig, {"1": "T1", "2": "T2", "3": "T2", "4": "T3", "5": "T3"})
+    rig.world.flows = [(1, 60, 4990, 495), (2, 100, 4985, 495), (2, 640, 3992, 420), (3, 100, 3990, 400), (3, 560, 3990, 400)]
+    drive(rig, 5000)
+    assert a.phase == "finished", a.info
+    assert wait_for(lambda: "IOCL ACK4 7011294526" in rig.told)
+    assert asked == []
+
+
 def test_the_page_gets_each_chamber_s_numbers_and_the_next_step(rig):
     """The Tank stock page's automatic decantation: each tank's chambers in the
     pipe's order (in, going in with litres in and left, next), and what to do
