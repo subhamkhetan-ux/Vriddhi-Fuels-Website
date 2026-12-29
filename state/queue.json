@@ -12991,7 +12991,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T07:15:30.236997+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
     },
     {
       "entry_id": "933062279bed1aff",
@@ -13012,7 +13014,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T07:15:30.238013+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
     },
     {
       "entry_id": "c234486ffaad379d",
@@ -13066,7 +13070,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T08:45:27.499205+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
     },
     {
       "entry_id": "c906052b2efe02cb",
@@ -13087,7 +13093,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T10:15:36.757144+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
     },
     {
       "entry_id": "a22bd3bac5607da7",
@@ -13108,7 +13116,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T11:00:33.081951+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
     },
     {
       "entry_id": "dfb4e2d2ecfe33d1",
@@ -13129,7 +13139,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T11:45:40.463605+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
     },
     {
       "entry_id": "6468a8f3e4bafa0e",
@@ -13150,7 +13162,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T12:00:47.885758+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
     },
     {
       "entry_id": "48d36ea20bfb66d6",
@@ -13171,7 +13185,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T13:15:28.681476+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
     },
     {
       "entry_id": "3436fdf28ab9ea97",
@@ -13192,7 +13208,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T14:00:29.926276+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
     },
     {
       "entry_id": "a2d272c9144f9ba4",
@@ -13213,6 +13231,50 @@
         "outlier": false
       },
       "queued_at": "2026-12-28T14:15:31.800756+00:00",
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-29T03:15:50.141521+00:00"
+    },
+    {
+      "entry_id": "d186953c8b8c8ade",
+      "gmail_msg_id": "1885878073913122750",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "29/12/2026",
+      "date_serial": 46385,
+      "amount": 31010.57,
+      "raw_payer": "PINE LABS PRIVATE LIMITED",
+      "customer": "Pine Labs Nodal Account",
+      "candidates": [
+        "Pine Labs Nodal Account"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-29T03:17:23.963088+00:00",
+      "status": "matched"
+    },
+    {
+      "entry_id": "eda48bf834833516",
+      "gmail_msg_id": "1885878152560977391",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "29/12/2026",
+      "date_serial": 46385,
+      "amount": 42261.64,
+      "raw_payer": "PINE LABS PRIVATE LIMITED",
+      "customer": "Pine Labs Nodal Account",
+      "candidates": [
+        "Pine Labs Nodal Account"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-29T03:17:23.963384+00:00",
       "status": "matched"
     }
   ]
