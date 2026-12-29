@@ -13297,6 +13297,27 @@
       },
       "queued_at": "2026-12-29T08:15:33.998789+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "13941ada079e3cca",
+      "gmail_msg_id": "1885907083763563739",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "29/12/26",
+      "date_serial": 46385,
+      "amount": 1192806.0,
+      "raw_payer": "ORISSA METALIKS",
+      "customer": "Orissa Metaliks Private Limited",
+      "candidates": [
+        "Orissa Metaliks Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-29T11:00:29.528833+00:00",
+      "status": "matched"
     }
   ]
 }
