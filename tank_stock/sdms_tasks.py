@@ -327,8 +327,10 @@ class SdmsTasks:
                 "decanted": self.decanted(latch)}
 
     def decanted(self, latch: dict | None = None) -> dict:
-        """The decant app's decantations of the last 10 days, to acknowledge from a list:
-        {rows: [{invoice, tt, date, at, own, ack}], error?} (read at most once a minute)."""
+        """The decant app's decantations of today's and yesterday's invoices (IST) not acknowledged
+        yet, to acknowledge from a list: {rows: [{invoice, tt, date, at, own, ack}], error?} (read
+        at most once a minute). Older ones are acknowledged already, so not listed; one
+        acknowledged from here leaves the list."""
         at, got = self._decanted
         dec = getattr(self.st, "decant", None)
         if dec and time.time() - at >= DECANTED_S and not self._decanting.is_set():
@@ -336,7 +338,7 @@ class SdmsTasks:
 
             def read():
                 try:
-                    new = {"rows": dec.decanted()}
+                    new = {"rows": dec.decanted(days=3)}
                 except Exception as exc:  # noqa: BLE001 - the list is a help; typing still works
                     new = {"rows": self._decanted[1].get("rows") or [],
                            "error": f"the decant app didn't answer ({type(exc).__name__})"}
@@ -345,8 +347,19 @@ class SdmsTasks:
             threading.Thread(target=read, daemon=True, name="sdms-decanted").start()
         acks = (latch if latch is not None else self._json("sdms-state.json", {})).get("invoice_ack") or {}
         own = {sdms._norm(t) for t in OWN_TTS}
-        return {**got, "rows": [{**r, "own": sdms._norm(r.get("tt") or "") in own,
-                                 "ack": (acks.get(r["invoice"]) or {}).get("status", "")} for r in got.get("rows") or []]}
+        days = {sdms.today(), sdms.today() - timedelta(days=1)}
+
+        def on(r) -> bool:                              # its invoice's date, else the day it was decanted
+            d = sdms.parse_day(str(r.get("date") or ""))
+            if d is None:
+                try:
+                    d = datetime.fromisoformat(str(r.get("at"))).astimezone(sdms.IST).date()
+                except ValueError:
+                    return False
+            return d in days
+        rows = [{**r, "own": sdms._norm(r.get("tt") or "") in own, "ack": (acks.get(r["invoice"]) or {}).get("status", "")}
+                for r in got.get("rows") or [] if on(r)]
+        return {**got, "rows": [r for r in rows if r["ack"] != "done"]}
 
     def _clear_recent(self) -> None:
         """The recent indents a read brought leave the page after RECENT_S."""

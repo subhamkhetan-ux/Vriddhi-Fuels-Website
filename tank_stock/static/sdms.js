@@ -440,7 +440,7 @@
   }
 
   // ---- TT Acknowledgement ----
-  // the decant app's decanted TTs (last 10 days): a tap fills the invoice, the TT and whose TT
+  // decanted TTs of today's and yesterday's invoices not acknowledged yet: a tap fills the invoice, the TT and whose TT
   let picked = "";
   function drawPicks(d, can) {
     const box = $("ackList");
@@ -449,10 +449,10 @@
     if (box.dataset.sig === sig) return;                  // (unchanged: no redraw under the finger)
     box.dataset.sig = sig;
     box.replaceChildren();
-    box.appendChild(el("div", "head", rows.length ? "Decanted · tap one to acknowledge" : "Decanted"));
+    box.appendChild(el("div", "head", rows.length ? "Decanted · today and yesterday · tap one to acknowledge" : "Decanted · today and yesterday"));
     if (!rows.length) {
       box.appendChild(el("div", "meta", d.error ? `⚠️ ${d.error}: type the invoice and TT below.`
-        : "No decantation finished in the last 10 days: type the invoice and TT below."));
+        : "Nothing from today or yesterday is waiting: for an older one, type the invoice and TT below."));
       return;
     }
     for (const x of rows) {
