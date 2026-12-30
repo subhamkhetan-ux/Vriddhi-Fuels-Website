@@ -677,9 +677,14 @@ def test_the_decanted_tts_are_listed_to_acknowledge_with_their_invoice(tmp_path,
                                                                 ("7014748089", "OD23U8210", "")]
     assert "status=eq.done" in asked[0] and "invoice_no=in.(7014748089,7014814715)" in asked[1]
     # on the page: whose TT, and which are acknowledged already; its date goes with the ack
-    (tmp_path / "sdms-state.json").write_text(json.dumps({"invoice_ack": {"7014748089": {"status": "done"}}}))
+    # on the page: today's and yesterday's invoices (IST), not those acknowledged; whose TT; its date goes with the ack
+    monkeypatch.setattr(sdms, "today", lambda: date(2026, 12, 30))
+    rows = [*rows, {"invoice": "7014841961", "tt": "OD23U8210", "date": "30/12/2026", "at": "2026-12-30T11:31:00+00:00"},
+            {"invoice": "7014845708", "tt": "OD23U8210", "date": "", "at": "2026-12-29T19:00:00+00:00"},   # (no date: 00:30 IST)
+            {"invoice": "7014700000", "tt": "OD15Q3081", "date": "28/12/2026", "at": "2026-12-29T04:00:00+00:00"}]
+    (tmp_path / "sdms-state.json").write_text(json.dumps({"invoice_ack": {"7014841961": {"status": "done"}}}))
     ran = []
-    t = sdms_tasks.SdmsTasks(SimpleNamespace(home=tmp_path, decant=SimpleNamespace(decanted=lambda: rows)),
+    t = sdms_tasks.SdmsTasks(SimpleNamespace(home=tmp_path, decant=SimpleNamespace(decanted=lambda **k: rows)),
                              run=lambda *a, **k: ran.append(k) or {"ok": True})
     t.view()                                                                    # (read in the background)
     for _ in range(50):
@@ -687,7 +692,7 @@ def test_the_decanted_tts_are_listed_to_acknowledge_with_their_invoice(tmp_path,
             break
         time.sleep(0.02)
     got = t.view()["decanted"]["rows"]
-    assert [(r["tt"], r["own"], r["ack"]) for r in got] == [("OD15D2442", False, ""), ("OD23U8210", True, "done")]
+    assert [(r["invoice"], r["own"]) for r in got] == [("7014814715", False), ("7014845708", True)]
     t.login_saved = lambda: True
     t.acknowledge = lambda inv, tt, day="", own=True, auto=False: ran.append((inv, tt, day, own))
     t.act("ack", {"invoice": "7014814715", "tt": "OD15D2442", "transport": True, "approved": True})
