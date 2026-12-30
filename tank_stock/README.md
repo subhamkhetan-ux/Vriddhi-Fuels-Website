@@ -288,9 +288,17 @@ Safety rules:
 - **Pictures.** Only the last run's pictures are kept (`sdms-last/`),
   owner-only.
 
-Save the login once, in a terminal on the server:
-`bash infra/fueltrans/sdms-login.sh`. It saves `sdms-login.json`,
-owner-only, then checks it.
+**The login** (username e.g. `0000338821_01`):
+- **Where to save it:** under **SDMS Pro login** at the top of the SDMS page,
+  or in a terminal on the server with `bash infra/fueltrans/sdms-login.sh`.
+- **How it's kept:** in `sdms-login.json`, owner-only. The page never
+  shows the password back. Saving logs in once to check it.
+- **Monthly password:** SDMS Pro asks for a new password every month.
+  Change it there first, then save it on the page. The box opens by itself
+  and shows a warning once the saved password is 27 days old.
+- **Refused password:** if SDMS Pro refuses the saved password, no task
+  runs (the automatic ones neither) until a new one is saved. Repeated
+  refused logins could lock the account.
 
 ## Saving to the decant app
 

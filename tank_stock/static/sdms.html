@@ -114,7 +114,7 @@
   .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
   .fields label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--faint); font-weight: 700;
                   text-transform: uppercase; letter-spacing: .05em; }
-  input[type=text], input[type=date], input[inputmode] { font: inherit; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--line);
+  input[type=text], input[type=password], input[type=date], input[inputmode] { font: inherit; padding: 10px 11px; border-radius: 10px; border: 1px solid var(--line);
        background: rgba(0,0,0,.35); color: var(--ink); width: 100%; min-width: 0; }
   .fields input[type=number] { width: 100%; }
   input[readonly] { opacity: .7; }
@@ -167,6 +167,20 @@
     <div class="bar-state"><span class="dot" id="dot"></span>
       <div style="min-width:0"><b id="stateText">Loading…</b><span class="note" id="stateSub"></span></div></div>
   </section>
+
+  <details class="panel" id="loginPanel">
+    <summary>SDMS Pro login <span class="note" id="loginSum" style="margin:0 0 0 8px"></span></summary>
+    <div class="panel-body">
+      <p class="note" id="loginNote"></p>
+      <div class="fields">
+        <label>Username<input id="lgUser" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="0000338821_01"></label>
+        <label>New password<input id="lgPass" type="password" autocomplete="new-password"></label>
+      </div>
+      <p class="note">Change it in SDMS Pro first, then save it here. It is kept only on this server and never shown again; saving it logs in once to check it.</p>
+      <div class="row"><button class="alt" id="lgSave" type="button">Save and check</button></div>
+      <div class="result" id="loginResult"></div>
+    </div>
+  </details>
 
   <section id="ack">
     <h2>TT Acknowledgement</h2>
