@@ -241,3 +241,35 @@ export function monthComplete(all, month) {
     return n >= 0 && x.days[n] && x.days[n].meters && x.days[n].meters.some((v) => v != null);
   }));
 }
+
+// ---- since IOCL's last inspection (register.js sinceInspection) --------------
+// The books' variation of shortage in the Stock Register's own sign (a shortage
+// is +, which is how the books must stay), and the testing since; ins: its
+// result (null: no inspection typed yet), dates: every inspection day typed.
+const shortDay = (iso) => `${Number(iso.slice(8, 10))} ${MON[+iso.slice(5, 7) - 1].slice(0, 3)}`;
+const longDay = (iso) => `${shortDay(iso)} ${iso.slice(0, 4)}`;
+const srSign = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${L2.format(Math.abs(n))}`;
+export function inspectionHtml(ins, dates, today) {
+  const past = [...new Set(dates || [])].sort().reverse();
+  const tiles = ins ? ins.products.map((x) => {
+    const name = PRODUCTS.find((p) => p.key === x.key).short;
+    if (!x.to) {
+      return `<div class="kpi"><span class="lbl">${esc(name)}</span><span class="val muted">—</span><span class="sub">no Stock Register figures since the inspection yet</span>
+        <span class="sub">Testing ${litres(x.test)} L (DSR) · actual ${litres(x.actualTest)} L</span></div>`;
+    }
+    const gain = x.variation < -0.005;
+    return `<div class="kpi${gain ? ' gain' : ''}"><span class="lbl">${esc(name)} · to ${esc(shortDay(x.to))}</span>
+      <span class="val ${gain ? 'bad-text' : 'good-text'}">${srSign(x.variation)}<small>&nbsp;L</small></span>
+      <span class="sub">${gain ? '<b class="bad-text">a gain in the books</b>: keep them in shortage (raise the testing adjustment)' : '✓ shortage in the books'}${x.gaps ? ` · ${x.gaps} day${x.gaps === 1 ? '' : 's'} without figures` : ''}</span>
+      <span class="sub">Testing ${litres(x.test)} L (DSR) · actual ${litres(x.actualTest)} L</span></div>`;
+  }).join('') : '';
+  const days = ins ? Math.round((Date.parse(today) - Date.parse(ins.since)) / 864e5) : 0;
+  return `<section class="card" id="reg-inspect">
+    <div class="row-between"><h2>Since IOCL's inspection</h2>${ins ? `<span class="muted small">${esc(longDay(ins.since))} · ${days} day${days === 1 ? '' : 's'} ago</span>` : ''}</div>
+    ${ins ? `<div class="kpis">${tiles}</div>` : '<p class="muted">Type the day IOCL last inspected the pump: from that day the books\' variation of shortage, and the testing, are counted until the next inspection.</p>'}
+    <div class="row-gap insp-add"><label class="small">IOCL inspection on <input type="date" id="insp-date" max="${esc(today)}" value="${esc(today)}"></label>
+      <button class="btn small" id="insp-add" type="button">Add inspection</button></div>
+    ${past.length ? `<div class="chips small-chips insp-list" aria-label="Inspections">${past.map((d, i) => `<span class="chip${i === 0 ? ' on' : ''}">${esc(longDay(d))}<button type="button" class="chip-x" data-insp-del="${esc(d)}" aria-label="Remove the inspection of ${esc(longDay(d))}">×</button></span>`).join('')}</div>` : ''}
+    <p class="muted small">Counted from the inspection day's morning tank stock, so that day's own variation and testing are in. The Stock Register's sign: a shortage is +, as the books must stay; a gain (−) turns the tile red. Adding a new inspection starts the count again from it. Testing: the DSR's, and the actual (the testing adjustment's).</p>
+  </section>`;
+}

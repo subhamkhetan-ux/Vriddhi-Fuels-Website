@@ -953,9 +953,11 @@ def test_register_workbooks_and_tank_log(pg):
     assert pg.owner(call("ledger_register_save", "dips:2026-11", {"HSD": {"1": [181.2, 147.3]}})) == {"key": "dips:2026-11"}
     pg.owner(call("ledger_register_save", "adjust:2026-11", {"open": {"HSD": 490}, "actual": {"HSD": {"4": 40}}}))
     pg.owner(call("ledger_register_save", "adjust:2026-11", {"open": {"HSD": 500}}))
+    pg.owner(call("ledger_register_save", "inspections", {"dates": ["2026-11-20"]}))        # IOCL's inspection days
     allr = pg.owner(call("ledger_register_get"))
     assert allr["dips:2026-11"]["data"] == {"HSD": {"1": [181.2, 147.3]}} and allr["adjust:2026-11"]["data"] == {"open": {"HSD": 500}}
     assert "Unknown register entry" in pg.fails(call("ledger_register_save", "dsr:2026-11", {}), **as_owner)
+    assert pg.owner(call("ledger_register_get"))["inspections"]["data"] == {"dates": ["2026-11-20"]}
     assert "Unknown register entry" in pg.fails(call("ledger_register_save", "dips:2026-13", {}), **as_owner)
     assert "Nothing to save" in pg.fails(call("ledger_register_save", "dips:2026-11", []), **as_owner)
     # members only

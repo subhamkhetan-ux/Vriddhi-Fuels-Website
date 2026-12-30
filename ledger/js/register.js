@@ -560,6 +560,62 @@ export function registerAlerts(all, limit = GAIN_LIMIT) {
   }), limit)).filter(Boolean);
 }
 
+// ---- since IOCL's last inspection -------------------------------------------
+// Between IOCL's inspections the books must stay in shortage: the Stock
+// Register's variation of shortage, added up from the inspection day (its
+// morning's tank stock is where the count starts) to the latest day, must not
+// turn into a gain. With it, the testing in that time (the inspection day's
+// too): the DSR's, and the actual (the testing adjustment's).
+// all: store.register(); dates: the inspection days ('YYYY-MM-DD'), any order;
+// upTo: today -> {since, products: [{key, variation, to, days, gaps, test, actualTest}]}
+// or null before the first inspection is typed
+export function sinceInspection(all, dates, upTo = '') {
+  const since = [...new Set(dates || [])].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && (!upTo || d <= upTo)).sort().pop();
+  if (!since) return null;
+  const months = [...new Set(Object.keys(all || {}).filter((k) => /^(dsr|stock):/.test(k)).map((k) => k.slice(-7)))]
+    .filter((m) => m >= since.slice(0, 7)).sort();
+  const stockDocs = Object.keys(all || {}).filter((k) => k.startsWith('stock:')).map((k) => all[k].data);
+  const by = mornings((all.tanklog && all.tanklog.data) || {}, stockDocs);
+  const chart = all.dipchart ? all.dipchart.data.chart : null;
+  const inside = (date) => date >= since && (!upTo || date <= upTo);
+  const products = PRODUCTS.map((p) => {
+    const adj = testingAdjust(all, p.key);
+    let variation = 0;
+    let days = 0;
+    let first = null;
+    let to = null;
+    let test = 0;
+    let actualTest = 0;
+    for (const month of months) {
+      const pm = productMonth({
+        month, key: p.key, by, chart,
+        dsr: (all[`dsr:${month}`] && all[`dsr:${month}`].data.products[p.key]) || null,
+        stock: (all[`stock:${month}`] && all[`stock:${month}`].data.products[p.key]) || null,
+        typed: (all[`dips:${month}`] && all[`dips:${month}`].data[p.key]) || null,
+      });
+      const a = adj.get(month);
+      for (const r of pm.rows) {
+        if (!inside(r.date)) continue;
+        if (r.variation != null) {
+          variation += r.variation;
+          days += 1;
+          first = first || r.date;
+          to = r.date;
+        }
+        if (r.test != null) {
+          test += r.test;
+          const at = a && a.days[r.day - 1];
+          if (at && at.actual != null) actualTest += at.actual;
+        }
+      }
+    }
+    // days between the inspection and the latest one without a variation (no figures)
+    const span = to ? Math.round((Date.parse(to) - Date.parse(since)) / 864e5) + 1 : 0;
+    return { key: p.key, variation: round2(variation), to, days, gaps: Math.max(0, span - days), test: round2(test), actualTest: round2(actualTest) };
+  });
+  return { since, products };
+}
+
 // ---- the month's PDFs, once it's over --------------------------------------
 // months: the months kept (any order); today: 'YYYY-MM-DD'; done: {month:
 // {dsr: true, stock: true}} (the PDFs made) -> the latest month that's over

@@ -377,6 +377,19 @@ the DSR's testing were the actual). The app keeps them apart:
   than the books say), Home's *Needs your attention*, the Register page and
   *This morning* warn to raise the testing adjustment — with about how many
   litres more DSR testing a day, over the days left, make the gain up.
+- **Since IOCL's inspection** (a card on both Register tabs): type the day
+  IOCL inspected the pump (**Add inspection**).
+  - For each product it shows the Stock Register's **variation of shortage**
+    added up from that day to the latest day. It uses the Stock Register's
+    own sign: a shortage is +, which is how the books must stay. A gain
+    turns the tile red, and Home's *Needs your attention* warns.
+  - With it: the **testing** in that time (that day's too), the DSR's and
+    the actual (the testing adjustment's).
+  - The count starts from the inspection day's morning tank stock, so that
+    day's own variation is in.
+  - A new inspection starts the count again from it. One typed by mistake
+    is removed with its ×.
+  - Kept as `inspections` (re-run `supabase/ledger-schema.sql` once for it).
 
 *Daily Stock Register*: date, **dips** (each tank), **opening stock** (that
 morning's dip stock), receipt, total stock, the opening **meter reading** of

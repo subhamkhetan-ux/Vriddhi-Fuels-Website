@@ -270,6 +270,8 @@ create table if not exists public.ledger_credit_notes (
 --   dips:YYYY-MM   dips typed over the DIP Chart's ({HSD: {"1": [181.2, 147.3]}})
 --   adjust:YYYY-MM the testing adjustment: the month's opening and each
 --                  day's actual testing ({open: {HSD: 490}, actual: {HSD: {"1": 30}}})
+--   inspections    IOCL's inspection days ({dates: ["2026-11-20"]}): the books'
+--                  variation of shortage is counted from the latest
 create table if not exists public.ledger_register (
   key        text primary key,
   data       jsonb not null,
@@ -279,7 +281,7 @@ create table if not exists public.ledger_register (
 );
 alter table public.ledger_register drop constraint if exists ledger_register_key_check;
 alter table public.ledger_register add constraint ledger_register_key_check
-  check (key ~ '^((dsr|stock|dips|adjust):[0-9]{4}-[0-9]{2}|dipchart|tanklog)$');
+  check (key ~ '^((dsr|stock|dips|adjust):[0-9]{4}-[0-9]{2}|dipchart|tanklog|inspections)$');
 
 -- Loans & EMI: the vehicles' loans (our own tanker trucks, cars in the
 -- firm's name), from the banks' repayment schedules. One row per loan, by
@@ -1879,7 +1881,7 @@ create or replace function public.ledger_register_save(p_key text, p_data jsonb)
 returns jsonb language plpgsql set search_path = public as $$
 begin
   perform ledger_assert_member();
-  if coalesce(p_key, '') !~ '^(dips|adjust):[0-9]{4}-(0[1-9]|1[0-2])$' then
+  if coalesce(p_key, '') !~ '^((dips|adjust):[0-9]{4}-(0[1-9]|1[0-2])|inspections)$' then
     raise exception 'Unknown register entry %.', p_key;
   end if;
   if jsonb_typeof(p_data) is distinct from 'object' then raise exception 'Nothing to save.'; end if;

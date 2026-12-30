@@ -54,8 +54,8 @@ import { modeSummary } from './modes.js';
 import { qtyByRate, qtyByRateSheet, qtyPick, rateKey } from './qty-rate.js';
 import { fitPaperToPage } from './paper-fit.js';
 import { handwritePage } from './handwrite.js';
-import { actualShortage, latestDays, latestMorning, monthPdfsDue, mornings, PRODUCTS as REG_PRODUCTS, productMonth, pumpSales, readDipChart, readDsr, readStock, registerAlerts, registerKind, shortageAlert, testingAdjust } from './register.js';
-import { adjustHtml, alertText, dsrTableHtml, gainClass, gainLoss, litres as regLitres, monthComplete as regMonthComplete, monthLabel as regMonth, monthPagesHtml, morningHtml, stockTableHtml } from './register-view.js';
+import { actualShortage, latestDays, latestMorning, monthPdfsDue, mornings, PRODUCTS as REG_PRODUCTS, productMonth, pumpSales, readDipChart, readDsr, readStock, registerAlerts, registerKind, shortageAlert, sinceInspection, testingAdjust } from './register.js';
+import { adjustHtml, alertText, dsrTableHtml, gainClass, gainLoss, inspectionHtml, litres as regLitres, monthComplete as regMonthComplete, monthLabel as regMonth, monthPagesHtml, morningHtml, stockTableHtml } from './register-view.js';
 import { loanFromTerms, loanStatus, loansSummary, ordinal, parseSchedule, vehFromText } from '../../fleet/js/loans.js';
 import { memoryStore, supabaseStore } from './store.js';
 import {
@@ -453,7 +453,7 @@ async function route() {
 // ---------------------------------------------------------------------------
 async function viewHome() {
   const [sum, pod, loans, regAlerts] = await Promise.all([state.store.summary(), state.store.poData(), loansList(true).catch(() => []),
-    registerAll().then((all) => registerAlerts(all)).catch(() => [])]);
+    registerAll().then((all) => ({ list: registerAlerts(all), ins: sinceInspection(all, inspectionDates(all), localToday()) })).catch(() => ({ list: [], ins: null }))]);
   const groups = poGroups(pod);
   const empty = !sum.last_sale_date;
   const todo = [];
@@ -484,7 +484,11 @@ async function viewHome() {
     todo.push(`<a class="todo warn" href="#/loans/${encodeURIComponent(x.loan.lan)}"><b>${esc(plateText(x.loan.veh) || x.loan.lan)}:</b> ${plural(x.overdueN, 'EMI')} marked not paid · ${esc(rupees(x.overdueAmt))}</a>`);
   }
   // the Register: a product whose books gained this month (keep them in shortage)
-  for (const a of regAlerts) {
+  // the Register: a product whose books gained since IOCL's inspection (they must stay in shortage)
+  for (const x of (regAlerts.ins ? regAlerts.ins.products : []).filter((p) => p.to && p.variation < -0.005)) {
+    todo.push(`<a class="todo warn" href="#/register/stock"><b>${esc(REG_PRODUCTS.find((p) => p.key === x.key).short)}:</b> the books gained ${esc(regLitres(-x.variation))} L since IOCL's inspection on ${esc(fmtDate(regAlerts.ins.since))} — keep them in shortage (raise the testing adjustment)</a>`);
+  }
+  for (const a of regAlerts.list) {
     todo.push(`<a class="todo warn" href="#/register/stock"><b>${esc(REG_PRODUCTS.find((p) => p.key === a.key).short)}:</b> the Stock Register gained ${esc(regLitres(a.gain))} L this month (to ${a.day} ${esc(regMonth(a.month).slice(0, 3))}) — raise the testing adjustment${a.left > 0 ? ` (~${a.perDay} L more testing a day)` : ''}</a>`);
   }
   const last = sum.last_import;
@@ -659,6 +663,9 @@ function fitRegisterPaper(reg) {
   if (pc) pc.textContent = `${Math.round(z * 100)}%${reg.zoom ? '' : ' · fits the screen'}`;
 }
 
+// IOCL's inspection days typed on the Register
+const inspectionDates = (all) => ((all.inspections && all.inspections.data && all.inspections.data.dates) || []).filter((d) => typeof d === 'string');
+
 // what's typed on the Register (dips, the testing adjustment): read the
 // latest, change it, keep it
 async function saveRegisterEntry(k, mutate) {
@@ -810,6 +817,7 @@ async function viewRegister(tab, month, keep = false) {
         : 'Opening stock is the morning\'s dip stock (the DIP Chart\'s reading, else the Stock Register\'s) and the dips are that stock read on the DIP Chart; meter readings and testing are the E-DSR\'s; sale = the next morning\'s readings − this morning\'s − testing. Written as by hand: whole litres and meter readings, sales to the paisa.'}</p>
       ${kpis}
     </section>
+    ${inspectionHtml(sinceInspection(all, inspectionDates(all), today), inspectionDates(all), today)}
     ${tab === 'stock' && adj ? `<details class="card fold" id="reg-adjust"${reg.adjOpen ? ' open' : ''}>
       <summary><b>Testing adjustment &amp; actual shortage</b> <span class="muted">· ${esc(pm.product.short)} — Stock Register <span class="${gainClass(split.shortage)}">${gainLoss(split.shortage)}</span> · actual <span class="${gainClass(split.actual)}">${gainLoss(split.actual)}</span></span><span class="fold-hint">tap to ${reg.adjOpen ? 'close' : 'open'}</span></summary>
       ${adjustHtml(adj, pm, split, { prevMonth: monthBefore, nextMonth: monthAfter, locked: !reg.adjEdit })}</details>` : ''}
@@ -923,6 +931,21 @@ async function viewRegister(tab, month, keep = false) {
       if (arr.every((x) => x == null)) delete per[day]; else per[day] = arr;
     });
     inp.classList.add('saved');
+  })));
+  // IOCL's inspections: a new one starts the count again; one typed by mistake can go
+  document.getElementById('insp-add')?.addEventListener('click', () => guard(async () => {
+    const d = document.getElementById('insp-date').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > localToday() || d < '2020-01-01') throw new Error('Choose the day of the inspection (today or before).');
+    if (inspectionDates(all).includes(d)) throw new Error(`${fmtDate(d)} is there already.`);
+    await saveRegisterEntry('inspections', (data) => { data.dates = [...new Set([...(data.dates || []), d])].sort(); });
+    toast(`IOCL inspection of ${fmtDate(d)} added`);
+    await viewRegister(tab, month, true);
+  }));
+  main().querySelectorAll('[data-insp-del]').forEach((b) => b.addEventListener('click', () => guard(async () => {
+    const d = b.dataset.inspDel;
+    if (!confirm(`Remove the IOCL inspection of ${fmtDate(d)}?`)) return;
+    await saveRegisterEntry('inspections', (data) => { data.dates = (data.dates || []).filter((x) => x !== d); });
+    await viewRegister(tab, month, true);
   })));
   // the testing adjustment: the opening, a day's actual testing
   const focusNext = (sel) => { state.regFocus = sel; };
