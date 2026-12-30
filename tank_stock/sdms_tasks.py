@@ -30,7 +30,8 @@ from pathlib import Path
 
 from . import sdms
 
-TIMEOUTS = {"ack": 300, "indents": 240, "check": 240, "status": 420, "place": 300, "train": 480, "login": 240}
+TIMEOUTS = {"ack": 300, "indents": 240, "check": 240, "status": 420, "place": 300, "train": 480, "login": 240,
+            "cancel": 360}
 KEEP_S = sdms.KEEP_S                                     # a kept session ends this long after its last task
 RECENT_S = 5 * 60                                        # the recent indents stay on the page this long
 USERNAME = re.compile(r"[0-9]{6,10}(_[0-9]{1,3})?")       # SDMS Pro's username: 0000338821_01
@@ -39,11 +40,12 @@ REFUSED = "didn't log in"                                # (sdms.py's words for 
 PREPARED_S = 600
 OWN_TTS = ("OD23U8210",)
 AUTO_INDENT = {"product": "HS", "kl": 22.0, "transport": False}    # our own TT's next indent, that day
+DECANTED_S = 60                        # the decant app's finished decantations: read again after
 AUTO_INDENT_LOOK_S = 60                # how often the decant app's new invoices are looked at
 AUTO_INDENT_BACK_S = 12 * 3600         # an invoice older than this places nothing (the server was off)
 LABELS = {"ack": "acknowledging a receipt", "indents": "reading the open indents",
           "status": "reading the indents' status", "check": "checking the indents open that day",
-          "place": "placing an indent", "train": "the training run", "login": "checking the new login"}
+          "place": "placing an indent", "train": "the training run", "cancel": "cancelling an indent", "login": "checking the new login"}
 
 
 def _now() -> str:
@@ -217,7 +219,9 @@ class SdmsTasks:
         self.prepared = None                   # the checked indent waiting for "Place"
         self._lock = threading.Lock()
         self._turn = threading.Lock()
-        self._auto_reqs: set[str] = set()      # auto-indents started here (one try per invoice)
+        self._auto_reqs: set[str] = set()
+        self._decanted: tuple[float, dict] = (0.0, {"rows": []})
+        self._decanting = threading.Event()      # auto-indents started here (one try per invoice)
 
     # ---- files ----
     def _json(self, name: str, default):
@@ -306,7 +310,7 @@ class SdmsTasks:
 
     def view(self) -> dict:
         latch = self._json("sdms-state.json", {})
-        recent = sorted(([k, kind, v] for kind in ("invoice_ack", "indent_so") for k, v in (latch.get(kind) or {}).items()),
+        recent = sorted(([k, kind, v] for kind in ("invoice_ack", "indent_so", "indent_cancel") for k, v in (latch.get(kind) or {}).items()),
                         key=lambda x: x[2].get("at", ""), reverse=True)[:10]
         prepared = None
         if self.prepared and time.time() < self.prepared["until"]:
@@ -319,7 +323,30 @@ class SdmsTasks:
                 "auto_ack": self.auto_ack, "auto_indent": self.auto_indent,
                 "busy": self.busy, "session": session,
                 "waiting": self.waiting, "results": self.results, "prepared": prepared,
-                "latch": [{"key": k, "kind": kind, **v} for k, kind, v in recent]}
+                "latch": [{"key": k, "kind": kind, **v} for k, kind, v in recent],
+                "decanted": self.decanted(latch)}
+
+    def decanted(self, latch: dict | None = None) -> dict:
+        """The decant app's decantations of the last 10 days, to acknowledge from a list:
+        {rows: [{invoice, tt, date, at, own, ack}], error?} (read at most once a minute)."""
+        at, got = self._decanted
+        dec = getattr(self.st, "decant", None)
+        if dec and time.time() - at >= DECANTED_S and not self._decanting.is_set():
+            self._decanting.set()                       # read in the background: never holds the page
+
+            def read():
+                try:
+                    new = {"rows": dec.decanted()}
+                except Exception as exc:  # noqa: BLE001 - the list is a help; typing still works
+                    new = {"rows": self._decanted[1].get("rows") or [],
+                           "error": f"the decant app didn't answer ({type(exc).__name__})"}
+                self._decanted = (time.time(), new)
+                self._decanting.clear()
+            threading.Thread(target=read, daemon=True, name="sdms-decanted").start()
+        acks = (latch if latch is not None else self._json("sdms-state.json", {})).get("invoice_ack") or {}
+        own = {sdms._norm(t) for t in OWN_TTS}
+        return {**got, "rows": [{**r, "own": sdms._norm(r.get("tt") or "") in own,
+                                 "ack": (acks.get(r["invoice"]) or {}).get("status", "")} for r in got.get("rows") or []]}
 
     def _clear_recent(self) -> None:
         """The recent indents a read brought leave the page after RECENT_S."""
@@ -391,7 +418,8 @@ class SdmsTasks:
                 tt = tt or OWN_TTS[0]
                 if sdms._norm(tt) not in {sdms._norm(t) for t in OWN_TTS}:
                     raise ValueError(f"{tt} isn't our own TT: choose Transport TT and approve it.")
-            self.acknowledge(inv, tt, own=not transport)
+            known = next((r for r in self._decanted[1].get("rows") or [] if r.get("invoice") == inv), None)
+            self.acknowledge(inv, tt, (known or {}).get("date", ""), own=not transport)
         elif action in ("indents", "status", "train"):
             self._start(action, lambda out: self._simple(action, out))
         elif action == "check":
@@ -407,6 +435,14 @@ class SdmsTasks:
                 raise ValueError("That isn't the indent that was checked; check it again.")
             self.prepared = None
             self._start("place", lambda out: self._place(out, p))
+        elif action == "cancel":
+            so = str(body.get("so") or "").strip()
+            if not so.isdigit() or not 8 <= len(so) <= 12:
+                raise ValueError("Cancel: the SO number (digits).")
+            if not self._not_executed(so):
+                raise ValueError(f"SO {so} isn't an Order Not Executed indent in the recent indents just read: "
+                                 "read them again, then cancel.")
+            self._start("cancel", lambda out: self._cancel(out, so))
         elif action == "forget":
             self.prepared = None
         elif action == "logout":
@@ -414,6 +450,21 @@ class SdmsTasks:
         else:
             raise ValueError("Not a task.")
         return self.view()
+
+    def _not_executed(self, so: str) -> bool:
+        """so is an Order Not Executed row of the recent indents on the page now."""
+        rec = (self.results.get("indents") or {}).get("recent") or {}
+        cols = [str(c) for c in rec.get("columns") or []]
+        soi, si = sdms._so_col(cols), sdms._status_col(cols)
+        return si is not None and any(
+            soi < len(r) and sdms._same_so(str(r[soi]), so) and si < len(r) and re.search(r"not\s*executed", str(r[si]), re.I)
+            for r in rec.get("rows") or [])
+
+    def _cancel(self, out: Path, so: str) -> None:
+        res = self._task("cancel", out, so=so)
+        self.results["cancel"] = {k: v for k, v in res.items() if k not in ("open", "recent")}
+        if res.get("ok") and res.get("open") is not None:           # the indents as they are after it
+            self.results["indents"] = {"ok": True, "at": res["at"], "open": res["open"], "recent": res["recent"]}
 
     def _log_out(self) -> None:
         end = getattr(self._run, "end", None)

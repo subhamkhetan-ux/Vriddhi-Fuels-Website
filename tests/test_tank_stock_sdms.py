@@ -104,9 +104,33 @@ function openIndents() {
   document.querySelector('.modal .close').onclick = (e) => e.target.closest('.modal').remove();
 }
 function recent() {
-  app.innerHTML = header() + `<h2>Recent Indents</h2><table><thead><tr><th>SO Number</th><th>Material</th><th>Quantity (KL)</th><th>Delivery Date</th><th>Status</th></tr></thead>
-    <tbody>${S.recent.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  app.innerHTML = header() + `<h2>Recent Indents</h2><table><thead><tr><th>SO Number</th><th>Material</th><th>Quantity (KL)</th><th>Delivery Date</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>${S.recent.map((r) => `<tr data-so="${r[0]}">${r.map((c) => `<td>${c}</td>`).join('')}<td><i class="fa fa-eye">o</i>
+      ${/NOT EXECUTED/.test(r[4]) ? '<i class="fa fa-trash" title="Cancel">x</i>' : ''}</td></tr>`).join('')}</tbody></table>`;
   wire();
+  document.querySelectorAll('.fa-eye').forEach((i) => i.onclick = () => {
+    const so = i.closest('tr').dataset.so;
+    app.insertAdjacentHTML('beforeend', `<div class="modal show" role=dialog><h3>Indent Details</h3><div>SO Number: ${so}</div>
+      <div>TT No: ${(S.recentTT || {})[so] || ''}</div><button class=close aria-label=Close>X</button></div>`);
+    document.querySelector('.modal .close').onclick = (e) => e.target.closest('.modal').remove();
+  });
+  document.querySelectorAll('.fa-trash').forEach((i) => i.onclick = () => {
+    const so = i.closest('tr').dataset.so;
+    app.insertAdjacentHTML('beforeend', `<div class="modal show" role=dialog><h3>Cancel Indent</h3><label>Reason</label>
+      <select><option>Select Reason</option><option>Dealer request</option>${S.noReason ? '' : '<option>Vehicle Combination / Capacity</option>'}<option>Others</option></select>
+      <button class=shut>Close</button><button class=go>Cancel</button></div>`);
+    const box = document.querySelector('.modal.show');
+    box.querySelector('.shut').onclick = () => box.remove();
+    box.querySelector('.go').onclick = async () => {
+      const why = box.querySelector('select').value;
+      if (why === 'Select Reason') { alert('Please select reason'); return; }
+      if (!confirm('Are you sure you want to cancel this indent?')) return;
+      await post('/sdmspro/api/cancel', { so, reason: why });
+      box.remove();
+      S.recent.find((r) => r[0] === so)[4] = 'CANCELLED';
+      popup('Indent cancelled successfully', '<button class="swal2-confirm ok">OK</button>');
+    };
+  });
 }
 function ttAck() {
   app.innerHTML = header() + `<h1>TT Acknowledgement/Download Invoice</h1><label>From Date:</label><input type=date><label>To Date:</label><input type=date><button>Fetch</button><div id=out></div><div id=items></div>`;
@@ -207,7 +231,9 @@ def portal(monkeypatch):
     monkeypatch.setattr(sdms, "CHECK_MAX_S", 3)
     state = {"user": "0000338821_01", "shown": "338821", "checkMs": 600, "logouts": [], "acked": [], "short": {},
              "indents": [["0917766075", "29/12/2026", "HSD-BSVI [PDRP]", f"{TOMORROW:%d/%m/%Y}", "ORDER NOT EXECUTED", "Reason not available"]],
-             "recent": [["0917766075", "HSD-BSVI", "22", f"{TOMORROW:%d/%m/%Y}", "ORDER NOT EXECUTED"]],
+             "recent": [["0917766075", "HSD-BSVI", "22", f"{TOMORROW:%d/%m/%Y}", "ORDER NOT EXECUTED"],
+                        ["0917700001", "HSD-BSVI", "20", "30/12/2026", "SHIPMENT CREATED"]],
+             "recentTT": {"0917700001": "OD23U8210"},
              "invoices": [{"inv": "7014748089", "date": "27-12-2026", "vehicle": "OD15D2xxxx"},
                           {"inv": "7014814715", "date": "29-12-2026", "vehicle": "OD23U8210"}],
              "view": [{"so": "0917700001", "material": "HSD-BSVI", "qty": "22", "date": "28/12/2026", "status": "Shipment Created", "tt": "OD23U8210"},
@@ -222,6 +248,8 @@ def portal(monkeypatch):
             if path.endswith("/place"):                       # (the server's side keeps it)
                 body = posts[-1][1]
                 state["recent"].append(["0917899999", "HSD-BSVI", body["products"][0][1], body["date"], "ORDER NOT EXECUTED"])
+            if path.endswith("/cancel") and posts[-1][1].get("reason"):     # (cancelled from recent indents)
+                next(r for r in state["recent"] if r[0] == posts[-1][1]["so"])[4] = "CANCELLED"
             return route.fulfill(status=200, body="{}", content_type="application/json")
         return route.fulfill(status=200, body=PAGE.replace("__STATE__", json.dumps(state)), content_type="text/html")
 
@@ -316,7 +344,10 @@ def test_the_open_and_recent_indents_are_read(portal, tmp_path):
     got = sdms.open_indents(run)
     assert got["open"]["columns"][:3] == ["SAP ORDER NO", "ORDER BOOKING DATE", "MATERIAL"]
     assert got["open"]["rows"][0][0] == "0917766075"
-    assert got["recent"]["columns"][0] == "SO Number" and got["recent"]["rows"][0][2] == "22"
+    assert got["recent"]["columns"] == ["SO Number", "Material", "Quantity (KL)", "Delivery Date", "Status", "TT"]
+    assert got["recent"]["rows"][0][2] == "22" and got["recent"]["rows"][0][-1] == ""          # (not executed: no TT)
+    assert got["recent"]["rows"][1][-1] == "OD23U8210"                                          # a shipment's TT, from Details
+    assert portal.sent("cancel") == []
     assert sdms.same_day(got["open"], TOMORROW) == [got["open"]["rows"][0]]
 
 
@@ -588,3 +619,76 @@ def test_the_recent_indents_leave_the_page_after_5_minutes(tmp_path):
     t.results["indents"] = {"ok": True, "at": old, "open": {"rows": [["1"]]}, "recent": {"columns": ["SO"], "rows": [["1"]]}}
     view = t.view()["results"]["indents"]
     assert view["recent"] == {"columns": [], "rows": [], "cleared": True} and view["open"]["rows"]
+
+
+def test_a_not_executed_indent_is_cancelled_once_with_its_reason(portal, tmp_path):
+    run = _in(portal, tmp_path)
+    latch = sdms.Latch(tmp_path / "state.json")
+    got = sdms.cancel_indent(run, latch, "917766075")
+    assert got["done"] and not got["already"] and got["status"] == "CANCELLED"
+    assert portal.sent("cancel") == [{"so": "0917766075", "reason": "Vehicle Combination / Capacity"}]
+    assert latch.get("indent_cancel", "917766075")["status"] == "done"
+    again = sdms.cancel_indent(run, latch, "917766075")                       # never pressed twice
+    assert again["already"] and len(portal.sent("cancel")) == 1
+
+
+@pytest.mark.parametrize("so, change, says", [
+    ("0917700001", None, "not Order Not Executed"),                          # a shipment is never cancelled
+    ("0917755555", None, "not in the recent indents"),
+    ("0917766075", "noReason", "isn't in the cancel box"),
+])
+def test_a_cancel_stops_before_the_press_on_anything_unexpected(portal, tmp_path, so, change, says):
+    if change:
+        portal.state[change] = True
+    run = _in(portal, tmp_path)
+    latch = sdms.Latch(tmp_path / "state.json")
+    with pytest.raises(sdms.SdmsError, match=says):
+        sdms.cancel_indent(run, latch, so)
+    assert portal.sent("cancel") == [] and latch.get("indent_cancel", so) is None
+
+
+def test_the_page_cancels_only_a_not_executed_indent_it_has_just_read(tmp_path):
+    t = sdms_tasks.SdmsTasks(SimpleNamespace(home=tmp_path), run=lambda *a, **k: {"ok": True})
+    with pytest.raises(ValueError, match="SO number"):
+        t.act("cancel", {"so": "abc"})
+    t.results["indents"] = {"ok": True, "at": sdms_tasks._now(), "open": {"rows": []},
+                            "recent": {"columns": ["SO Number", "Material", "Status"],
+                                       "rows": [["0917766075", "HSD", "ORDER NOT EXECUTED"], ["0917700001", "HSD", "SHIPMENT CREATED"]]}}
+    with pytest.raises(ValueError, match="isn't an Order Not Executed"):
+        t.act("cancel", {"so": "0917700001"})
+    assert t._not_executed("917766075") and not t._not_executed("0917700002")
+
+
+def test_the_decanted_tts_are_listed_to_acknowledge_with_their_invoice(tmp_path, monkeypatch):
+    from tank_stock import decant
+    asked = []
+
+    def rest(method, path, *a, **k):
+        asked.append(path)
+        if path.startswith("dec_sessions"):
+            return [{"invoice_no": "7014814715", "tt_no": "od15d2442", "completed_at": "2026-12-30T05:10:00+00:00"},
+                    {"invoice_no": "7014814715", "tt_no": "OD15D2442", "completed_at": "2026-12-30T04:00:00+00:00"},
+                    {"invoice_no": "M-1", "tt_no": "OD02X1111", "completed_at": "2026-12-29T04:00:00+00:00"},
+                    {"invoice_no": "7014748089", "tt_no": "OD23U8210", "completed_at": "2026-12-28T04:00:00+00:00"}]
+        return [{"invoice_no": "7014814715", "invoice_date": "29/12/2026", "tt_no": "OD15D2442"}]
+    monkeypatch.setattr(decant, "_rest", rest)
+    rows = decant.decanted()
+    assert [(r["invoice"], r["tt"], r["date"]) for r in rows] == [("7014814715", "OD15D2442", "29/12/2026"),
+                                                                ("7014748089", "OD23U8210", "")]
+    assert "status=eq.done" in asked[0] and "invoice_no=in.(7014748089,7014814715)" in asked[1]
+    # on the page: whose TT, and which are acknowledged already; its date goes with the ack
+    (tmp_path / "sdms-state.json").write_text(json.dumps({"invoice_ack": {"7014748089": {"status": "done"}}}))
+    ran = []
+    t = sdms_tasks.SdmsTasks(SimpleNamespace(home=tmp_path, decant=SimpleNamespace(decanted=lambda: rows)),
+                             run=lambda *a, **k: ran.append(k) or {"ok": True})
+    t.view()                                                                    # (read in the background)
+    for _ in range(50):
+        if t._decanted[0]:
+            break
+        time.sleep(0.02)
+    got = t.view()["decanted"]["rows"]
+    assert [(r["tt"], r["own"], r["ack"]) for r in got] == [("OD15D2442", False, ""), ("OD23U8210", True, "done")]
+    t.login_saved = lambda: True
+    t.acknowledge = lambda inv, tt, day="", own=True, auto=False: ran.append((inv, tt, day, own))
+    t.act("ack", {"invoice": "7014814715", "tt": "OD15D2442", "transport": True, "approved": True})
+    assert ran == [("7014814715", "OD15D2442", "29/12/2026", False)]

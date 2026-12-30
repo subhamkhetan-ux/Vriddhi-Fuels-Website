@@ -111,6 +111,20 @@
   .bar-state { display: flex; align-items: center; gap: 10px; }
   .bar-state b { display: block; font: 800 15px/1.25 var(--display); }
   .seg { display: inline-flex; gap: 6px; margin-bottom: 12px; }
+  /* TT Acknowledgement: the decanted TTs, tap one to fill the invoice and TT */
+  .picks { display: grid; gap: 8px; margin-bottom: 14px; }
+  .picks .head { font-size: 12px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }
+  .pick { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; text-align: left; width: 100%;
+          font: inherit; color: var(--ink); background: var(--glass-2); border: 1px solid var(--glass-line); border-radius: 14px;
+          padding: 11px 13px; cursor: pointer; transition: border-color .15s var(--ease-out), transform .1s var(--ease-out); }
+  .pick:active:not(:disabled) { transform: scale(.98); }
+  .pick[aria-pressed=true] { border-color: var(--accent); background: var(--mid-bg); }
+  .pick:disabled { opacity: .55; cursor: default; }
+  .pick .tt { font-size: 18px; font-weight: 800; letter-spacing: .01em; }
+  .pick .sub { grid-column: 1; font-size: 12.5px; color: var(--faint); }
+  .pick .tag { grid-row: 1 / span 2; grid-column: 2; font-size: 12px; font-weight: 700; padding: 5px 9px; border-radius: 999px;
+               background: var(--chip); white-space: nowrap; }
+  .pick .tag.done { background: var(--ok-bg); color: var(--ok); }
   .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
   .fields label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--faint); font-weight: 700;
                   text-transform: uppercase; letter-spacing: .05em; }
@@ -139,6 +153,9 @@
   .sess { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px;
           padding-top: 10px; border-top: 1px solid var(--glass-line-soft); }
   .sess .up { white-space: nowrap; flex: none; }
+  td.tt { font-weight: 800; font-size: 15px; white-space: nowrap; color: #3987e5; }
+  .up.danger { color: var(--warn); border-color: var(--warn-bg); background: var(--warn-bg); white-space: nowrap; }
+  .up:active:not(:disabled) { transform: scale(.97); }
   /* the indents: an open and a recent card, each with its Share; the recent one filtered by status */
   .card { margin-top: 10px; padding: 12px; border-radius: 14px; border: 1px solid var(--glass-line-soft); background: rgba(255,255,255,.03); }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -201,6 +218,7 @@
 
   <section id="ack">
     <h2>TT Acknowledgement</h2>
+    <div class="picks" id="ackList" aria-label="Decanted TTs to acknowledge"></div>
     <div class="seg" role="group" aria-label="Whose TT">
       <button class="chip" type="button" data-tt="own" aria-pressed="true">Our TT</button>
       <button class="chip" type="button" data-tt="transport" aria-pressed="false">Transport TT</button>
@@ -223,6 +241,7 @@
       <button class="alt" id="statusGo" type="button">Status and TT</button>
     </div>
     <div class="result" id="indentsResult"></div>
+    <div class="result" id="cancelResult"></div>
     <div class="result" id="statusResult"></div>
   </section>
 

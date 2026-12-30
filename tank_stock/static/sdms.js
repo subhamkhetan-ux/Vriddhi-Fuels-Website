@@ -59,18 +59,32 @@
     return { ...t, rows: (t.rows || []).filter((r) => (view === "both" ? ["ne", "sc"] : [view]).includes(rowKind(t, r))) };
   }
 
-  function table(t) {
+  // onCancel(row): an Order Not Executed row gets a Cancel button
+  function table(t, onCancel) {
     const wrap = el("div", "tablewrap");
     if (!t || !(t.rows || []).length) return wrap;
     const tb = el("table");
     const head = el("tr");
+    if (onCancel) head.appendChild(el("th", "", ""));
     for (const c of t.columns || []) head.appendChild(el("th", "", c));
     tb.appendChild(el("thead")).appendChild(head);
     const body = el("tbody");
     const si = statusCol(t);
+    const ti = (t.columns || []).findIndex((c) => /^tt$/i.test(String(c).trim()));
     for (const r of t.rows) {
       const tr = el("tr");
-      r.forEach((c, i) => tr.appendChild(el("td", i === si ? `st ${kindOf(c)}` : "", c)));
+      if (onCancel) {
+        const td = el("td");
+        if (rowKind(t, r) === "ne") {
+          const b = el("button", "up danger", "Cancel");
+          b.type = "button";
+          b.disabled = Boolean(state.busy);
+          b.addEventListener("click", () => onCancel(r));
+          td.appendChild(b);
+        }
+        tr.appendChild(td);
+      }
+      r.forEach((c, i) => tr.appendChild(el("td", i === si ? `st ${kindOf(c)}` : i === ti && c ? "tt" : "", c)));
       body.appendChild(tr);
     }
     tb.appendChild(body);
@@ -156,6 +170,8 @@
       : "Off: indents are placed only from here.";
     const r = s.results || {};
 
+    drawPicks(s.decanted || {}, usable && !busy);
+
     draw("ackResult", r.ack, (box, res) => {
       const a = res.asked || {};
       if (!res.ok) return errorBox(box, res, `Invoice ${a.invoice || ""} not acknowledged`);
@@ -215,7 +231,7 @@
           chips.appendChild(c);
         }
         recent.appendChild(chips);
-        recent.appendChild(shownRecent.rows.length ? table(shownRecent)
+        recent.appendChild(shownRecent.rows.length ? table(shownRecent, cancelIndent)
           : el("div", "meta", "None with these statuses in the recent indents."));
       } else {
         recent.appendChild(head("Recent indents", "", null));
@@ -231,6 +247,19 @@
       box.appendChild(meta(res));
       for (const b of box.querySelectorAll("[data-share]")) b.addEventListener("click", () => share(b.dataset.share));
       prepareShares(res, shownRecent);
+    });
+
+    draw("cancelResult", r.cancel, (box, res) => {
+      if (!res.ok) return errorBox(box, res, "The indent wasn't cancelled");
+      if (res.done) {
+        box.className = "result ok";
+        box.appendChild(el("div", "", `✅ SO ${res.so} cancelled${res.already ? " already" : ""}${res.reason ? ` · ${res.reason}` : ""}${res.status ? ` · now ${res.status}` : ""}`));
+      } else {
+        box.className = "result bad";
+        box.appendChild(el("div", "", `⚠️ Cancel was pressed for SO ${res.so}, but the indents don't show it cancelled: `
+          + `${(res.messages || []).join(" · ") || "no message"}. Check it in SDMS Pro.`));
+      }
+      box.appendChild(meta(res));
     });
 
     draw("statusResult", r.status, (box, res) => {
@@ -401,7 +430,52 @@
     poll();
   }
 
+  // ---- Cancel an Order Not Executed indent (Recent indents) ----
+  function cancelIndent(row) {
+    const rec = (state.results?.indents || {}).recent || {};
+    const it = window.SdmsShare.indents({ columns: rec.columns, rows: [row] })[0];
+    if (!it?.so) return;
+    if (!confirm(`Cancel SO ${it.so}${it.product ? ` (${it.product})` : ""} in SDMS Pro?\n\nReason: Vehicle combination or capacity. This can't be undone.`)) return;
+    act("cancel", { so: it.so.replace(/\D/g, "") });
+  }
+
   // ---- TT Acknowledgement ----
+  // the decant app's decanted TTs (last 10 days): a tap fills the invoice, the TT and whose TT
+  let picked = "";
+  function drawPicks(d, can) {
+    const box = $("ackList");
+    const rows = d.rows || [];
+    const sig = JSON.stringify([rows, d.error, can, picked]);
+    if (box.dataset.sig === sig) return;                  // (unchanged: no redraw under the finger)
+    box.dataset.sig = sig;
+    box.replaceChildren();
+    box.appendChild(el("div", "head", rows.length ? "Decanted · tap one to acknowledge" : "Decanted"));
+    if (!rows.length) {
+      box.appendChild(el("div", "meta", d.error ? `⚠️ ${d.error}: type the invoice and TT below.`
+        : "No decantation finished in the last 10 days: type the invoice and TT below."));
+      return;
+    }
+    for (const x of rows) {
+      const done = x.ack === "done";
+      const b = el("button", "pick");
+      b.type = "button";
+      b.disabled = done || !can;
+      b.setAttribute("aria-pressed", String(picked === x.invoice));
+      b.appendChild(el("span", "tt", x.tt || "TT ?"));
+      b.appendChild(el("span", `tag${done ? " done" : ""}`, done ? "✅ Acknowledged" : x.own ? "Our TT" : "Transport TT"));
+      b.appendChild(el("span", "sub", [`Invoice ${x.invoice}`, x.date && `of ${x.date}`, x.at && `decanted ${when(x.at)}`,
+        x.ack && !done ? `earlier try: ${x.ack}` : ""].filter(Boolean).join(" · ")));
+      b.addEventListener("click", () => {
+        picked = x.invoice;
+        setAck(x.own ? "own" : "transport");
+        $("ackInv").value = x.invoice;
+        $("ackTT").value = x.tt;
+        drawPicks(d, can);
+        (x.own ? $("ackGo") : $("ackApproveBox")).scrollIntoView({ block: "center", behavior: "smooth" });
+      });
+      box.appendChild(b);
+    }
+  }
   function setAck(kind) {
     ackKind = kind;
     for (const b of document.querySelectorAll("[data-tt]")) b.setAttribute("aria-pressed", String(b.dataset.tt === kind));

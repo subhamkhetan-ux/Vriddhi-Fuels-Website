@@ -244,14 +244,33 @@ The tasks:
   transport TT that you approve for that invoice. It checks the row's
   invoice, the TT and a shortage of 0, sets Vehicle Condition to Excellent,
   presses Acknowledge once, then checks the status again.
+  - **Decanted** lists the decant app's decantations finished in the last
+    10 days (read at most once a minute), with each one's SAP invoice, its
+    date and whether it's acknowledged already. Tap one: the invoice, the
+    TT and Our TT / Transport TT fill in by themselves (a transport TT
+    still needs its approval ticked). Typing them stays for anything not
+    in the list.
 - **Open indents.** The dashboard's Open Indents, plus recent indents.
   - Recent indents show only Order Not Executed and Shipment Created at
     first. Chips switch to one of the two, or to All; the phone remembers
     the choice.
   - They leave the page 5 minutes after they were read; read them again
     for fresh ones.
+  - Each Shipment Created row's **TT** is read from its Details, added
+    as a TT column (bold). In the share picture it's on the right, under
+    the status, big and highlighted (the pictures show no amounts).
   - **Share** on either card, or **Share both**, makes a picture in the
     Ledger app's share look and hands it to WhatsApp (or downloads it).
+- **Cancel an indent.** On recent indents, only an Order Not Executed
+  row has **Cancel**, as on SDMS Pro; a Shipment Created one can't be
+  cancelled.
+  - After the phone's confirm, the server opens SDMS Pro's recent
+    indents, checks the SO is still Order Not Executed, presses the row's
+    Cancel, picks the reason "Vehicle combination or capacity" and
+    presses Cancel.
+  - It then reads the indents again to check the SO is cancelled.
+  - It runs once per SO (kept in `sdms-state.json`). It stops before the
+    press if the SO, the reason or the button isn't found.
 - **Status and TT.** View/Cancel Indent → Shipment Created → each one's
   Details for its TT. It never presses Cancel. If Details fails, the TT
   reads "unverified".

@@ -10,6 +10,8 @@ minutes without a task (or at once, on a "logout" line):
   ack      TT Acknowledgement: one invoice's receipt, vehicle condition Excellent
   indents  the open indents (dashboard) and the recent indents
   status   View/Cancel Indent: the Shipment Created ones, each one's TT from Details
+  cancel   Recent indents: an Order Not Executed indent's Cancel, reason "vehicle
+           combination or capacity", Cancel; checked in the indents after
   check    before placing: the indents already open for that day (read only)
   place    Create Indent: product, KL, delivery date, transporter box; Submit; its SO
   train    read only: a picture and a summary of every page, to fit this to them
@@ -64,6 +66,7 @@ SO_NO = re.compile(r"\b(0?9\d{8,9})\b")
 MESSAGES = (".swal2-popup, .swal2-html-container, .modal.show, [role=dialog], [role=alert], .alert, .toast, "
             ".toast-message, .snackbar, mat-snack-bar-container, .error, .text-danger")
 PRODUCTS = {"HS": "BULK-HSD", "XG": "BULK-HSD", "MS": "BULK-MS"}
+CANCEL_REASON = re.compile(r"vehicle\s*(combination|capacity)|combination\s*(or|/)\s*capacity", re.I)
 
 
 class SdmsError(Exception):
@@ -544,11 +547,125 @@ def open_indents(run: Run) -> dict:
         t = run.tables()
         if t:
             recent = read_table(t[-1])
+            try:
+                recent_tts(run, t[-1], recent)
+            except Retry:
+                raise
+            except Exception:  # noqa: BLE001 - the table without its TTs
+                pass
+            keep = [i for i, c in enumerate(recent["columns"]) if not re.fullmatch(r"actions?", c.strip(), re.I)]
+            recent = {"columns": [recent["columns"][i] for i in keep],          # (its icons: no words)
+                      "rows": [[r[i] for i in keep if i < len(r)] for r in recent["rows"]]}
     except Retry:
         raise
     except Exception as exc:  # noqa: BLE001 - the open ones are what matters
         recent = {"columns": [], "rows": [], "note": f"recent indents didn't open ({type(exc).__name__})"}
     return {"open": opened, "recent": recent}
+
+
+def cancel_indent(run: Run, latch: Latch, so: str) -> dict:
+    """Recent indents: an Order Not Executed indent's Cancel, reason "vehicle combination or
+    capacity", Cancel. Once per SO (the latch); anything unexpected stops it before the press."""
+    page = run.page
+    done = latch.get("indent_cancel", so)
+    if done and done.get("status") == "done":
+        return {"so": so, "done": True, "already": True, **open_indents(run)}
+    if done:
+        raise SdmsError(f"cancelling SO {so} was tried once already ({done.get('status')}): not again. Check it in SDMS Pro")
+    run.close_popups()
+    page.goto(RECENT, wait_until="domcontentloaded", timeout=45000)
+    run.settle(2000)
+    tables = run.tables()
+    if not tables:
+        raise SdmsError("the recent indents didn't show")
+    table = tables[-1]
+    data = read_table(table)
+    soi, si = _so_col(data["columns"]), _status_col(data["columns"])
+    trs = [tr for tr in table.locator("tbody tr").all() if any(_clean(c) for c in tr.locator("td").all_inner_texts())]
+    hit = [(tr, row) for tr, row in zip(trs, data["rows"]) if soi < len(row) and _same_so(row[soi], so)]
+    if len(hit) != 1:
+        raise SdmsError(f"SO {so} is {'not' if not hit else 'more than once'} in the recent indents: not cancelled")
+    tr, row = hit[0]
+    status = row[si] if si is not None and si < len(row) else " ".join(row)
+    if not re.search(r"not\s*executed", status, re.I):
+        raise SdmsError(f"SO {so} is \u201c{status}\u201d, not Order Not Executed: not cancelled")
+    tr.scroll_into_view_if_needed()
+    run.shot("c1-recent-row")
+    btn = row_action(tr, CANCEL_WORDS, DETAILS_WORDS)
+    if not btn:
+        raise SdmsError(f"no Cancel on SO {so}'s row in the recent indents: not cancelled")
+    btn.click()
+    run.settle(1200)
+    box = page.locator(".modal.show, [role=dialog], .swal2-popup, mat-dialog-container, .cdk-overlay-pane").last
+    if not (box.count() and box.is_visible()):
+        raise SdmsError("the cancel box didn't open: not cancelled")
+    # the reason: a list, a choice to tick, or a drop-down of its own
+    reason = ""
+    for sel in box.locator("select").all():
+        opts = [o.strip() for o in sel.locator("option").all_inner_texts()]
+        hit_o = next((o for o in opts if CANCEL_REASON.search(o)), None)
+        if hit_o and sel.is_visible():
+            sel.select_option(label=hit_o)
+            reason = hit_o
+            break
+    if not reason:
+        choice = box.locator("label, mat-radio-button, .form-check, [role=radio], li").filter(has_text=CANCEL_REASON)
+        if choice.count() and choice.first.is_visible():
+            choice.first.click()
+            reason = _clean(choice.first.inner_text())
+    if not reason:
+        dd = box.locator("mat-select, ng-select, [role=combobox], .dropdown-toggle").first
+        if dd.count() and dd.is_visible():
+            dd.click()
+            page.wait_for_timeout(600)
+            opt = page.locator("[role=option], mat-option, .ng-option, .dropdown-item").filter(has_text=CANCEL_REASON)
+            if opt.count() and opt.first.is_visible():
+                reason = _clean(opt.first.inner_text())
+                opt.first.click()
+    run.settle(600)
+    run.shot("c2-cancel-reason")
+    if not reason:
+        said = _clean(box.inner_text())[:200]
+        run.close_popups()
+        raise SdmsError(f"the reason \u201cvehicle combination or capacity\u201d isn't in the cancel box ({said}): not cancelled")
+    # its button: "Cancel indent", else Submit / Confirm / Yes, else Cancel (never Close / Back / No)
+    buttons = box.locator("button, [role=button], input[type=submit]")
+    press = None
+    for want in (r"^\s*cancel\s*indent\s*$", r"^\s*(submit|confirm|yes|proceed|ok)\s*$", r"^\s*cancel\s*$"):
+        b = buttons.filter(has_text=re.compile(want, re.I))
+        if b.count() and b.first.is_visible():
+            press = b.first
+            break
+    if not press:
+        run.close_popups()
+        raise SdmsError("no Cancel button in the cancel box: not cancelled")
+    latch.set("indent_cancel", so, "pending", reason=reason)
+    before = len(run.dialogs)
+    run.accept = True                                       # (its own "are you sure?")
+    try:
+        press.click()
+        run.settle(2000)
+        for _ in range(2):
+            yes = page.locator(".swal2-confirm, .modal.show button, [role=dialog] button").filter(
+                has_text=re.compile(r"^\s*(yes|confirm|ok|proceed)\b", re.I))
+            ask = " · ".join(run.shown())
+            if not (yes.count() and yes.first.is_visible()) or not re.search(r"sure|confirm|proceed|\?", ask, re.I):
+                break
+            yes.first.click()
+            run.settle(2000)
+    finally:
+        run.accept = False
+    said = run.dialogs[before:] + run.shown()
+    run.shot("c3-cancel-result")
+    run.close_popups()
+    got = open_indents(run)
+    after = next((r for r in got["recent"].get("rows") or [] if soi < len(r) and _same_so(r[soi], so)), None)
+    after_status = (after[si] if after and si is not None and si < len(after) else "") if after else ""
+    still_open = any(_same_so(r[_so_col(got["open"].get("columns") or [])], so)
+                     for r in got["open"].get("rows") or [] if r)
+    ok = bool(re.search(r"cancel", after_status, re.I)) or (not still_open and not re.search(r"not\s*executed", after_status, re.I))
+    latch.set("indent_cancel", so, "done" if ok else "unverified", reason=reason, said=" · ".join(said)[:300])
+    return {"so": so, "done": ok, "already": False, "reason": reason, "status": after_status, "messages": said, **got}
 
 
 def same_day(table: dict, day: date) -> list[list[str]]:
@@ -561,6 +678,95 @@ def same_day(table: dict, day: date) -> list[list[str]]:
         if any(parse_day(c) == day for c in cells):
             out.append(r)
     return out
+
+
+def details_tt(run: Run, button, shot: str | None = None) -> tuple[str, dict]:
+    """A row's Details (read only): -> (its TT, the label: value pairs it shows); closed after."""
+    page = run.page
+    url = page.url
+    button.click()
+    run.settle(1500)
+    if shot:
+        run.shot(shot)
+    box = page.locator(".modal.show, [role=dialog], .swal2-popup").last
+    text = box.inner_text() if box.count() and box.is_visible() else page.locator("body").inner_text()
+    pairs = {}
+    for line in text.splitlines():
+        m = re.match(r"\s*([A-Za-z][A-Za-z ./#()-]{1,40}?)\s*[:\-–]\s*(.+?)\s*$", line)
+        if m and len(pairs) < 30:
+            pairs[_clean(m.group(1))] = _clean(m.group(2))[:80]
+    tt = next((v for k, v in pairs.items() if re.search(r"\b(tt|truck|vehicle|lorry|tanker)\b", k, re.I)
+               and VEHICLE.search(v.upper())), "")
+    if not tt:
+        m = VEHICLE.search(text.upper())
+        tt = m.group(1) if m else ""
+    if page.url != url:
+        page.go_back()
+        run.settle(1500)
+    else:
+        run.close_popups()
+    return _clean(tt), pairs
+
+
+# A row's action (Details, Cancel): a button, link or icon by its words, title or class
+ACTION_JS = """(tr, [want, avoid]) => {
+  const els = [...tr.querySelectorAll('button, a, [role=button], i, svg, img, span')];
+  const words = (e) => [e.innerText || '', e.getAttribute('title') || '', e.getAttribute('aria-label') || '',
+                        e.getAttribute('mattooltip') || '', e.getAttribute('ngbtooltip') || '', e.getAttribute('data-bs-original-title') || '',
+                        e.getAttribute('class') || '', e.getAttribute('alt') || ''].join(' ');
+  const w = new RegExp(want, 'i'), a = new RegExp(avoid, 'i');
+  return els.findIndex((e) => w.test(words(e)) && !a.test(words(e)) && e.getBoundingClientRect().width > 0);
+}"""
+ACTION_EL = "button, a, [role=button], i, svg, img, span"
+DETAILS_WORDS = r"detail|\bfa-eye\b|\bbi-eye\b|visibility|\bview\b|\binfo\b"
+CANCEL_WORDS = r"cancel|trash|delete|\bfa-(times|ban|close)\b|\bbi-x\b"
+
+
+def row_action(tr, want: str, avoid: str = "$^"):
+    """The row's action matching want (a regex), or None."""
+    i = tr.evaluate(ACTION_JS, [want, avoid])
+    return tr.locator(ACTION_EL).nth(i) if i >= 0 else None
+
+
+def _so_col(columns: list[str]) -> int:
+    cols = [c.lower() for c in columns]
+    return next((i for i, c in enumerate(cols) if re.search(r"sap order|so n|order no", c)), 0)
+
+
+def _status_col(columns: list[str]) -> int | None:
+    cols = [c.lower() for c in columns]
+    return next((i for i, c in enumerate(cols) if "execution status" in c),
+                next((i for i, c in enumerate(cols) if "status" in c), None))
+
+
+def _same_so(a: str, b: str) -> bool:
+    a, b = re.sub(r"\D", "", a or ""), re.sub(r"\D", "", b or "")
+    return bool(a) and a.lstrip("0") == b.lstrip("0")
+
+
+def recent_tts(run: Run, table, data: dict, limit: int = 10) -> None:
+    """The Shipment Created rows of recent indents: each one's TT from its Details, as a TT column."""
+    si = _status_col(data["columns"])
+    if si is None:
+        return
+    trs = [tr for tr in table.locator("tbody tr").all() if any(_clean(c) for c in tr.locator("td").all_inner_texts())]
+    tts, n = {}, 0
+    for i, (tr, row) in enumerate(zip(trs, data["rows"])):
+        if si >= len(row) or not re.search(r"shipment\s*created", row[si], re.I) or n >= limit:
+            continue
+        n += 1
+        btn = row_action(tr, DETAILS_WORDS, CANCEL_WORDS)
+        if not btn:
+            continue
+        try:
+            tts[i] = details_tt(run, btn, "07c-recent-details-tt" if n == 1 else None)[0]
+        except Retry:
+            raise
+        except Exception:  # noqa: BLE001 - its TT stays blank, never a guess
+            run.close_popups()
+    if tts:
+        data["columns"] = [*data["columns"], "TT"]
+        data["rows"] = [[*r, tts.get(i, "")] for i, r in enumerate(data["rows"])]
 
 
 def indent_status(run: Run, limit: int = 15) -> dict:
@@ -605,29 +811,8 @@ def indent_status(run: Run, limit: int = 15) -> dict:
             out.append(item)
             continue
         try:
-            url = page.url
-            btn.first.click()
-            run.settle(1500)
-            if n == 0:
-                run.shot("08-shipment-created-details-tt")
-            box = page.locator(".modal.show, [role=dialog], .swal2-popup").last
-            text = box.inner_text() if box.count() and box.is_visible() else page.locator("body").inner_text()
-            pairs = {}
-            for line in text.splitlines():
-                m = re.match(r"\s*([A-Za-z][A-Za-z ./#()-]{1,40}?)\s*[:\-–]\s*(.+?)\s*$", line)
-                if m and len(pairs) < 30:
-                    pairs[_clean(m.group(1))] = _clean(m.group(2))[:80]
-            tt = next((v for k, v in pairs.items() if re.search(r"\b(tt|truck|vehicle|lorry|tanker)\b", k, re.I)
-                       and VEHICLE.search(v.upper())), "")
-            if not tt:
-                m = VEHICLE.search(text.upper())
-                tt = m.group(1) if m else ""
-            item.update(tt=_clean(tt), details=pairs, verified=True)
-            if page.url != url:
-                page.go_back()
-                run.settle(1500)
-            else:
-                run.close_popups()
+            tt, pairs = details_tt(run, btn.first, "08-shipment-created-details-tt" if n == 0 else None)
+            item.update(tt=tt, details=pairs, verified=True)
         except Retry:
             raise
         except Exception as exc:  # noqa: BLE001 - "unverified", never "no TT"
@@ -840,6 +1025,8 @@ def _do(run: Run, args, latch: Latch, out: Path) -> dict:
         return place_indent(run, latch, args.req, args.product, float(args.kl), parse_day(args.date), args.transport)
     if t == "train":
         return train(run)
+    if t == "cancel":
+        return cancel_indent(run, latch, args.so)
     raise SdmsError(f"unknown task {t}")
 
 
@@ -911,8 +1098,9 @@ def _attempt(sess: Session, args, latch: Latch, out: Path | None, started: float
         except Retry as exc:
             sess.close()
             # a write that got as far as its press is never tried again
-            pressed = args.task in ("ack", "place") and (
+            pressed = args.task in ("ack", "place", "cancel") and (
                 (latch.get("invoice_ack", args.invoice) or {}).get("status") == "pending" if args.task == "ack"
+                else bool(latch.get("indent_cancel", args.so)) if args.task == "cancel"
                 else bool(latch.get("indent_so", args.req)))
             if attempt == 2 or pressed or time.time() - started > 150:
                 raise SdmsError(f"{exc} (tried {attempt}x)") from None
@@ -964,7 +1152,7 @@ def _task(args, sess: Session | None = None) -> dict:
 
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="IOCL SDMS Pro tasks (one per run, or serve: kept logged in)")
-    ap.add_argument("task", choices=("ack", "indents", "check", "status", "place", "train", "serve"))
+    ap.add_argument("task", choices=("ack", "indents", "check", "status", "place", "train", "cancel", "serve"))
     ap.add_argument("--invoice", default="")
     ap.add_argument("--vehicle", default="")
     ap.add_argument("--own", action="store_true")
@@ -974,6 +1162,7 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("--product", default="HS")
     ap.add_argument("--kl", default="22")
     ap.add_argument("--transport", action="store_true")
+    ap.add_argument("--so", default="")                       # cancel: the SO number
     ap.add_argument("--out", default="")                      # pictures go here
     return ap
 
@@ -986,6 +1175,8 @@ def answer(args, sess: Session | None = None) -> dict:
         return {"ok": False, "error": "a delivery date is needed"}
     if args.task == "place" and not args.req:
         return {"ok": False, "error": "a request id is needed"}
+    if args.task == "cancel" and not re.fullmatch(r"\d{8,12}", args.so or ""):
+        return {"ok": False, "error": "the SO number to cancel is needed"}
     started = time.time()
     try:
         out = _task(args, sess)
