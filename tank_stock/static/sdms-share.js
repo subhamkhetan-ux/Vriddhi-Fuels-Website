@@ -38,6 +38,7 @@
       so: at(/sap order|so n|order no/), status: at(/execution status/) >= 0 ? at(/execution status/) : at(/status/),
       product: at(/product|material/), booked: at(/booking date|order date/), delivery: at(/deliv/),
       type: at(/order type/), invoice: at(/invoice/), issue: at(/issue|reason/),
+      tt: at(/^(tt|tt no\.?|truck|vehicle|vehicle no\.?|tanker)$/),
     };
     return (t && t.rows || []).map((r) => {
       const v = (k) => (i[k] >= 0 && i[k] < r.length ? String(r[i[k]] || "").trim() : "");
@@ -49,7 +50,7 @@
                     v("type"), v("invoice") && `Invoice ${v("invoice")}`].filter(Boolean).join("  ·  ");
       const issue = v("issue");
       return {
-        so: v("so") || String(r[0] || ""), status: v("status"),
+        so: v("so") || String(r[0] || ""), status: v("status"), tt: v("tt"),
         product: parts.length ? parts.map((p) => `${p.name} ${kl(p.kl)}`).join("  +  ") : v("product"),
         amount: amount > 0 ? rupees(amount) : "", line,
         issue: issue && !/^reason not available$/i.test(issue) ? issue : "",
@@ -166,6 +167,14 @@
         const color = tone(r.status);
         box(g, PAD, y + 18, 5, rh - 36, 2.5, color, 0.9);
         T(g, PAD + 28, y + 40, r.so, { size: 26, weight: 800, max: 330 });
+        if (r.tt) {                                    // the TT, as big as the SO and lit up beside it
+          g.font = font(26, 800);
+          const x = PAD + 28 + Math.min(330, g.measureText(r.so).width) + 18;
+          const label = `TT ${r.tt}`;
+          const w = g.measureText(label).width + 28;
+          box(g, x, y + 10, w, 42, 12, color, 0.95);
+          T(g, x + 14, y + 40, label, { size: 26, weight: 800, fill: "#0b0807" });
+        }
         if (r.status) pill(g, W - PAD - 22, y + 16, r.status.toUpperCase(), color);
         T(g, PAD + 28, y + 70, r.product, { size: 19, max: W - 2 * PAD - 56 - (r.amount ? 230 : 0) });
         if (r.amount) T(g, W - PAD - 22, y + 72, r.amount, { size: 21, weight: 800, align: "right" });

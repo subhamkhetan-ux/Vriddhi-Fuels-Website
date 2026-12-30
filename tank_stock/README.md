@@ -250,8 +250,21 @@ The tasks:
     the choice.
   - They leave the page 5 minutes after they were read; read them again
     for fresh ones.
+  - Each Shipment Created row's **TT** is read from its Details, added
+    as a TT column (bold), and shown big and highlighted beside the SO
+    in the share picture.
   - **Share** on either card, or **Share both**, makes a picture in the
     Ledger app's share look and hands it to WhatsApp (or downloads it).
+- **Cancel an indent.** On recent indents, only an Order Not Executed
+  row has **Cancel**, as on SDMS Pro; a Shipment Created one can't be
+  cancelled.
+  - After the phone's confirm, the server opens SDMS Pro's recent
+    indents, checks the SO is still Order Not Executed, presses the row's
+    Cancel, picks the reason "Vehicle combination or capacity" and
+    presses Cancel.
+  - It then reads the indents again to check the SO is cancelled.
+  - It runs once per SO (kept in `sdms-state.json`). It stops before the
+    press if the SO, the reason or the button isn't found.
 - **Status and TT.** View/Cancel Indent → Shipment Created → each one's
   Details for its TT. It never presses Cancel. If Details fails, the TT
   reads "unverified".
