@@ -13369,7 +13369,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-30T03:15:36.747212+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-30T11:15:29.068072+00:00"
     },
     {
       "entry_id": "a458b3dc0dc3f126",
@@ -13510,7 +13512,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-30T08:30:31.951869+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-30T11:15:29.068072+00:00"
     },
     {
       "entry_id": "323d92b6e7aeefcf",
@@ -13531,7 +13535,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-30T08:45:26.529290+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-30T11:15:29.068072+00:00"
     }
   ]
 }
