@@ -13254,7 +13254,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-29T03:17:23.963088+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-30T03:15:35.350784+00:00"
     },
     {
       "entry_id": "eda48bf834833516",
@@ -13275,7 +13277,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-29T03:17:23.963384+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-30T03:15:35.350784+00:00"
     },
     {
       "entry_id": "04daf00912c3e5b5",
@@ -13296,7 +13300,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-29T08:15:33.998789+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-30T03:15:35.350784+00:00"
     },
     {
       "entry_id": "13941ada079e3cca",
@@ -13317,7 +13323,9 @@
         "outlier": false
       },
       "queued_at": "2026-12-29T11:00:29.528833+00:00",
-      "status": "matched"
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-30T03:15:35.350784+00:00"
     },
     {
       "entry_id": "71fe859eb98b6fe5",
@@ -13338,6 +13346,29 @@
         "outlier": false
       },
       "queued_at": "2026-12-30T02:15:28.371952+00:00",
+      "status": "matched",
+      "materialized": true,
+      "materialized_at": "2026-12-30T03:15:35.350784+00:00"
+    },
+    {
+      "entry_id": "4c94d95c8be197d9",
+      "gmail_msg_id": "1885968737307367750",
+      "account": "bank2",
+      "bank": "HDFC",
+      "mode": "HDFC 1010",
+      "date_str": "30/12/2026",
+      "date_serial": 46386,
+      "amount": 17171.0,
+      "raw_payer": "PINE LABS PRIVATE LIMITED",
+      "customer": "Pine Labs Nodal Account",
+      "candidates": [
+        "Pine Labs Nodal Account"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-30T03:15:36.747212+00:00",
       "status": "matched"
     }
   ]
