@@ -1221,7 +1221,7 @@ def test_waiting_for_tally_keeps_queued_vouchers_untouched_and_polls_promptly(st
         def wait(self, s): self.waits.append(s)
     stop = Once()
     Worker(cloud, FakeTally(), store, recovery=Closed()).run(stop)
-    assert all(s < 7 for s in stop.waits)            # no growing back-off while Tally is simply closed
+    assert all(s <= 15 for s in stop.waits)          # no growing back-off while Tally is simply closed
     assert store.get("status")["health"] == "tally_closed"
     assert not any(name in ("tally_bridge_claim", "tally_bridge_finish") for name, _ in cloud.calls)
 
@@ -1691,8 +1691,13 @@ class DayServer:
         if q.findtext(".//REPORTNAME") == "Day Book":
             self.asked.append("whole"); return answer(shown)
         if q.findtext(".//ID") == "Day Book":
-            ids = re.findall(r"\$MasterID = (\d+)", q.findtext(".//SYSTEM"))
-            self.asked.append(len(ids)); self.filter = q
+            formula = q.findtext(".//SYSTEM")
+            ids = re.findall(r"\$MasterID = (\d+)", formula)
+            self.asked.append(len(ids) if ids else "posted" if "$VoucherNumber" in formula else "changes"); self.filter = q
+            if not ids:  # the fuel vouchers changed since..., or the one with this number
+                low, high, one = (re.search(x, formula) for x in (r"\$AlterID > (\d+)", r"\$AlterID <= (\d+)", r'\$VoucherNumber = "([^"]+)"'))
+                ids = [v.findtext("MASTERID") for v in shown if (v.findtext("VOUCHERNUMBER") == one[1] if one else
+                       int(v.findtext("ALTERID")) > int(low[1]) and (not high or int(v.findtext("ALTERID")) <= int(high[1])))]
             if self.mode == "refuses": return b"<RESPONSE><LINEERROR>Bad TDL</LINEERROR></RESPONSE>"
             return answer(shown if self.mode == "ignores" else [v for v in shown if v.findtext("MASTERID") in ids])
         if q.findtext(".//COLLECTION/TYPE") == "Company":
@@ -1914,14 +1919,14 @@ def test_work_waits_for_a_pause_in_typing_but_never_for_long(store):
             if name == "tally_bridge_claim": did.append(("claim", clock[0]))
             return super().rpc(name, **args)
     typing = [False]
-    w = Worker(C(), T(), store, clock=lambda: clock[0], busy=lambda: typing[0])
+    w = Worker(C(), T(), store, clock=lambda: clock[0], busy=lambda pause=2: typing[0])
     w.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
     w.step(); did.clear(); typing[0] = True
     start = clock[0] = clock[0] + 20
-    for _ in range(15):
+    for _ in range(40):
         w.step(); clock[0] += 5
-    assert 15 <= next(t for k, t in did if k == "claim") - start <= 25  # an app invoice waits a quarter minute at most
-    assert 60 <= next(t for k, t in did if k == "read") - start <= 75
+    assert 45 <= next(t for k, t in did if k == "claim") - start <= 55  # an app invoice waits three quarters of a minute
+    assert 120 <= next(t for k, t in did if k == "read") - start <= 135  # and reading two minutes when nobody ever pauses
     typing[0] = False; did.clear(); clock[0] += 60; w.step()
     assert [k for k, _ in did] == ["read", "claim"]
 
@@ -1958,7 +1963,7 @@ def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
     class Office(DayServer):
         def __init__(self, rng):
             super().__init__(6, mode)
-            self.rng, self.top, self.posts, self.lag, self.calm = rng, 6, [], {}, False
+            self.rng, self.top, self.posts, self.lag, self.calm, self.scans = rng, 6, [], {}, False, 0
             self.lost = set()  # app invoices whose posting never reached Tally
             for v in self.vouchers: v.find("DATE").text = "20261019"
         def touch(self, v):
@@ -1985,12 +1990,14 @@ def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
             if kind == "Voucher":
                 since, f = q.findtext(".//SVFROMDATE"), q.findtext(".//SYSTEM")
                 one, by = re.search(r'\$VoucherNumber = "([^"]+)"', f), re.findall(r'\$GUID = "([^"]+)"', f)
-                vs = [v for v in self.vouchers if v.findtext("DATE") >= since and (not (one or by) or one and v.findtext("VOUCHERNUMBER") == one[1] or v.findtext("GUID") in by)]
+                self.scans += 1
+                low = re.search(r"\$AlterID > (\d+)", f)
+                vs = [v for v in self.vouchers if v.findtext("DATE") >= since and (not low or int(v.findtext("ALTERID")) > int(low[1])) and (not (one or by) or one and v.findtext("VOUCHERNUMBER") == one[1] or v.findtext("GUID") in by)]
                 return b"<E><COLLECTION>" + b"".join(ET.tostring(v) for v in vs) + b"</COLLECTION></E>"
             if kind:
                 return ("<E><COLLECTION>" + "".join('<%s NAME="%s"/>' % (kind.upper(), n.replace("&", "&amp;")) for n in re.findall(r'"([^"]+)"', q.findtext(".//SYSTEM"))) + "</COLLECTION></E>").encode()
             if not self.calm and self.rng.random() < .05: return b"<R><LINEERROR>busy</LINEERROR></R>"
-            day = q.findtext(".//SVFROMDATE"); self.hidden = {v.findtext("GUID") for v in self.vouchers if v.findtext("DATE") != day or v.findtext("ISOPTIONAL") == "Yes"}
+            day, to = q.findtext(".//SVFROMDATE"), q.findtext(".//SVTODATE"); self.hidden = {v.findtext("GUID") for v in self.vouchers if not day <= v.findtext("DATE") <= to or v.findtext("ISOPTIONAL") == "Yes"}
             for g, n in self.lag.items():
                 if n: self.hidden.add(g); self.lag[g] = n - 1
             return super().post(xml)
@@ -2020,7 +2027,7 @@ def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
         path = tmp_path / f"{seed}.sqlite3"; db = Store(path)
         def start():
             tally = Tally(office, "Test Company", "test-company-guid", clock=lambda: clock[0]); tally.settle = 0
-            w = Worker(desk, tally, db, clock=lambda: clock[0], busy=lambda: not office.calm and rng.random() < .5)
+            w = Worker(desk, tally, db, clock=lambda: clock[0], busy=lambda pause=2: not office.calm and rng.random() < .5)
             w.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
             return w
         w, made = start(), 0
@@ -2041,7 +2048,7 @@ def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
             elif act < .41: db.close(); db = Store(path); w = start()
             step()
         office.calm = True
-        for _ in range(250): step()
+        for _ in range(3200): step()   # five hours in which nobody is at Tally
         truth = {v.findtext("GUID"): int(v.findtext("ALTERID")) for v in office.vouchers if v.findtext("ISOPTIONAL") != "Yes"}
         held = {g: k["alter_id"] for g, k in db.known("Voucher").items() if not k["deleted"]}
         assert held == truth, (mode, seed)
@@ -2050,3 +2057,147 @@ def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
         assert {n for n, j in desk.jobs.items() if j["state"] != "done"} == office.lost, (mode, seed)
         assert {desk.jobs[n]["state"] for n in office.lost} <= {"conflict"} and not w.unread and not db.pending(), (mode, seed)
         db.close()
+
+
+class Desk(DayServer):
+    """DayServer with a change counter, real voucher lists and a day the bridge can watch."""
+    def __init__(self, count=5, mode="honours"):
+        super().__init__(count, mode); self.top = count
+    def post(self, xml):
+        import re
+        import xml.etree.ElementTree as ET
+        q = parse(xml); kind = q.findtext(".//COLLECTION/TYPE")
+        if kind == "Company":
+            self.asked.append("company")
+            return b'<E><COLLECTION><COMPANY NAME="Test Company"><GUID>test-company-guid</GUID><ALTVCHID>%d</ALTVCHID></COMPANY></COLLECTION></E>' % self.top
+        if kind == "Voucher":
+            f = q.findtext(".//SYSTEM"); low = re.search(r"\$AlterID > (\d+)", f); by = re.findall(r'\$GUID = "([^"]+)"', f)
+            self.asked.append("by guid" if by else "list")
+            return b"<E><COLLECTION>" + b"".join(ET.tostring(v) for v in self.vouchers if (not low or int(v.findtext("ALTERID")) > int(low[1]))
+                                                 and (not by or v.findtext("GUID") in by)) + b"</COLLECTION></E>"
+        return super().post(xml)
+    def make(self, **change):
+        self.top += 1; n = self.top
+        v = voucher(dict(PAYLOAD, id=f"guid-{n:04d}", number=str(n), **change), alter=n); v.find("MASTERID").text = str(n)
+        self.vouchers.append(v)
+
+
+def at_desk(store, server, busy=None, **kw):
+    """A settled bridge (it has looked twice) on the day the vouchers are dated, and its clock."""
+    import datetime as dt
+    clock = [dt.datetime(2026, 10, 19, 9).timestamp()]
+    tally = Tally(server, "Test Company", "test-company-guid", clock=lambda: clock[0], log=kw.get("log")); tally.settle = 0
+    w = Worker(FakeCloud(), tally, store, clock=lambda: clock[0], busy=busy, **kw)
+    w.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+    def run(seconds):
+        end = clock[0] + seconds
+        while clock[0] < end: w.step(); clock[0] += 5
+    w.run_for = run
+    return w, clock
+
+
+def test_a_bill_accepted_in_tally_is_read_alone_without_the_voucher_list(store):
+    server = Desk(); w, clock = at_desk(store, server)
+    w.run_for(20); server.make(); w.run_for(20)       # the first look, then one that settles how to ask
+    assert w.tally.quick is True and store.get("quick")
+    server.asked.clear(); server.make(); w.run_for(30)
+    assert server.asked.count("changes") == 1 and not {"list", "by guid", "whole"} & set(server.asked)
+    assert len(store.known("Voucher")) == 7
+    # The next start knows already how to ask, and lists the days once.
+    again = Tally(server, "Test Company", "test-company-guid")
+    Worker(FakeCloud(), again, store)
+    assert again.quick is True and again.filters is True
+
+
+def test_a_first_look_with_only_new_vouchers_leaves_the_light_way_to_the_next(store):
+    server = Desk(); w, clock = at_desk(store, server); w.run_for(5)
+    assert w.tally.quick is None  # nothing held yet to compare with
+    server.make(); w.run_for(30)
+    assert w.tally.quick is True
+
+
+def test_an_altered_or_retyped_bill_is_noticed_at_once_without_the_list(store):
+    from tally_bridge.tally import tag
+    server = Desk(); w, clock = at_desk(store, server)
+    w.run_for(20); server.make(); w.run_for(100); server.asked.clear()
+    server.top += 1; tag(server.vouchers[0], "NARRATION", "edited"); server.vouchers[0].find("ALTERID").text = str(server.top)
+    w.run_for(20)
+    assert store.known("Voucher")["guid-0001"]["alter_id"] == server.top
+    server.top += 1; server.vouchers[1].find("VOUCHERTYPENAME").text = "Cash Sales"; server.vouchers[1].find("ALTERID").text = str(server.top)
+    w.run_for(20)
+    assert store.known("Voucher")["guid-0002"]["deleted"]
+    w.run_for(1200)
+    assert not {"list", "by guid", "whole"} & set(server.asked)
+
+
+def test_cash_bills_cost_one_small_read_each_and_never_a_list(store):
+    server = Desk(); w, clock = at_desk(store, server)
+    w.run_for(20); server.make(); w.run_for(100); server.asked.clear()
+    for _ in range(10):
+        server.make(); server.vouchers[-1].find("VOUCHERTYPENAME").text = "Cash Sales"; w.run_for(20)
+    w.run_for(5 * 3600)
+    assert "list" not in server.asked and server.asked.count("changes") == 10
+    assert len(store.known("Voucher")) == 6  # a cash bill never enters the app
+
+
+def test_what_stays_unexplained_is_looked_up_once_tally_is_left_alone(store):
+    server = Desk(); away = [False]
+    w, clock = at_desk(store, server, busy=lambda pause=2: not away[0] and pause > 30)
+    w.run_for(20); server.make(); w.run_for(100); server.asked.clear()
+    del server.vouchers[0]; server.top += 1; w.run_for(5 * 3600)
+    assert "list" not in server.asked and server.asked.count("changes") == 4  # at once, then three times more
+    away[0] = True; w.run_for(60)
+    assert server.asked.count("list") == 1 and store.known("Voucher")["guid-0001"]["deleted"]
+    server.asked.clear(); w.run_for(5 * 3600)
+    assert set(server.asked) == {"company"}
+
+
+@pytest.mark.parametrize("mode", ["ignores", "refuses"])
+def test_a_tally_that_cannot_be_asked_for_changes_is_read_by_its_list(store, mode):
+    server = Desk(mode=mode); w, clock = at_desk(store, server); w.run_for(20)
+    for _ in range(4): server.make(); w.run_for(400)
+    assert w.tally.quick is not True and len(store.known("Voucher")) == 9
+
+
+def test_the_light_way_is_dropped_the_moment_tally_stops_filtering(store):
+    server = Desk(); w, clock = at_desk(store, server); w.run_for(20); server.make(); w.run_for(100)
+    assert w.tally.quick is True
+    server.mode = "ignores"; server.make(); w.run_for(100)
+    assert w.tally.quick is False and not store.get("quick") and len(store.known("Voucher")) == 7
+
+
+def test_tally_is_left_alone_for_its_first_minute(store):
+    server = Desk(); w, clock = at_desk(store, server); w.run_for(100)
+    answer, server.post = server.post, lambda xml: (_ for _ in ()).throw(ConnectionProblem("closed"))
+    clock[0] += 60
+    with pytest.raises(ConnectionProblem): w.step()
+    server.post = answer; server.make(); server.asked.clear(); clock[0] += 15
+    w.step(); assert server.asked == ["company"]      # it answers: it has just been opened
+    server.asked.clear(); w.run_for(50); assert server.asked == []
+    w.run_for(40); assert "guid-0006" in store.known("Voucher")
+
+
+def test_a_first_look_put_off_is_still_done_and_pairing_waits_for_it(store):
+    server = Desk(); busy = [True]
+    w, clock = at_desk(store, server, busy=lambda pause=2: busy[0])
+    calls = []; rpc = w.cloud.rpc
+    def record(name, **a): calls.append(name); r = rpc(name, **a); return dict(r or {}, ready=False) if name == "tally_bridge_heartbeat" else r
+    w.cloud.rpc = record
+    w.step(); clock[0] += 5
+    assert server.asked == [] and w.initial_scan and "tally_bridge_ready" not in calls
+    busy[0] = False; w.step()
+    assert len(store.known("Voucher")) == 5 and not w.initial_scan and "tally_bridge_ready" in calls
+
+
+def test_the_activity_page_says_hourly_how_long_tally_was_kept_busy(store):
+    server, logged = Desk(), []
+    w, clock = at_desk(store, server, log=logged.append); w.run_for(3700)
+    line = [x for x in logged if x.startswith("In the last hour the bridge asked Tally")]
+    assert len(line) == 1 and "the open company" in line[0] and "seconds in all" in line[0]
+
+
+def test_a_slow_tally_is_given_longer_pauses(store):
+    w = Worker(FakeCloud(), FakeTally(), store)
+    store.note("cost", .2); assert w.patience() == (5, 60)
+    store.note("cost", 4); assert w.patience() == (20, 240)
+    store.note("cost", 60); assert w.patience() == (30, 600)
