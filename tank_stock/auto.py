@@ -978,8 +978,8 @@ class AutoDecant:
 
     def _auto_ack(self) -> None:
         """Our own TT: as its ACK message goes, its receipt is acknowledged in
-        SDMS Pro too (sdms.py: in the background, once per invoice; Telegram
-        says how it went)."""
+        SDMS Pro too, if switched on on the SDMS page (sdms_tasks.py: in the
+        background, once per invoice; Telegram says how it went)."""
         sdms = getattr(self.st, "sdms", None)
         if not sdms or not self._own_tt():
             return
@@ -988,7 +988,7 @@ class AutoDecant:
         tt = str(s.get("tt_no") or self.info.get("tt_no") or "")
         day = str(self.info.get("invoice_date") or "")
         try:
-            started = sdms.acknowledge(inv, tt, day)
+            started = sdms.acknowledge(inv, tt, day, own=True, auto=True)
         except Exception:  # noqa: BLE001 - never in the way of the decantation
             traceback.print_exc()
             return

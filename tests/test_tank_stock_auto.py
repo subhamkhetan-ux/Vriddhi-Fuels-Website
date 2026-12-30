@@ -1634,7 +1634,7 @@ def test_our_own_tt_s_ack_message_starts_its_sdms_pro_acknowledgement(rig, monke
     """As our own TT's "IOCL ACK4 <inv>" goes, its receipt is acknowledged in
     SDMS Pro too (sdms.py), once; a transport TT's isn't."""
     asked = []
-    monkeypatch.setattr(rig.st.sdms, "acknowledge", lambda *a: asked.append(a) or True)
+    monkeypatch.setattr(rig.st.sdms, "acknowledge", lambda *a, **k: asked.append(a) or True)
     app = dz.settings_with({"ownTTs": [{"tt": "OD23U8210", "chambers": [5, 5, 4, 4, 4]}]}, decant.DEFAULT_TANKS)
     real = rig.cloud.settings
     rig.cloud.settings = lambda timeout=30: {**real(timeout), "app": app}
@@ -1651,7 +1651,7 @@ def test_our_own_tt_s_ack_message_starts_its_sdms_pro_acknowledgement(rig, monke
 
 def test_a_transport_tt_is_not_acknowledged_in_sdms_pro(rig, monkeypatch):
     asked = []
-    monkeypatch.setattr(rig.st.sdms, "acknowledge", lambda *a: asked.append(a) or True)
+    monkeypatch.setattr(rig.st.sdms, "acknowledge", lambda *a, **k: asked.append(a) or True)
     _transport_tt(rig)
     a = start(rig, {"1": "T1", "2": "T2", "3": "T2", "4": "T3", "5": "T3"})
     rig.world.flows = [(1, 60, 4990, 495), (2, 100, 4985, 495), (2, 640, 3992, 420), (3, 100, 3990, 400), (3, 560, 3990, 400)]

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Save the IOCL SDMS Pro login on this server, for the tank stock service
-# (tank_stock/sdms.py): our own TT's receipt acknowledged in SDMS Pro as its
-# "IOCL ACK4 …" message goes, and the Tank stock page's "Check open indents".
+# Save the IOCL SDMS Pro login on this server, for the SDMS tab of the
+# Vriddhi Fuels app (tank_stock/sdms_tasks.py, sdms.py): TT acknowledgement,
+# open indents and their status, placing an indent.
 # Run as the ubuntu user, after infra/fueltrans/tank-stock-setup.sh, in a
 # terminal (it asks for the password, hidden), e.g. from Oracle Cloud Shell:
 #
@@ -20,7 +20,7 @@ die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -ne 0 ] || die "Run as the ubuntu user, not root (the script uses sudo where needed)."
 [ -t 0 ] || die "Run it in a terminal (ssh -t …): it asks for the password."
-sudo test -f "$APP/tank_stock/sdms.py" || die "The tank stock code here has no SDMS Pro part yet: run infra/fueltrans/tank-stock-setup.sh first."
+sudo test -f "$APP/tank_stock/sdms_tasks.py" || die "The tank stock code here has no SDMS Pro part yet: run infra/fueltrans/tank-stock-setup.sh first."
 
 read -rp "RO SAP code (SDMS Pro's username, 6 digits): " sd_user
 [[ "$sd_user" =~ ^[0-9]{6}$ ]] || die "That isn't a 6-digit SAP code; nothing saved."
@@ -34,7 +34,7 @@ unset sd_pass
 echo "Saved (owner-only)."
 
 echo "Checking it: logging in to SDMS Pro and reading the open indents (read-only)…"
-out="$(cd /tmp && sudo -u runner -H env PYTHONPATH="$APP" SDMS_LOGIN_FILE="$FILE" "$VENV/bin/python" -m tank_stock.sdms indents || true)"
+out="$(cd /tmp && sudo -u runner -H env PYTHONPATH="$APP" SDMS_HOME="$HOME_DIR" "$VENV/bin/python" -m tank_stock.sdms indents || true)"
 printf '%s' "$out" | python3 -c '
 import json, sys
 try:
@@ -43,6 +43,6 @@ except (ValueError, IndexError):
     print("It stopped without an answer: send me the lines above."); sys.exit(1)
 if not r.get("ok"):
     print("It did not work: " + str(r.get("error"))); sys.exit(1)
-rows = (r.get("indents") or {}).get("rows") or []
-print(f"It works: logged in, {len(rows)} open indent(s) read.")
-print("Our own TT is now acknowledged in SDMS Pro as its ACK message goes; the Tank stock page can check open indents.")'
+rows = ((r.get("open") or {}).get("rows")) or []
+print(f"It works: logged in, {len(rows)} open indent(s) read, " + ("logged out." if r.get("logged_out") else "but the logout was not confirmed."))
+print("Open the SDMS tab in the Vriddhi Fuels app (Tailscale) to use it.")'

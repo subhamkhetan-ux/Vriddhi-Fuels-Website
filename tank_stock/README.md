@@ -233,30 +233,55 @@ page can send pump controls there).
   ... as its Pump Status page shows them); Telegram is told when one comes on
   or clears on a watched nozzle (a setting on the page).
 
-## IOCL SDMS Pro (`sdms.py`)
+## IOCL SDMS Pro: the SDMS tab (`sdms_tasks.py`, `sdms.py`)
 
-The server also uses IOCL SDMS Pro (utkarsh.indianoil.co.in/sdmspro, which
-only answers from India) with the RO's SAP code and password:
+The Vriddhi Fuels app (Tailscale) has an **SDMS** tab, the page `/sdms`. It
+runs the IOCL SDMS Pro tasks on this server, on demand, so the SDMS password
+never leaves it. SDMS Pro only answers from India.
 
-- **Our own TT's acknowledgement.** When the automatic decantation sends our
-  own TT's "IOCL ACK4 <invoice>" message on Telegram, the server also
-  acknowledges the receipt in SDMS Pro → TT Acknowledgement:
-  1. it logs in, working out the sum SDMS Pro asks;
-  2. it fetches the last week's invoices;
-  3. it sets Vehicle Condition to **Excellent**;
-  4. it presses **Acknowledge**, then checks the status again.
+The tasks:
+- **TT Acknowledgement.** Give the invoice; it is our TT OD23U8210, or a
+  transport TT that you approve for that invoice. It checks the row's
+  invoice, the TT and a shortage of 0, sets Vehicle Condition to Excellent,
+  presses Acknowledge once, then checks the status again.
+- **Open indents.** The dashboard's Open Indents, plus recent indents.
+- **Status and TT.** View/Cancel Indent → Shipment Created → each one's
+  Details for its TT. It never presses Cancel. If Details fails, the TT
+  reads "unverified".
+- **Place an indent.** Two steps:
+  1. "Check that day's indents" looks at what is already open for that day
+     (read only).
+  2. "Place this indent" fills in the delivery date, the Split Load and
+     transporter boxes, the product row and its quantity, then +. It checks
+     "Added products" before pressing Submit once, then confirms the SO
+     number in recent indents.
 
-  It presses only when exactly one row has that invoice number and that row
-  shows our TT. Anything else stops it before the press. Telegram says how it
-  went, with a picture of the row; "do it by hand" if it didn't. It runs
-  once per invoice (`sdms-acks.json`). Transport TTs are left alone.
-- **Open indents.** The Tank stock page's "Check open indents" reads SDMS
-  Pro's Open Indents table (order no, dates, material, status, issue).
+  Our TT: HS (or XG/MS), up to 22 KL, transporter box unticked. Transport
+  TT: 18–25 KL, box ticked.
+- **Training run.** Read only: a picture and a page summary (buttons,
+  boxes, tables) of every page the tasks use. Download it as a zip to fit
+  the tasks to the real pages.
+- **Optional:** a switch acknowledges OD23U8210 by itself when the
+  automatic decantation sends its `IOCL ACK4` message. It is off unless
+  switched on, and Telegram says how it went.
 
-Each task runs in its own process with its own Chromium, which closes when
-the task ends. Save the login once, in a terminal on the server:
+Safety rules:
+- **One task at a time.** Each task runs in its own process with its own
+  Chromium.
+- **Login.** It works out SDMS Pro's sum, waits 15–30 s for the page's own
+  security check and never presses Refresh. A refused login is never
+  retried. A blank page, a JSON error or a timeout gets one more try in a
+  fresh browser. It always logs out.
+- **State latch.** `sdms-state.json` is marked "pending" before each press
+  and "done" or "failed" after. Anything already there is never pressed
+  again. Anything on the screen that isn't as expected stops the task before
+  the press.
+- **Pictures.** Only the last run's pictures are kept (`sdms-last/`),
+  owner-only.
+
+Save the login once, in a terminal on the server:
 `bash infra/fueltrans/sdms-login.sh`. It saves `sdms-login.json`,
-owner-only, then checks the login by reading the open indents.
+owner-only, then checks it.
 
 ## Saving to the decant app
 

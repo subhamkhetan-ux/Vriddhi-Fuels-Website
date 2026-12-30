@@ -156,9 +156,9 @@
             white-space: pre-wrap; overflow-wrap: anywhere; }
 
   /* ---- the Tank stock and Pumps tabs: the tank stock service's pages, framed below the tabs ---- */
-  #tsPane, #pmPane { position: fixed; left: 0; right: 0; top: var(--top); bottom: 0; }
-  #tsFrame, #pmFrame { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
-  #tsDown, #pmDown { max-width: 560px; margin: 24px max(16px, calc((100% - 560px) / 2)); }
+  #tsPane, #pmPane, #sdPane { position: fixed; left: 0; right: 0; top: var(--top); bottom: 0; }
+  #tsFrame, #pmFrame, #sdFrame { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
+  #tsDown, #pmDown, #sdDown { max-width: 560px; margin: 24px max(16px, calc((100% - 560px) / 2)); }
 
   /* ---- keyboard focus, touch size, motion (design pass) ---- */
   button:focus-visible, a:focus-visible, summary:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -198,6 +198,7 @@
     <button class="tab" role="tab" id="tabXp" data-tab="xp" aria-selected="true" aria-controls="xpPane"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>XtraPower</button>
     <button class="tab" role="tab" id="tabTs" data-tab="ts" aria-selected="false" aria-controls="tsPane" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Tank stock</button>
     <button class="tab" role="tab" id="tabPm" data-tab="pm" aria-selected="false" aria-controls="pmPane" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v16"/><path d="M3 21h13"/><path d="M7 7h5v4H7z"/><path d="M15 9h2a2 2 0 0 1 2 2v6a1.5 1.5 0 0 0 3 0V8l-3-3"/></svg>Pumps</button>
+    <button class="tab" role="tab" id="tabSd" data-tab="sd" aria-selected="false" aria-controls="sdPane" tabindex="-1"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="m9 15 2 2 4-4"/></svg>SDMS</button>
   </nav>
 </div>
 
@@ -269,6 +270,15 @@
     <div class="name">Pumps aren't available</div>
     <div class="meta" id="pmDownWhy"></div>
     <div class="actions"><button id="pmRetry" class="primary" type="button">Try again</button></div>
+  </div>
+</div>
+
+<div id="sdPane" role="tabpanel" aria-labelledby="tabSd" hidden>
+  <iframe id="sdFrame" title="SDMS Pro"></iframe>
+  <div id="sdDown" class="card" hidden>
+    <div class="name">SDMS isn't available</div>
+    <div class="meta" id="sdDownWhy"></div>
+    <div class="actions"><button id="sdRetry" class="primary" type="button">Try again</button></div>
   </div>
 </div>
 

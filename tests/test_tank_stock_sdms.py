@@ -1,21 +1,26 @@
-"""IOCL SDMS Pro for the tank stock server (tank_stock/sdms.py), against a
-stand-in SDMS Pro laid out as the real one (the e-Mitra sign-in with its sum,
-the dashboard tiles, Open Indents, TT Acknowledgement): our own TT's receipt
-acknowledged only when it is certain, the open indents read. A real Chromium;
-skipped without."""
+"""IOCL SDMS Pro on the tank stock server (tank_stock/sdms.py, sdms_tasks.py),
+against a stand-in SDMS Pro laid out as the real one (from its screenshots
+and Muse's training pack): the sum and the page's own security check at
+login, the dashboard tiles, TT Acknowledgement, Open Indents, recent indents,
+View/Cancel Indent, Create Indent, logout. Writes go once and only when
+everything on the screen is as expected. A real Chromium; skipped without."""
 
 import json
 import os
+import time
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from tank_stock import sdms
+from tank_stock import sdms, sdms_tasks
 
 CHROMIUM = os.environ.get("SDMS_CHROMIUM") or ("/opt/pw-browsers/chromium" if Path("/opt/pw-browsers/chromium").exists() else None)
+TOMORROW = date.today() + timedelta(days=1)
 
 
+# ---- pure parts -------------------------------------------------------------------------
 def test_the_security_question_is_worked_out():
     assert sdms.answer_sum("Security Verification * 34 + 50 = ? Refresh") == "84"
     assert sdms.answer_sum("12 - 5 = ?") == "7" and sdms.answer_sum("6 x 7 = ?") == "42"
@@ -23,93 +28,197 @@ def test_the_security_question_is_worked_out():
         sdms.answer_sum("type the letters you see")
 
 
-# ---- the stand-in SDMS Pro ---------------------------------------------------------
+def test_shortage_is_read_from_its_column():
+    assert sdms.shortage_values(["Material", "Qty", "Shortage (L)"], [["HSD", "22000", "0"], ["HSD", "1", "0.00"]]) == [0, 0]
+    assert sdms.shortage_values(["Material", "Shortage"], [["HSD", "35"]]) == [35]
+    assert sdms.shortage_values(["Material", "Qty"], [["HSD", "22000"]]) is None
+
+
+@pytest.mark.parametrize("product,kl,day,transport,err", [
+    ("HS", 22, "", False, None),
+    ("HS", 23, "", False, "up to 22 KL"),
+    ("XG", 17, "", True, "18 to 25 KL"),
+    ("MS", 25, "", True, None),
+    ("HSD", 22, "", False, "HS, XG or MS"),
+    ("HS", 22, "01/01/2020", False, "today to a week ahead"),
+])
+def test_an_indent_is_checked_against_the_playbook(product, kl, day, transport, err):
+    if err:
+        with pytest.raises(ValueError, match=err):
+            sdms_tasks.check_indent(product, kl, day, transport)
+    else:
+        p, k, d = sdms_tasks.check_indent(product, kl, day, transport)
+        assert (p, k, d) == (product, float(kl), TOMORROW)
+
+
+# ---- the stand-in SDMS Pro --------------------------------------------------------------------
 PAGE = r"""<!doctype html><html><head><title>e-Mitra</title></head><body><div id=app></div>
 <script>
 const S = __STATE__;
 const app = document.getElementById('app');
 const post = (path, body) => fetch(path, { method: 'POST', body: JSON.stringify(body) });
+const authed = () => localStorage.getItem('auth') === '1';
+const go = (path) => { history.pushState(null, '', path); route(); };
+const popup = (text, buttons = '<button class=swal2-confirm>OK</button>') => {
+  document.body.insertAdjacentHTML('beforeend', `<div class="swal2-popup"><div class=swal2-html-container>${text}</div>${buttons}</div>`);
+  const p = document.querySelectorAll('.swal2-popup'); return p[p.length - 1];
+};
+document.addEventListener('click', (e) => { if (e.target.matches('.swal2-popup .swal2-confirm.ok')) e.target.closest('.swal2-popup').remove(); });
+function header() {
+  return `<header><span class="bi bi-list"></span> <b>${S.user}</b> VRIDDHI FUELS <button class="lo" title="Logout"><i class="bi bi-box-arrow-in-right"></i></button></header>`;
+}
+function wire() {
+  const lo = app.querySelector('.lo');
+  if (lo) lo.onclick = () => { if (confirm('Do you want to logout?')) { S.logouts.push(1); post('/sdmspro/api/logout', {}); localStorage.removeItem('auth'); go('/sdmspro/auth/login'); } };
+}
 function signIn() {
   app.innerHTML = `<h1>Welcome to e-Mitra</h1><h2>Sign in</h2>
     <label>Username</label><input placeholder="Enter 6-digit RO SAP Code">
     <label>Password</label><input type=password>
     <div>Security Verification *</div><div class=q>34 + 50 = ?</div><span>Refresh</span>
-    <input placeholder="Enter answer to math question"><button>Sign in</button>`;
-  app.querySelector('button').onclick = () => {
+    <input placeholder="Enter answer to math question"><button disabled>Sign in</button>`;
+  const b = app.querySelector('button');
+  setTimeout(() => { b.disabled = false; }, S.checkMs);           // the page's own security check
+  b.onclick = () => {
     const [u, p, a] = [...app.querySelectorAll('input')].map((i) => i.value);
-    if (u === '338821' && p === 'pw' && a === '84') dashboard();
+    post('/sdmspro/api/login', {});
+    if (u === S.user && p === 'pw' && a === '84') { localStorage.setItem('auth', '1'); go('/sdmspro/dashboard'); }
     else app.insertAdjacentHTML('beforeend', '<div class=alert role=alert>Invalid Username or Password</div>');
   };
 }
 function dashboard() {
-  app.innerHTML = `<header>338821</header>` + ['Create Indent', 'View/Cancel Indent', 'Open Indents', 'RO Supply Status', 'TT Acknowledgement']
+  app.innerHTML = header() + ['Create Indent', 'View/Cancel Indent', 'Open Indents', 'RO Supply Status', 'TT Acknowledgement']
     .map((t) => `<div class=tile><span>${t}</span></div>`).join('');
-  [...app.querySelectorAll('.tile span')].forEach((s) => s.onclick = () => s.textContent === 'Open Indents' ? indents()
-    : s.textContent === 'TT Acknowledgement' ? ttAck() : null);
+  wire();
+  [...app.querySelectorAll('.tile span')].forEach((s) => s.onclick = () => ({
+    'Open Indents': openIndents, 'TT Acknowledgement': () => go('/sdmspro/indent/receipt-ack'),
+    'Create Indent': createIndent, 'View/Cancel Indent': viewCancel }[s.textContent] || (() => 0))());
 }
-function indents() {
-  app.insertAdjacentHTML('beforeend', `<div class="modal show" role=dialog><h3>Open Indents</h3><button aria-label=Close>X</button><table>
+function openIndents() {
+  app.insertAdjacentHTML('beforeend', `<div class="modal show" role=dialog><h3>Open Indents</h3><button class=close aria-label=Close>X</button><table>
     <thead><tr><th>SAP ORDER NO</th><th>ORDER BOOKING DATE</th><th>MATERIAL</th><th>REQUEST DELIVERY DATE</th><th>ORDER EXECUTION STATUS</th><th>ISSUE IN EXECUTION</th></tr></thead>
     <tbody>${S.indents.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+  document.querySelector('.modal .close').onclick = (e) => e.target.closest('.modal').remove();
+}
+function recent() {
+  app.innerHTML = header() + `<h2>Recent Indents</h2><table><thead><tr><th>SO Number</th><th>Material</th><th>Quantity (KL)</th><th>Delivery Date</th><th>Status</th></tr></thead>
+    <tbody>${S.recent.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  wire();
 }
 function ttAck() {
-  app.innerHTML = `<h1>TT Acknowledgement/Download Invoice</h1><label>From Date:</label><input type=date><label>To Date:</label><input type=date><button>Fetch</button><div id=out></div>`;
-  app.querySelector('button').onclick = () => {
-    const [f, t] = [...app.querySelectorAll('input')].map((i) => i.value);
-    post('/sdmspro/api/fetch', { from: f, to: t });
+  app.innerHTML = header() + `<h1>TT Acknowledgement/Download Invoice</h1><label>From Date:</label><input type=date><label>To Date:</label><input type=date><button>Fetch</button><div id=out></div><div id=items></div>`;
+  wire();
+  app.querySelector('h1 + label + input ~ button').onclick = () => {
     document.getElementById('out').innerHTML = `<h2>Invoice Details</h2><table><thead><tr><th>SAP Invoice #</th><th>Invoice Date</th><th>Vehicle</th>
       <th>Vehicle Condition</th><th>Download PDF</th><th>Check Ack Status</th><th>Acknowledge Receipt</th></tr></thead><tbody>${S.invoices.map((v) => `
-      <tr data-inv="${v.inv}"><td>${v.inv}</td><td>${v.date}</td><td>${v.vehicle}</td>
+      <tr data-inv="${v.inv}"><td><a href="#" class=inv>${v.inv}</a></td><td>${v.date}</td><td>${v.vehicle}</td>
       <td><select><option>Select</option><option>Excellent</option><option>Very Good</option><option>Good</option><option>Bad</option></select></td>
       <td><button>Download</button></td><td><button class=chk>Check</button></td><td><button class=ack>Acknowledge</button></td></tr>`).join('')}</tbody></table>`;
+    document.querySelectorAll('a.inv').forEach((a) => a.onclick = (e) => {
+      e.preventDefault();
+      const inv = a.textContent;
+      document.getElementById('items').innerHTML = `<div class=card><h2>Line Items for Invoice Number: ${inv}</h2><table><thead><tr><th>Material</th><th>Quantity</th><th>Shortage</th></tr></thead>
+        <tbody><tr><td>HSD-BSVI</td><td>22000</td><td>${(S.short || {})[inv] || 0}</td></tr></tbody></table></div>`;
+    });
     document.querySelectorAll('.chk').forEach((b) => b.onclick = () => {
-      const inv = b.closest('tr').dataset.inv;
-      const done = S.acked.includes(inv);
-      document.body.insertAdjacentHTML('beforeend', `<div class="swal2-popup"><div class=swal2-html-container>${done ? 'Invoice already acknowledged' : 'Acknowledgement pending'}</div><button class=swal2-confirm>OK</button></div>`);
-      document.querySelector('.swal2-confirm').onclick = (e) => e.target.closest('.swal2-popup').remove();
+      const done = S.acked.includes(b.closest('tr').dataset.inv);
+      popup(done ? 'Invoice already acknowledged' : 'Acknowledgement pending', '<button class="swal2-confirm ok">OK</button>');
     });
     document.querySelectorAll('.ack').forEach((b) => b.onclick = async () => {
       const tr = b.closest('tr');
       const cond = tr.querySelector('select').value;
       if (cond === 'Select') { alert('Please select vehicle condition'); return; }
-      if (S.ownPopup) {                          // its own "are you sure?" popup instead of the browser's
-        const yes = await new Promise((ok) => {
-          document.body.insertAdjacentHTML('beforeend', `<div class="swal2-popup q"><div class=swal2-html-container>Are you sure you want to acknowledge?</div><button class=swal2-confirm>Yes</button><button class=swal2-cancel>No</button></div>`);
-          document.querySelector('.q .swal2-confirm').onclick = () => { document.querySelector('.q').remove(); ok(true); };
-          document.querySelector('.q .swal2-cancel').onclick = () => { document.querySelector('.q').remove(); ok(false); };
-        });
-        if (!yes) return;
-      } else if (!confirm('Are you sure you want to acknowledge?')) return;
+      if (!confirm('Are you sure you want to acknowledge?')) return;
       await post('/sdmspro/api/ack', { inv: tr.dataset.inv, condition: cond });
       S.acked.push(tr.dataset.inv);
-      document.body.insertAdjacentHTML('beforeend', `<div class="swal2-popup"><div class=swal2-html-container>Acknowledged successfully</div><button class=swal2-confirm>OK</button></div>`);
-      document.querySelector('.swal2-confirm').onclick = (e) => e.target.closest('.swal2-popup').remove();
+      popup('Acknowledged successfully', '<button class="swal2-confirm ok">OK</button>');
     });
   };
 }
-signIn();
+function viewCancel() {
+  app.innerHTML = header() + `<h2>View/Cancel Indent</h2><select><option>All</option><option>Order Not Executed</option><option>Shipment Created</option></select>
+    <button class=srch>Search</button><div id=vc></div>`;
+  wire();
+  app.querySelector('.srch').onclick = () => {
+    const f = app.querySelector('select').value;
+    const rows = S.view.filter((r) => f === 'All' || r.status.toLowerCase() === f.toLowerCase());
+    document.getElementById('vc').innerHTML = `<table><thead><tr><th>SO Number</th><th>Material</th><th>Qty</th><th>Delivery Date</th><th>Status</th><th>Details</th><th>Cancel</th></tr></thead>
+      <tbody>${rows.map((r) => `<tr data-so="${r.so}"><td>${r.so}</td><td>${r.material}</td><td>${r.qty}</td><td>${r.date}</td><td>${r.status}</td>
+      <td><button class=det>Details</button></td><td><button class=cxl>Cancel</button></td></tr>`).join('')}</tbody></table>`;
+    document.querySelectorAll('.det').forEach((b) => b.onclick = () => {
+      const r = S.view.find((x) => x.so === b.closest('tr').dataset.so);
+      if (r.broken) { app.insertAdjacentHTML('beforeend', '<div class=alert role=alert>Something went wrong</div>'); throw new Error('x'); }
+      app.insertAdjacentHTML('beforeend', `<div class="modal show" role=dialog><h3>Indent Details</h3><div>SO Number: ${r.so}</div>
+        <div>Shipment No: 8001234</div><div>TT No: ${r.tt}</div><div>Product: ${r.material}</div><button class=close aria-label=Close>X</button></div>`);
+      document.querySelector('.modal .close').onclick = (e) => e.target.closest('.modal').remove();
+    });
+    document.querySelectorAll('.cxl').forEach((b) => b.onclick = () => {
+      if (confirm('Are you sure you want to cancel this indent?')) post('/sdmspro/api/cancel', { so: b.closest('tr').dataset.so });
+    });
+  };
+}
+function createIndent() {
+  app.innerHTML = header() + `<h2>Indent Details</h2><label>Delivery date</label><input type=date id=dd>
+    <div><input type=checkbox id=split><label for=split>Split Load</label></div>
+    <div><input type=checkbox id=tr><label for=tr>To be checked by dealers having own truck but require Transporter TT for this particular load</label></div>
+    <h2>Choose Products</h2><table><thead><tr><th>Products</th><th>Quantity (in KL)</th><th>Action</th></tr></thead><tbody>
+    ${[['BULK-MS', 'MS'], ['BULK-HSD', 'XG'], ['BULK-HSD', 'HS']].map(([a, b]) => `<tr data-p="${b}"><td><div>${a}</div><b>${b}</b></td>
+      <td><input placeholder=Enter></td><td><i class="fa fa-plus"></i> <i class="fa fa-times"></i></td></tr>`).join('')}</tbody></table>
+    <div id=added></div><button class=sub>Submit</button>`;
+  wire();
+  const added = [];
+  const show = () => { document.getElementById('added').innerHTML = `<h2>Added products</h2><div>Total: ${added.length}</div>` +
+    added.map(([p, q]) => `<div>${p === 'MS' ? 'BULK-MS' : 'BULK-HSD'}</div><b>${p}</b><div>Quantity: ${q} KL</div>`).join(''); };
+  show();
+  document.querySelectorAll('.fa-plus').forEach((i) => i.onclick = () => {
+    const tr = i.closest('tr'); const q = tr.querySelector('input').value;
+    if (q) { added.push([tr.dataset.p, q]); show(); }
+  });
+  app.querySelector('.sub').onclick = async () => {
+    if (!confirm('Are you sure you want to submit the indent?')) return;
+    await post('/sdmspro/api/place', { date: document.getElementById('dd').value, split: document.getElementById('split').checked,
+                                       transporter: document.getElementById('tr').checked, products: added });
+    const so = '0917899999';
+    S.recent.push([so, 'HSD-BSVI', added[0][1], document.getElementById('dd').value, 'ORDER NOT EXECUTED']);
+    popup(`Indent created successfully. SO Number: ${so}`, '<button class="swal2-confirm ok">OK</button>');
+  };
+}
+function route() {
+  const path = location.pathname;
+  if (!authed()) return signIn();
+  if (path === '/sdmspro/indent/receipt-ack') return ttAck();
+  if (path === '/sdmspro/indent/recent-indents') return recent();
+  return dashboard();
+}
+route();
 </script></body></html>"""
 
 
 @pytest.fixture
-def portal():
+def portal(monkeypatch):
     if not CHROMIUM:
         pytest.skip("no Chromium here")
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
-    state = {"indents": [["0917766075", "29/12/2026", "HSD-BSVI [PDRP]", "30/12/2026", "ORDER NOT EXECUTED", "Reason not available"]],
-             "invoices": [{"inv": "7014748089", "date": "27-12-2026", "vehicle": "OD23L7xxxx"},
-                          {"inv": "7014814715", "date": "29-12-2026", "vehicle": "OD 23 U 8210"}],
-             "acked": []}
-    presses, fetches = [], []
+    monkeypatch.setattr(sdms, "CHECK_MIN_S", 0.3)
+    monkeypatch.setattr(sdms, "CHECK_MAX_S", 3)
+    state = {"user": "338821", "checkMs": 600, "logouts": [], "acked": [], "short": {},
+             "indents": [["0917766075", "29/12/2026", "HSD-BSVI [PDRP]", f"{TOMORROW:%d/%m/%Y}", "ORDER NOT EXECUTED", "Reason not available"]],
+             "recent": [["0917766075", "HSD-BSVI", "22", f"{TOMORROW:%d/%m/%Y}", "ORDER NOT EXECUTED"]],
+             "invoices": [{"inv": "7014748089", "date": "27-12-2026", "vehicle": "OD15D2xxxx"},
+                          {"inv": "7014814715", "date": "29-12-2026", "vehicle": "OD23U8210"}],
+             "view": [{"so": "0917700001", "material": "HSD-BSVI", "qty": "22", "date": "28/12/2026", "status": "Shipment Created", "tt": "OD23U8210"},
+                      {"so": "0917700002", "material": "HSD-BSVI", "qty": "20", "date": "28/12/2026", "status": "Shipment Created", "tt": "OD15D2442"},
+                      {"so": "0917766075", "material": "HSD-BSVI", "qty": "22", "date": "30/12/2026", "status": "Order Not Executed", "tt": ""}]}
+    posts = []
 
     def serve(route):
         path = route.request.url.split("utkarsh.indianoil.co.in", 1)[1].split("?")[0]
-        if path == "/sdmspro/api/ack":
-            presses.append(json.loads(route.request.post_data))
-            return route.fulfill(status=200, body="{}", content_type="application/json")
-        if path == "/sdmspro/api/fetch":
-            fetches.append(json.loads(route.request.post_data))
+        if path.startswith("/sdmspro/api/"):
+            posts.append((path.rsplit("/", 1)[1], json.loads(route.request.post_data or "{}")))
+            if path.endswith("/place"):                       # (the server's side keeps it)
+                body = posts[-1][1]
+                state["recent"].append(["0917899999", "HSD-BSVI", body["products"][0][1], body["date"], "ORDER NOT EXECUTED"])
             return route.fulfill(status=200, body="{}", content_type="application/json")
         return route.fulfill(status=200, body=PAGE.replace("__STATE__", json.dumps(state)), content_type="text/html")
 
@@ -118,154 +227,218 @@ def portal():
         page = browser.new_page()
         page.set_default_timeout(8000)
         page.route("https://utkarsh.indianoil.co.in/**", serve)
-        yield SimpleNamespace(page=page, state=state, presses=presses, fetches=fetches, browser=browser)
+        yield SimpleNamespace(page=page, state=state, posts=posts,
+                              sent=lambda kind: [b for k, b in posts if k == kind])
         browser.close()
 
 
-def _in(portal):
-    sdms.login(portal.page, "338821", "pw")
+def _in(portal, tmp_path):
+    run = sdms.Run(portal.page, tmp_path)
+    run.login("338821", "pw")
+    return run
 
 
-def test_our_tts_receipt_is_acknowledged_with_its_condition(portal, tmp_path):
-    _in(portal)
-    res = sdms.acknowledge(portal.page, "7014814715", "OD23U8210", "Excellent", None, tmp_path / "ack.png")
-    assert res["done"] and not res["already"]
-    assert portal.presses == [{"inv": "7014814715", "condition": "Excellent"}]           # pressed once, for that row
-    assert "Acknowledged successfully" in " · ".join(res["messages"])
-    assert "already acknowledged" in res["status"]                                   # (checked again after)
-    assert (tmp_path / "ack.png").exists()
-    assert portal.fetches and portal.fetches[0]["to"]                                 # (dates set before Fetch)
+def test_login_waits_for_the_check_works_out_the_sum_and_logs_out(portal, tmp_path):
+    run = _in(portal, tmp_path)
+    assert run.dealer and len(portal.sent("login")) == 1                       # signed in once
+    assert run.logout() and portal.sent("logout")
+    assert {"01-login-loaded", "02-math-question", "03-dashboard", "11-logout"} <= set(run.shots)
 
 
-def test_its_own_are_you_sure_popup_is_answered_yes(portal):
-    portal.state["ownPopup"] = True
-    _in(portal)
-    res = sdms.acknowledge(portal.page, "7014814715", "OD23U8210", "Excellent", None, None)
-    assert res["done"] and portal.presses == [{"inv": "7014814715", "condition": "Excellent"}]
-    assert "Acknowledged successfully" in " · ".join(res["messages"])
+def test_a_wrong_login_says_so(portal, tmp_path):
+    run = sdms.Run(portal.page, tmp_path)
+    with pytest.raises(sdms.SdmsError, match="Invalid Username or Password") as e:
+        run.login("338821", "nope")
+    assert not isinstance(e.value, sdms.Retry)                                   # (never retried: no lockout)
 
 
-def test_already_acknowledged_presses_nothing(portal):
+def test_our_tts_receipt_is_acknowledged_once(portal, tmp_path):
+    run, latch = _in(portal, tmp_path), sdms.Latch(tmp_path / "state.json")
+    res = sdms.acknowledge(run, latch, "7014814715", "OD23U8210", True, "Excellent", None)
+    assert res["done"] and not res["already"] and res["shortage"] == "0"
+    assert portal.sent("ack") == [{"inv": "7014814715", "condition": "Excellent"}]
+    assert "already acknowledged" in res["status"]                              # (checked again after)
+    assert latch.get("invoice_ack", "7014814715")["status"] == "done"
+    again = sdms.acknowledge(run, latch, "7014814715", "OD23U8210", True, "Excellent", None)
+    assert again["already"] and len(portal.sent("ack")) == 1                    # never twice
+
+
+def test_already_acknowledged_presses_nothing(portal, tmp_path):
     portal.state["acked"].append("7014814715")
-    _in(portal)
-    res = sdms.acknowledge(portal.page, "7014814715", "OD23U8210", "Excellent", None, None)
-    assert res["done"] and res["already"] and portal.presses == []
+    run = _in(portal, tmp_path)
+    res = sdms.acknowledge(run, sdms.Latch(None), "7014814715", "OD23U8210", True, "Excellent", None)
+    assert res["already"] and portal.sent("ack") == []
 
 
 @pytest.mark.parametrize("invoice,vehicle,says", [
-    ("7014748089", "OD23U8210", "doesn't show OD23U8210"),     # another truck's invoice
+    ("7014748089", "OD23U8210", "not OD23U8210"),          # another truck's invoice
     ("7099999999", "OD23U8210", "no row for invoice"),
 ])
-def test_anything_uncertain_stops_before_the_press(portal, invoice, vehicle, says):
-    _in(portal)
+def test_anything_uncertain_stops_before_the_press(portal, tmp_path, invoice, vehicle, says):
+    run = _in(portal, tmp_path)
     with pytest.raises(sdms.SdmsError, match=says):
-        sdms.acknowledge(portal.page, invoice, vehicle, "Excellent", None, None)
-    assert portal.presses == []
+        sdms.acknowledge(run, sdms.Latch(None), invoice, vehicle, True, "Excellent", None)
+    assert portal.sent("ack") == []
 
 
-def test_two_rows_for_one_invoice_stop_it(portal):
-    portal.state["invoices"].append({"inv": "7014814715", "date": "29-12-2026", "vehicle": "OD23U8210"})
-    _in(portal)
-    with pytest.raises(sdms.SdmsError, match="2 rows"):
-        sdms.acknowledge(portal.page, "7014814715", "OD23U8210", "Excellent", None, None)
-    assert portal.presses == []
+def test_a_shortage_stops_it(portal, tmp_path):
+    portal.state["short"]["7014814715"] = 35
+    run = _in(portal, tmp_path)
+    with pytest.raises(sdms.SdmsError, match=r"shortage \(35\)"):
+        sdms.acknowledge(run, sdms.Latch(None), "7014814715", "OD23U8210", True, "Excellent", None)
+    assert portal.sent("ack") == []
 
 
-def test_the_open_indents_are_read(portal):
-    _in(portal)
-    t = sdms.open_indents(portal.page)
-    assert t["columns"][:3] == ["SAP ORDER NO", "ORDER BOOKING DATE", "MATERIAL"]
-    assert t["rows"] == [["0917766075", "29/12/2026", "HSD-BSVI [PDRP]", "30/12/2026", "ORDER NOT EXECUTED", "Reason not available"]]
+def test_an_unconfirmed_earlier_try_is_never_pressed_again(portal, tmp_path):
+    latch = sdms.Latch(tmp_path / "state.json")
+    latch.set("invoice_ack", "7014814715", "pending")
+    run = _in(portal, tmp_path)
+    with pytest.raises(sdms.SdmsError, match="not pressed again"):
+        sdms.acknowledge(run, latch, "7014814715", "OD23U8210", True, "Excellent", None)
+    assert portal.sent("ack") == [] and latch.get("invoice_ack", "7014814715")["status"] == "failed"
 
 
-def test_a_wrong_login_says_so(portal):
-    with pytest.raises(sdms.SdmsError, match="Invalid Username or Password"):
-        sdms.login(portal.page, "338821", "nope")
+def test_a_transport_tts_receipt_with_its_number(portal, tmp_path):
+    run = _in(portal, tmp_path)
+    res = sdms.acknowledge(run, sdms.Latch(None), "7014748089", "OD15D2xxxx", False, "Excellent", None)
+    assert res["done"] and portal.sent("ack") == [{"inv": "7014748089", "condition": "Excellent"}]
 
 
-# ---- the service's side: once per invoice, Telegram says how it went ------------------
-def _station(tmp_path, told, photos):
-    return SimpleNamespace(home=tmp_path, notify=told.append, notify_photo=lambda png, t: photos.append(t))
+def test_the_open_and_recent_indents_are_read(portal, tmp_path):
+    run = _in(portal, tmp_path)
+    got = sdms.open_indents(run)
+    assert got["open"]["columns"][:3] == ["SAP ORDER NO", "ORDER BOOKING DATE", "MATERIAL"]
+    assert got["open"]["rows"][0][0] == "0917766075"
+    assert got["recent"]["columns"][0] == "SO Number" and got["recent"]["rows"][0][2] == "22"
+    assert sdms.same_day(got["open"], TOMORROW) == [got["open"]["rows"][0]]
 
 
-def test_acknowledged_once_per_invoice_and_told(tmp_path, monkeypatch):
-    told, photos, runs = [], [], []
+def test_the_status_gives_each_shipments_tt_and_never_cancels(portal, tmp_path):
+    run = _in(portal, tmp_path)
+    got = sdms.indent_status(run)
+    assert got["filter"]
+    assert [(i["cells"][0], i["tt"]) for i in got["indents"]] == [("0917700001", "OD23U8210"), ("0917700002", "OD15D2442")]
+    assert got["indents"][0]["details"]["Shipment No"] == "8001234"
+    assert portal.sent("cancel") == []
+
+
+def test_a_details_error_reads_unverified_never_no_tt(portal, tmp_path):
+    portal.state["view"][1]["broken"] = True
+    run = _in(portal, tmp_path)
+    got = sdms.indent_status(run)
+    second = got["indents"][1]
+    assert not second["verified"] or second["tt"] == ""
+    assert got["indents"][0]["tt"] == "OD23U8210" and portal.sent("cancel") == []
+
+
+def test_our_own_indent_is_placed_once_with_its_so(portal, tmp_path):
+    run, latch = _in(portal, tmp_path), sdms.Latch(tmp_path / "state.json")
+    res = sdms.place_indent(run, latch, "req1", "HS", 22, TOMORROW, transport=False)
+    assert portal.sent("place") == [{"date": TOMORROW.isoformat(), "split": False, "transporter": False, "products": [["HS", "22"]]}]
+    assert res["so"] == "0917899999" and res["verified"]
+    assert latch.get("indent_so", "req1")["status"] == "done"
+    with pytest.raises(sdms.SdmsError, match="already sent once"):
+        sdms.place_indent(run, latch, "req1", "HS", 22, TOMORROW, transport=False)
+    assert len(portal.sent("place")) == 1
+
+
+def test_a_transport_indent_ticks_the_transporter_box(portal, tmp_path):
+    run = _in(portal, tmp_path)
+    sdms.place_indent(run, sdms.Latch(tmp_path / "s.json"), "req2", "XG", 20, TOMORROW, transport=True)
+    sent = portal.sent("place")[0]
+    assert sent["transporter"] and sent["products"] == [["XG", "20"]]
+
+
+def test_the_training_run_reads_every_page_and_presses_nothing(portal, tmp_path):
+    run = _in(portal, tmp_path)
+    got = sdms.train(run)
+    assert {"03-dashboard", "04-receipt-ack-list", "07-open-indents", "08-view-cancel-indent", "09-create-indent"} <= set(got["pages"])
+    assert got["pages"]["04-receipt-ack-list"]["tables"][0]["columns"][0] == "SAP Invoice #"
+    assert not any(k in ("ack", "place", "cancel") for k, _ in portal.posts)
+
+
+# ---- the page's side: one at a time, checks before writes ---------------------------------------
+def _tasks(tmp_path, runs, told=None):
     (tmp_path / "sdms-login.json").write_text(json.dumps({"user": "338821", "password": "pw"}))
+    told = [] if told is None else told
+    st = SimpleNamespace(home=tmp_path, notify=told.append, notify_photo=lambda png, t: told.append(t))
 
-    def fake_run(task, home, **kw):
+    def fake(task, home, out, timeout, **kw):
         runs.append((task, kw))
-        return {"ok": True, "done": True, "already": False, "status": "Invoice already acknowledged", "messages": ["Acknowledged successfully"]}
-    monkeypatch.setattr(sdms, "run_task", fake_run)
-    t = sdms.SdmsTasks(_station(tmp_path, told, photos))
-    assert t.acknowledge("7014814715", "OD23U8210", "29/12/2026")
-    for _ in range(200):
-        if not t.busy:
-            break
-        __import__("time").sleep(0.01)
-    assert runs == [("ack", {"invoice": "7014814715", "vehicle": "OD23U8210", "condition": "Excellent",
-                             "date": "29/12/2026", "shot": str(tmp_path / "sdms-ack.png")})]
-    assert any("✅ SDMS Pro: OD23U8210 invoice 7014814715 acknowledged (vehicle condition Excellent)" in m for m in told)
-    assert json.loads((tmp_path / "sdms-acks.json").read_text())["7014814715"]["done"]
-    assert not t.acknowledge("7014814715", "OD23U8210", "29/12/2026")             # never twice
-    assert len(runs) == 1
+        return runs_answer(task, kw)
+    runs_answer = lambda task, kw: {"ok": True, "done": True, "already": False, "shortage": "0",       # noqa: E731
+                                    "same_day": [["0917766075", "x"]], "so": "0917899999", "verified": True}
+    return sdms_tasks.SdmsTasks(st, run=fake)
 
 
-def test_a_failed_ack_says_to_do_it_by_hand_and_may_be_tried_again(tmp_path, monkeypatch):
-    told = []
-    (tmp_path / "sdms-login.json").write_text(json.dumps({"user": "338821", "password": "pw"}))
-    monkeypatch.setattr(sdms, "run_task", lambda task, home, **kw: {"ok": False, "error": "no row for invoice 7014814715"})
-    t = sdms.SdmsTasks(_station(tmp_path, told, []))
-    assert t.acknowledge("7014814715", "OD23U8210")
-    for _ in range(200):
-        if not t.busy:
-            break
-        __import__("time").sleep(0.01)
-    assert any("wasn't acknowledged: no row for invoice 7014814715" in m and "by hand" in m for m in told)
-    assert not json.loads((tmp_path / "sdms-acks.json").read_text())["7014814715"]["done"]
-
-
-def test_without_a_saved_login_nothing_is_tried(tmp_path, monkeypatch):
-    monkeypatch.setattr(sdms, "run_task", lambda *a, **k: pytest.fail("tried without a login"))
-    t = sdms.SdmsTasks(_station(tmp_path, [], []))
-    assert not t.login_saved() and not t.acknowledge("7014814715", "OD23U8210")
-    with pytest.raises(ValueError, match="sdms-login.sh"):
-        t.check_indents()
-
-
-def test_an_ack_waits_for_an_indents_check_running_then_goes(tmp_path, monkeypatch):
-    import threading
-    import time
-    (tmp_path / "sdms-login.json").write_text(json.dumps({"user": "338821", "password": "pw"}))
-    gate, runs = threading.Event(), []
-
-    def fake_run(task, home, **kw):
-        runs.append(task)
-        if task == "indents":
-            gate.wait(5)
-            return {"ok": True, "indents": {"columns": [], "rows": []}}
-        return {"ok": True, "done": True, "already": False, "status": "", "messages": []}
-    monkeypatch.setattr(sdms, "run_task", fake_run)
-    told = []
-    t = sdms.SdmsTasks(_station(tmp_path, told, []))
-    t.check_indents()
-    for _ in range(100):
-        if runs:
-            break
-        time.sleep(0.01)
-    with pytest.raises(RuntimeError, match="busy"):
-        t.check_indents()                                   # (the page's button: refused while busy)
-    assert t.acknowledge("7014814715", "OD23U8210")         # (ours: waits its turn)
-    time.sleep(0.1)
-    assert runs == ["indents"]
-    gate.set()
+def _idle(t):
     for _ in range(300):
-        if len(runs) == 2 and not t.busy:
-            break
+        if not t.busy and not t.waiting:
+            return
         time.sleep(0.01)
-    assert runs == ["indents", "ack"] and any("acknowledged" in m for m in told)
+
+
+def test_an_indent_is_placed_only_after_its_check_and_with_its_code(tmp_path):
+    runs = []
+    t = _tasks(tmp_path, runs)
+    with pytest.raises(ValueError, match="Check the indent"):
+        t.act("place", {"code": "x"})
+    t.act("check", {"product": "HS", "kl": 22, "date": f"{TOMORROW:%d/%m/%Y}", "transport": False})
+    _idle(t)
+    p = t.view()["prepared"]
+    assert p["product"] == "HS" and p["kl"] == 22 and p["same_day"] and "req" not in p
+    with pytest.raises(ValueError, match="isn't the indent"):
+        t.act("place", {"code": "nope"})
+    t.act("place", {"code": p["code"]})
+    _idle(t)
+    task, kw = runs[-1]
+    assert task == "place" and kw["product"] == "HS" and kw["kl"] == "22" and not kw["transport"] and kw["req"]
+    assert t.view()["prepared"] is None
+    with pytest.raises(ValueError, match="Check the indent"):              # (once per check)
+        t.act("place", {"code": p["code"]})
+
+
+def test_a_transport_ack_needs_its_approval(tmp_path):
+    t = _tasks(tmp_path, [])
+    with pytest.raises(ValueError, match="approval"):
+        t.act("ack", {"invoice": "7014748089", "tt": "OD15D2442", "transport": True})
+    with pytest.raises(ValueError, match="isn't our own TT"):
+        t.act("ack", {"invoice": "7014748089", "tt": "OD15D2442"})
+    t.act("ack", {"invoice": "7014748089", "tt": "OD15D2442", "transport": True, "approved": True})
+
+
+def test_one_task_at_a_time(tmp_path):
+    import threading
+    gate, runs = threading.Event(), []
+    t = _tasks(tmp_path, runs)
+    t._run = lambda task, home, out, timeout, **kw: (gate.wait(5), runs.append(task), {"ok": True, "open": {}})[2]
+    t.act("indents", {})
+    with pytest.raises(RuntimeError, match="busy"):
+        t.act("status", {})
+    gate.set()
+    _idle(t)
+    assert runs == ["indents"]
+
+
+def test_the_automatic_ack_is_off_unless_switched_on(tmp_path):
+    runs, told = [], []
+    t = _tasks(tmp_path, runs, told)
+    assert not t.acknowledge("7014814715", "OD23U8210", "29/12/2026", own=True, auto=True) and runs == []
+    t.act("auto", {"on": True})
+    assert t.acknowledge("7014814715", "OD23U8210", "29/12/2026", own=True, auto=True)
+    _idle(t)
+    assert runs[0][0] == "ack" and runs[0][1]["own"] and runs[0][1]["vehicle"] == "OD23U8210"
+    assert any("acknowledged — Excellent, shortage 0" in m for m in told)
+
+
+def test_without_a_saved_login_nothing_runs(tmp_path):
+    t = sdms_tasks.SdmsTasks(SimpleNamespace(home=tmp_path), run=lambda *a, **k: pytest.fail("ran"))
+    with pytest.raises(ValueError, match="sdms-login.sh"):
+        t.act("indents", {})
+    assert not t.acknowledge("1", "OD23U8210", auto=True)
 
 
 def test_the_task_process_answers_in_json(tmp_path):
     pytest.importorskip("playwright.sync_api")
-    res = sdms.run_task("indents", tmp_path, timeout=60)    # (no login saved here)
-    assert res == {"ok": False, "error": "the SDMS Pro login isn't saved on the server (run infra/fueltrans/sdms-login.sh)"}
+    res = sdms_tasks.run_task("indents", tmp_path, None, 60)          # (no login saved here)
+    assert res["ok"] is False and "isn't saved" in res["error"]

@@ -1,0 +1,263 @@
+"""The SDMS page's side on the tank stock server: SDMS Pro tasks (sdms.py)
+started from the page, one at a time, each in a process of its own; their
+results and pictures kept for the page.
+
+Placing an indent goes in two steps: "check" (a read-only look at the
+indents already open for that day) and then "place", only for that checked
+request, within 10 minutes. The optional auto-acknowledgement (our own TT's
+receipt, as its ACK message goes) is a switch on the page, off unless set.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from . import sdms
+
+TIMEOUTS = {"ack": 300, "indents": 240, "check": 240, "status": 420, "place": 300, "train": 480}
+PREPARED_S = 600
+OWN_TTS = ("OD23U8210",)
+LABELS = {"ack": "acknowledging a receipt", "indents": "reading the open indents",
+          "status": "reading the indents' status", "check": "checking the indents open that day",
+          "place": "placing an indent", "train": "the training run"}
+
+
+def _now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def run_task(task: str, home: Path, out: Path | None, timeout: float, **kw) -> dict:
+    """``python -m tank_stock.sdms TASK``: {"ok": True, ...} or {"ok": False, "error"}."""
+    cmd = [sys.executable, "-m", "tank_stock.sdms", task]
+    for k, v in kw.items():
+        if v is True:
+            cmd.append(f"--{k}")
+        elif v not in (None, False, ""):
+            cmd += [f"--{k}", str(v)]
+    if out:
+        cmd += ["--out", str(out)]
+    env = {**os.environ, "SDMS_HOME": str(home)}
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True,
+                            cwd=str(Path(__file__).resolve().parents[1]))
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)              # (its Chromium too)
+        except OSError:
+            pass
+        proc.communicate()
+        return {"ok": False, "error": f"SDMS Pro took over {timeout / 60:.0f} minutes; stopped"}
+    try:
+        return json.loads(stdout.decode().strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        why = (stderr.decode("utf-8", "replace").strip().splitlines() or ["it stopped"])[-1]
+        return {"ok": False, "error": why[:300]}
+
+
+def check_indent(product: str, kl, day: str, transport: bool, now: date | None = None) -> tuple[str, float, date]:
+    """The page's indent, checked against the playbook: -> (product, kl, day)."""
+    product = str(product or "HS").upper()
+    if product not in sdms.PRODUCTS:
+        raise ValueError("Product: HS, XG or MS.")
+    try:
+        kl = float(kl)
+    except (TypeError, ValueError):
+        raise ValueError("Quantity: a number of KL.") from None
+    if transport and not 18 <= kl <= 25:
+        raise ValueError("A transport TT's indent is 18 to 25 KL.")
+    if not transport and not 1 <= kl <= 22:
+        raise ValueError("Our own TT carries up to 22 KL.")
+    now = now or sdms.today()
+    d = sdms.parse_day(day) if day else now + timedelta(days=1)
+    if not d or not now <= d <= now + timedelta(days=7):
+        raise ValueError("Delivery date: today to a week ahead.")
+    return product, kl, d
+
+
+class SdmsTasks:
+    def __init__(self, st, run=run_task):
+        self.st, self._run = st, run
+        self.home: Path = st.home
+        self.busy = None                       # {"kind", "what", "since"}
+        self.waiting: list[str] = []           # what waits its turn (an auto-ack)
+        self.results: dict = {}                # kind -> its last result, for the page
+        self.prepared = None                   # the checked indent waiting for "Place"
+        self._lock = threading.Lock()
+        self._turn = threading.Lock()
+
+    # ---- files ----
+    def _json(self, name: str, default):
+        try:
+            return json.loads((self.home / name).read_text())
+        except (OSError, ValueError):
+            return default
+
+    def login_saved(self) -> bool:
+        d = self._json("sdms-login.json", {})
+        return bool(d.get("user") and d.get("password"))
+
+    @property
+    def auto_ack(self) -> bool:
+        return bool(self._json("sdms-settings.json", {}).get("auto_ack"))
+
+    def set_auto_ack(self, on) -> dict:
+        d = self._json("sdms-settings.json", {})
+        d["auto_ack"] = bool(on)
+        (self.home / "sdms-settings.json").write_text(json.dumps(d))
+        return self.view()
+
+    def shots_dir(self) -> Path:
+        return self.home / "sdms-last"
+
+    def view(self) -> dict:
+        latch = self._json("sdms-state.json", {})
+        recent = sorted(([k, kind, v] for kind in ("invoice_ack", "indent_so") for k, v in (latch.get(kind) or {}).items()),
+                        key=lambda x: x[2].get("at", ""), reverse=True)[:10]
+        prepared = None
+        if self.prepared and time.time() < self.prepared["until"]:
+            prepared = {k: v for k, v in self.prepared.items() if k != "req"}
+        return {"login_saved": self.login_saved(), "auto_ack": self.auto_ack, "busy": self.busy,
+                "waiting": self.waiting, "results": self.results, "prepared": prepared,
+                "latch": [{"key": k, "kind": kind, **v} for k, kind, v in recent]}
+
+    # ---- one at a time ----
+    def _start(self, kind: str, job, wait: bool = False) -> None:
+        if not self.login_saved():
+            raise ValueError("Save the SDMS Pro login on the server first (infra/fueltrans/sdms-login.sh).")
+        with self._lock:
+            if self.busy and not wait:
+                raise RuntimeError(f"SDMS Pro is busy ({self.busy['what']}); wait for it to finish.")
+            if wait:
+                self.waiting.append(LABELS[kind])
+
+        def go():
+            with self._turn:
+                if wait:
+                    self.waiting.remove(LABELS[kind])
+                self.busy = {"kind": kind, "what": LABELS[kind], "since": _now()}
+                out = self.shots_dir()
+                shutil.rmtree(out, ignore_errors=True)
+                out.mkdir(parents=True, exist_ok=True)
+                os.chmod(out, 0o700)
+                try:
+                    job(out)
+                except Exception as exc:  # noqa: BLE001 - always a result the page can show
+                    traceback.print_exc()
+                    self.results[kind] = {"at": _now(), "ok": False, "error": type(exc).__name__}
+                finally:
+                    self.busy = None
+        threading.Thread(target=go, daemon=True, name=f"sdms-{kind}").start()
+
+    def _task(self, kind: str, out: Path, **kw) -> dict:
+        res = self._run(kind, self.home, out, TIMEOUTS[kind], **kw)
+        res["at"] = _now()
+        return res
+
+    # ---- the page's buttons ----
+    def act(self, action: str, body: dict) -> dict:
+        if action == "auto":
+            return self.set_auto_ack(body.get("on"))
+        if action == "ack":
+            inv = str(body.get("invoice") or "").strip()
+            tt = str(body.get("tt") or "").strip().upper()
+            transport = bool(body.get("transport"))
+            if not inv.isdigit() or not 6 <= len(inv) <= 12:
+                raise ValueError("Invoice: the SAP invoice number (digits).")
+            if transport and not body.get("approved"):
+                raise ValueError("A transport TT's receipt needs your approval for this invoice: tick it.")
+            if not transport:
+                tt = tt or OWN_TTS[0]
+                if sdms._norm(tt) not in {sdms._norm(t) for t in OWN_TTS}:
+                    raise ValueError(f"{tt} isn't our own TT: choose Transport TT and approve it.")
+            self.acknowledge(inv, tt, own=not transport)
+        elif action in ("indents", "status", "train"):
+            self._start(action, lambda out: self._simple(action, out))
+        elif action == "check":
+            transport = bool(body.get("transport"))
+            product, kl, day = check_indent(body.get("product"), body.get("kl") or (None if transport else 22),
+                                            body.get("date"), transport)
+            self._start("check", lambda out: self._checked(out, product, kl, day, transport))
+        elif action == "place":
+            p = self.prepared
+            if not p or time.time() >= p["until"]:
+                raise ValueError("Check the indent again first (a check holds for 10 minutes).")
+            if str(body.get("code") or "") != p["code"]:
+                raise ValueError("That isn't the indent that was checked; check it again.")
+            self.prepared = None
+            self._start("place", lambda out: self._place(out, p))
+        elif action == "forget":
+            self.prepared = None
+        else:
+            raise ValueError("Not a task.")
+        return self.view()
+
+    def _simple(self, kind: str, out: Path) -> None:
+        res = self._task(kind, out)
+        if kind == "train":
+            (out / "report.json").write_text(json.dumps(res, indent=1))
+        self.results[kind] = res
+
+    def _checked(self, out: Path, product, kl, day: date, transport: bool) -> None:
+        res = self._task("check", out, date=day.strftime("%d/%m/%Y"))
+        self.results["check"] = res
+        if res.get("ok"):
+            self.prepared = {"code": secrets.token_hex(3), "req": f"{day:%Y%m%d}-{secrets.token_hex(4)}",
+                             "product": product, "kl": kl, "date": day.strftime("%d/%m/%Y"),
+                             "transport": transport, "same_day": res.get("same_day") or [],
+                             "until": time.time() + PREPARED_S}
+
+    def _place(self, out: Path, p: dict) -> None:
+        self.results["place"] = {**self._task("place", out, req=p["req"], product=p["product"], kl=f"{p['kl']:g}",
+                                             date=p["date"], transport=p["transport"]),
+                                 "asked": {k: p[k] for k in ("product", "kl", "date", "transport")}}
+
+    # ---- acknowledging (the page, and the automatic one) ----
+    def acknowledge(self, invoice: str, vehicle: str, invoice_date: str = "", own: bool = True,
+                    auto: bool = False) -> bool:
+        if auto and (not self.auto_ack or not self.login_saved()):
+            return False
+        done = (self._json("sdms-state.json", {}).get("invoice_ack") or {}).get(invoice) or {}
+        if done.get("status") == "done":
+            if auto:
+                return False
+            raise ValueError(f"Invoice {invoice} was acknowledged already ({done.get('at', '')[:16]}).")
+
+        def job(out):
+            res = self._task("ack", out, invoice=invoice, vehicle=vehicle, own=own, date=invoice_date)
+            res["asked"] = {"invoice": invoice, "tt": vehicle, "own": own, "auto": auto}
+            self.results["ack"] = res
+            if auto:
+                self._tell_auto(invoice, vehicle, res, out)
+        self._start("ack", job, wait=auto)
+        return True
+
+    def _tell_auto(self, invoice, vehicle, res, out: Path) -> None:
+        """(the automatic one: the page may not be open, so Telegram says how it went)"""
+        if res.get("ok") and res.get("already"):
+            text = f"✅ SDMS Pro: {vehicle} invoice {invoice} was acknowledged already."
+        elif res.get("ok") and res.get("done"):
+            text = (f"✅ SDMS Pro: {vehicle} invoice {invoice} acknowledged — Excellent, shortage "
+                    f"{res.get('shortage', '0')} ({res.get('took_s', '?')} s).")
+        else:
+            text = (f"⚠️ SDMS Pro: {vehicle} invoice {invoice} wasn't acknowledged: "
+                    f"{res.get('error') or 'it does not say it took'} ({res.get('took_s', '?')} s). "
+                    "Check it on the SDMS page, or acknowledge it by hand.")
+        pics = sorted(out.glob("error-*.png")) or sorted(out.glob("05-*.png"))
+        try:
+            if pics:
+                self.st.notify_photo(pics[0].read_bytes(), text)
+            else:
+                self.st.notify(text)
+        except Exception:  # noqa: BLE001 - Telegram is a nice-to-have
+            pass

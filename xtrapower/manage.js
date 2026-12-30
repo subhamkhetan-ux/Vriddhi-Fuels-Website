@@ -75,6 +75,7 @@
     // the Tank stock tab is the server's (the Mac has no tank stock service)
     $("tabTs").hidden = !s.server;
     $("tabPm").hidden = !s.server;
+    $("tabSd").hidden = !s.server;
     if (!s.server && tab !== "xp") show("xp");
     $("nAccounts").textContent = s.accounts.length;
     $("nWatching").textContent = s.accounts.filter((a) => a.watch).length;
@@ -347,8 +348,8 @@
   // ---- tabs: XtraPower here; Tank stock and Pumps are the tank stock
   // service's pages (/ts/ and /ts/pumps), framed ----
   let tab = "xp";
-  const framed = { ts: false, pm: false };
-  const FRAME = { ts: ["ts/api/state", "ts/"], pm: ["ts/api/pumps", "ts/pumps"] };
+  const framed = { ts: false, pm: false, sd: false };
+  const FRAME = { ts: ["ts/api/state", "ts/"], pm: ["ts/api/pumps", "ts/pumps"], sd: ["ts/api/sdms", "ts/sdms"] };
   const remember = (t) => { try { localStorage.setItem("vf-tab", t); } catch (e) { /* private mode */ } };
   function measure() {
     document.documentElement.style.setProperty("--top", `${$("top").getBoundingClientRect().height}px`);
@@ -383,9 +384,10 @@
     if (t === "xp" && was !== "xp") vfRise($("app"));
     $("tsPane").hidden = t !== "ts";
     $("pmPane").hidden = t !== "pm";
+    $("sdPane").hidden = t !== "sd";
     document.body.classList.toggle("framed", t !== "xp");
     document.documentElement.classList.toggle("framed", t !== "xp");
-    $("where").textContent = { ts: "Tank stock · IOCL automation PC", pm: "Pumps · IOCL automation PC" }[t]
+    $("where").textContent = { ts: "Tank stock · IOCL automation PC", pm: "Pumps · IOCL automation PC", sd: "SDMS Pro · IOCL" }[t]
       || "XtraPower CCMS monitor";
     $("monitor").hidden = t !== "xp";            // (the XtraPower monitor's; the framed pages show their own)
     if (location.hash !== `#${t}`) history.replaceState(null, "", `#${t}`);
@@ -409,12 +411,13 @@
   });
   $("tsRetry").addEventListener("click", () => loadFramed("ts"));
   $("pmRetry").addEventListener("click", () => loadFramed("pm"));
+  $("sdRetry").addEventListener("click", () => loadFramed("sd"));
   window.addEventListener("resize", measure);
   let first = location.hash.slice(1);
-  if (!["xp", "ts", "pm"].includes(first)) {
+  if (!["xp", "ts", "pm", "sd"].includes(first)) {
     try { first = localStorage.getItem("vf-tab") || "xp"; } catch (e) { first = "xp"; }
   }
-  show(["ts", "pm"].includes(first) ? first : "xp");
+  show(["ts", "pm", "sd"].includes(first) ? first : "xp");
 
   // Keep balances and the monitor status fresh while the page is open.
   setInterval(() => {

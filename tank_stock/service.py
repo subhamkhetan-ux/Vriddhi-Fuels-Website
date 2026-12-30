@@ -52,6 +52,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -62,7 +63,7 @@ from urllib.parse import parse_qs, urlparse
 
 from . import cards as cards_mod
 from . import decant, fueltrans, telegram
-from .sdms import SdmsTasks
+from .sdms_tasks import SdmsTasks
 from .feed import FuelTransFeed
 from .auto import AutoDecant, AutoError
 from .capture import CaptureError, Session, parse_ids
@@ -119,6 +120,8 @@ STATIC_FILES = {
     "/pumps": ("pumps.html", "text/html; charset=utf-8"),         # the Vriddhi Fuels app's Pumps tab
     "/pumps.js": ("pumps.js", "text/javascript; charset=utf-8"),
     "/picture.js": ("picture.js", "text/javascript; charset=utf-8"),   # the decanting picture (decant-js/)
+    "/sdms": ("sdms.html", "text/html; charset=utf-8"),           # the Vriddhi Fuels app's SDMS tab
+    "/sdms.js": ("sdms.js", "text/javascript; charset=utf-8"),
 }
 # The decant app's decanting picture and spoken instructions (its own code,
 # served as it is: the page draws and speaks them on the phone, as the decant
@@ -258,7 +261,7 @@ class Station:
         self._no_cards_told = 0.0        # when Telegram last got "no tank cards" with the screen
         self.seen_at = time.time()       # when the page was last open in front of someone
         self.last = _read_json(home / "last.json", {})
-        self.sdms = SdmsTasks(self)      # IOCL SDMS Pro: our own TT's acknowledgement, the open indents (sdms.py)
+        self.sdms = SdmsTasks(self)      # IOCL SDMS Pro, the SDMS page's tasks (sdms_tasks.py, sdms.py)
         self.auto = AutoDecant(self)
         self.phone = PhoneStock(self)    # a phone's "Check stock now" / "Monitor the stock" (decant home page)
         self.pumps = Pumps(home, self._fueltrans_url, notify=notify)   # the Pumps tab (pumps.py)
@@ -1360,7 +1363,6 @@ class Station:
             "last": self.last,
             "auto": self.auto.view(),
             "auto_last": self.auto.last,
-            "sdms": self.sdms.view(),
             "sessions": self.sessions(),
         }
 
@@ -1436,7 +1438,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in STATIC_FILES:
             name, ctype = STATIC_FILES[url.path]
             body = (STATIC / name).read_bytes()
-            if name in ("index.html", "pumps.html"):
+            if name in ("index.html", "pumps.html", "sdms.html"):
                 body = body.replace(b"__CSRF__", self.server.csrf.encode())  # type: ignore[attr-defined]
             return self._send(200, body, ctype)
         if url.path.startswith("/decant-js/") and url.path[len("/decant-js/"):] in PICTURE_FILES:
@@ -1445,6 +1447,10 @@ class Handler(BaseHTTPRequestHandler):
             if parse_qs(url.query).get("seen") == ["1"]:          # the page is in front of someone
                 self.station.seen_at = time.time()
             return self._json(200, self.station.view())
+        if url.path == "/api/sdms":
+            return self._json(200, self.station.sdms.view())
+        if url.path == "/api/sdms/pictures.zip" or url.path.startswith("/api/sdms/shot/"):
+            return self._sdms_file(url.path)
         if url.path == "/api/pumps":
             if parse_qs(url.query).get("seen") == ["1"]:          # the Pumps page is in front of someone
                 self.station.pumps.seen()
@@ -1519,8 +1525,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"results": self.station.upload_last(body.get("tanks") or [])})
             if path == "/api/settings":
                 return self._json(200, {"settings": self.station.save_settings(body)})
-            if path == "/api/sdms/indents":
-                return self._json(202, {"sdms": self.station.sdms.check_indents()})
+            if path.startswith("/api/sdms/"):
+                return self._json(202, {"sdms": self.station.sdms.act(path[len("/api/sdms/"):], body)})
             if path == "/api/auto/check":
                 return self._json(200, self.station.auto.check(str(body.get("invoice_no") or ""), body.get("plan") or {}))
             if path == "/api/auto/takeover":
@@ -1539,6 +1545,20 @@ class Handler(BaseHTTPRequestHandler):
             msg = "the server's disk is full" if isinstance(exc, OSError) and exc.errno == 28 else type(exc).__name__
             return self._json(500, {"error": f"That didn't work on the server ({msg})."})
         self._json(404, {"error": "Not found."})
+
+    def _sdms_file(self, path: str):
+        folder = self.station.sdms.shots_dir()
+        if path == "/api/sdms/pictures.zip":
+            from .sdms import zip_shots
+            report = None
+            if (folder / "report.json").exists():
+                report = json.loads((folder / "report.json").read_text())
+            return self._send(200, zip_shots(folder, report), "application/zip")
+        name = path[len("/api/sdms/shot/"):]
+        f = folder / f"{name}.png"
+        if not re.fullmatch(r"[0-9a-z-]{1,60}", name) or not f.exists():
+            return self._json(404, {"error": "No such picture."})
+        return self._send(200, f.read_bytes(), "image/png")
 
     def _capture(self, tanks, upload, decantation):
         try:
