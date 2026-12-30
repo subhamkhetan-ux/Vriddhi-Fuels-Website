@@ -253,6 +253,9 @@ The tasks:
     checks the status again. Once per invoice; at most 10 at once; only
     invoices on the list. The page shows each one's result; Telegram gets
     one text for the lot.
+  - **Mark as acknowledged by hand:** for ones already acknowledged in
+    SDMS Pro itself. Tick them and press it: they are kept as done and
+    leave the list; nothing is pressed in SDMS Pro.
   - Our TT OD23U8210 can also be acknowledged by itself when its
     decantation's ACK message goes (the switch under the list).
   - Telegram: a successful acknowledgement is a text message only; one

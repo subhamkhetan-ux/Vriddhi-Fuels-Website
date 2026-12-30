@@ -522,7 +522,18 @@
         act("ack_bulk", { invoices: sel.map((x) => x.invoice), approved: Boolean(ok && ok.checked) });
         ticked.clear();
       });
-      bar.appendChild(go);
+      const hand = el("button", "alt", sel.length === 1 ? "Mark as acknowledged by hand" : `Mark ${sel.length} as acknowledged by hand`);
+      hand.type = "button";
+      hand.disabled = !can;
+      hand.addEventListener("click", () => {
+        if (!confirm(`Acknowledged by hand in SDMS Pro already? They leave the list; nothing is pressed.\n\n`
+          + sel.map((x) => `${x.tt} · invoice ${x.invoice}`).join("\n"))) return;
+        act("ack_mark", { invoices: sel.map((x) => x.invoice) });
+        ticked.clear();
+      });
+      const btns = el("div", "row");
+      btns.append(go, hand);
+      bar.appendChild(btns);
       box.appendChild(bar);
     }
   }
