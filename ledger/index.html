@@ -281,6 +281,14 @@ tbody tr:hover td { background: rgba(255,255,255,.025); }
 .kpi.hero { background: var(--grad-cta); border-color: transparent; box-shadow: 0 14px 30px -16px rgba(244,81,30,.85); }
 .kpi.hero .lbl, .kpi.hero .sub { color: rgba(255,255,255,.82); }
 .kpi.warn::before { content: none; }
+/* the Register: since IOCL's inspection (a gain in the books is red) */
+.kpi.gain { border-color: rgba(255,107,94,.55); background: linear-gradient(150deg, rgba(255,107,94,.16), var(--glass-2)); }
+.insp-add { margin-top: 12px; align-items: center; }
+.insp-add input[type=date] { margin-left: 6px; }
+.insp-list { margin-top: 10px; }
+.insp-list .chip { display: inline-flex; align-items: center; gap: 6px; }
+.chip-x { border: 0; background: none; color: inherit; opacity: .65; font-size: 16px; line-height: 1; padding: 2px 4px; cursor: pointer; border-radius: 6px; }
+.chip-x:hover, .chip-x:focus-visible { opacity: 1; }
 @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 .prods { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .prod { background: var(--glass-2); border: 1px solid var(--glass-line-soft); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; }

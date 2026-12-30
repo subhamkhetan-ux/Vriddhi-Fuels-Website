@@ -6,10 +6,10 @@ import test from 'node:test';
 
 import {
   actualShortage, dipOf, GAIN_LIMIT, latestDays, monthPdfsDue, litresOf, latestMorning, monthFromTitle, mornings, morningOf, productMonth, pumpSales, readDipChart, readDsr, readStock, registerKind,
-  registerAlerts, shortageAlert, testingAdjust,
+  registerAlerts, shortageAlert, sinceInspection, testingAdjust,
 } from '../../ledger/js/register.js';
 import { demoRegister } from '../../ledger/js/register-demo.js';
-import { adjustHtml, alertText, dsrTableHtml, gainLoss, stockTableHtml } from '../../ledger/js/register-view.js';
+import { adjustHtml, alertText, dsrTableHtml, gainLoss, inspectionHtml, stockTableHtml } from '../../ledger/js/register-view.js';
 import { memoryStore } from '../../ledger/js/store.js';
 import { isoToSerial } from '../../ledger/js/util.js';
 
@@ -342,4 +342,32 @@ test('register: the month\'s end — the next month\'s first readings close the 
   // the month's PDFs are asked for only once it's complete
   assert.equal(monthPdfsDue(['2026-11'], '2026-12-01', {}, () => false), null);
   assert.deepEqual(monthPdfsDue(['2026-11'], '2026-12-01', {}, () => true), { month: '2026-11', missing: ['dsr', 'stock'] });
+});
+
+test('register: since IOCL\'s inspection — the books\' variation of shortage and the testing, counted again from each new one', async () => {
+  const d = readDsr(edsr());
+  // books close 4500, 8000, 7500; tanks 4400, 7950, 7600: shortage 100, 50, −100
+  const stock = { month: '2026-11', products: { MS: { openShortage: 0, actual: [4400, 7950, 7600, ...Array(27).fill(null)] } } };
+  const all = { 'dsr:2026-11': { data: d }, 'stock:2026-11': { data: stock } };
+  assert.equal(sinceInspection(all, []), null);
+  assert.equal(sinceInspection(all, ['2026-12-05'], '2026-11-30'), null);              // (not yet then)
+  const ms = (res) => res.products.find((p) => p.key === 'MS');
+  const one = sinceInspection(all, ['2026-11-01'], '2026-11-30');
+  assert.equal(one.since, '2026-11-01');
+  // variations +100, −50, −150 = −100: a gain; testing 10 + 10 + 10 (the day itself in), actual 20 L a day
+  assert.deepEqual(ms(one), { key: 'MS', variation: -100, to: '2026-11-03', days: 3, gaps: 0, test: 30, actualTest: 60 });
+  // a new inspection on the 2nd: counted again from it, that day's own variation and testing in
+  const two = sinceInspection(all, ['2026-11-01', '2026-11-02'], '2026-11-30');
+  assert.deepEqual(ms(two), { key: 'MS', variation: -200, to: '2026-11-03', days: 2, gaps: 0, test: 20, actualTest: 40 });
+  assert.equal(ms(sinceInspection(all, ['2026-11-03'], '2026-11-02') || { products: [{ key: 'MS' }] }).variation, undefined);
+  const html = inspectionHtml(one, ['2026-11-01'], '2026-11-30');
+  assert.match(html, /−100\.00/);
+  assert.match(html, /a gain in the books/);
+  assert.match(html, /Testing 30\.00 L \(DSR\) · actual 60\.00 L/);
+  assert.match(inspectionHtml(null, [], '2026-11-30'), /Type the day IOCL last inspected/);
+  // kept with what's typed on the Register
+  const store = memoryStore();
+  await store.registerSave('inspections', { dates: ['2026-11-01'] });
+  assert.deepEqual((await store.register()).inspections.data, { dates: ['2026-11-01'] });
+  await assert.rejects(store.registerSave('inspection', {}), /Unknown register entry/);
 });

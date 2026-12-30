@@ -951,7 +951,7 @@ export function memoryStore(seed = {}, { email = 'demo@example.com' } = {}) {
     },
 
     async registerSave(key, data) {
-      if (!/^(dips|adjust):\d{4}-(0[1-9]|1[0-2])$/.test(String(key || ''))) fail(`Unknown register entry ${key}.`);
+      if (!/^((dips|adjust):\d{4}-(0[1-9]|1[0-2])|inspections)$/.test(String(key || ''))) fail(`Unknown register entry ${key}.`);
       if (!data || typeof data !== 'object' || Array.isArray(data)) fail('Nothing to save.');
       db.register[key] = { data: clone(data), file_name: '', updated_at: now(), updated_by: email };
       return { key };
