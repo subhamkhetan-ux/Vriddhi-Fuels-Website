@@ -76,6 +76,12 @@ def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
 
+def sap_code(user: str) -> str:
+    """The SAP code in an SDMS Pro username: "0000338821_01" -> "338821"."""
+    m = re.match(r"0*(\d+)", user.strip())
+    return m.group(1) if m else user.strip()
+
+
 def answer_sum(text: str) -> str:
     """SDMS Pro's security question ("34 + 50 = ?") answered."""
     m = SUM.search(text or "")
@@ -260,8 +266,8 @@ class Run:
                      "input[id*=captcha i], input[name*=answer i], input[formcontrolname*=captcha i]"
                      ).first.fill(answer_sum(body))
         button.click()                                      # once
-        try:
-            page.get_by_text(user, exact=False).first.wait_for(state="visible", timeout=DASHBOARD_MS)
+        try:                                                # (it shows the SAP code: 338821)
+            page.get_by_text(sap_code(user), exact=False).first.wait_for(state="visible", timeout=DASHBOARD_MS)
             page.get_by_text("TT Acknowledgement", exact=False).first.wait_for(state="visible", timeout=15000)
         except Exception:  # noqa: BLE001
             said = " · ".join(self.dialogs + self.shown())

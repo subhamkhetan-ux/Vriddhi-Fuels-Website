@@ -65,7 +65,7 @@ const popup = (text, buttons = '<button class=swal2-confirm>OK</button>') => {
 };
 document.addEventListener('click', (e) => { if (e.target.matches('.swal2-popup .swal2-confirm.ok')) e.target.closest('.swal2-popup').remove(); });
 function header() {
-  return `<header><span class="bi bi-list"></span> <b>${S.user}</b> VRIDDHI FUELS <button class="lo" title="Logout"><i class="bi bi-box-arrow-in-right"></i></button></header>`;
+  return `<header><span class="bi bi-list"></span> <b>${S.shown}</b> VRIDDHI FUELS <button class="lo" title="Logout"><i class="bi bi-box-arrow-in-right"></i></button></header>`;
 }
 function wire() {
   const lo = app.querySelector('.lo');
@@ -202,7 +202,7 @@ def portal(monkeypatch):
     from playwright.sync_api import sync_playwright
     monkeypatch.setattr(sdms, "CHECK_MIN_S", 0.3)
     monkeypatch.setattr(sdms, "CHECK_MAX_S", 3)
-    state = {"user": "338821", "checkMs": 600, "logouts": [], "acked": [], "short": {},
+    state = {"user": "0000338821_01", "shown": "338821", "checkMs": 600, "logouts": [], "acked": [], "short": {},
              "indents": [["0917766075", "29/12/2026", "HSD-BSVI [PDRP]", f"{TOMORROW:%d/%m/%Y}", "ORDER NOT EXECUTED", "Reason not available"]],
              "recent": [["0917766075", "HSD-BSVI", "22", f"{TOMORROW:%d/%m/%Y}", "ORDER NOT EXECUTED"]],
              "invoices": [{"inv": "7014748089", "date": "27-12-2026", "vehicle": "OD15D2xxxx"},
@@ -234,7 +234,7 @@ def portal(monkeypatch):
 
 def _in(portal, tmp_path):
     run = sdms.Run(portal.page, tmp_path)
-    run.login("338821", "pw")
+    run.login("0000338821_01", "pw")
     return run
 
 
@@ -245,10 +245,14 @@ def test_login_waits_for_the_check_works_out_the_sum_and_logs_out(portal, tmp_pa
     assert {"01-login-loaded", "02-math-question", "03-dashboard", "11-logout"} <= set(run.shots)
 
 
+def test_the_dashboard_shows_the_sap_code_of_the_username():
+    assert [sdms.sap_code(u) for u in ("0000338821_01", "338821", " 0000338821 ")] == ["338821"] * 3
+
+
 def test_a_wrong_login_says_so(portal, tmp_path):
     run = sdms.Run(portal.page, tmp_path)
     with pytest.raises(sdms.SdmsError, match="Invalid Username or Password") as e:
-        run.login("338821", "nope")
+        run.login("0000338821_01", "nope")
     assert not isinstance(e.value, sdms.Retry)                                   # (never retried: no lockout)
 
 
@@ -359,7 +363,7 @@ def test_the_training_run_reads_every_page_and_presses_nothing(portal, tmp_path)
 
 # ---- the page's side: one at a time, checks before writes ---------------------------------------
 def _tasks(tmp_path, runs, told=None):
-    (tmp_path / "sdms-login.json").write_text(json.dumps({"user": "338821", "password": "pw"}))
+    (tmp_path / "sdms-login.json").write_text(json.dumps({"user": "0000338821_01", "password": "pw"}))
     told = [] if told is None else told
     st = SimpleNamespace(home=tmp_path, notify=told.append, notify_photo=lambda png, t: told.append(t))
 
@@ -433,7 +437,7 @@ def test_the_automatic_ack_is_off_unless_switched_on(tmp_path):
 
 def test_without_a_saved_login_nothing_runs(tmp_path):
     t = sdms_tasks.SdmsTasks(SimpleNamespace(home=tmp_path), run=lambda *a, **k: pytest.fail("ran"))
-    with pytest.raises(ValueError, match="sdms-login.sh"):
+    with pytest.raises(ValueError, match="Save the SDMS Pro login first"):
         t.act("indents", {})
     assert not t.acknowledge("1", "OD23U8210", auto=True)
 
@@ -473,3 +477,44 @@ def test_auto_indent_places_our_tts_next_indent_once_per_new_invoice(tmp_path):
     t.act("auto_indent", {"on": False})
     rows.append({"invoice_no": "7014900004", "tt_no": "OD23U8210", "created_at": later})
     assert t.check_invoices() == [] and len(runs) == 1
+
+
+def test_the_monthly_password_is_saved_from_the_page_and_checked(tmp_path):
+    """The page saves the new password (owner-only, never shown back) and logs in once to check it."""
+    import os
+    import stat
+    runs = []
+    t = _tasks(tmp_path, runs)
+    for bad in ({"user": "338821x", "password": "pw"}, {"user": "0000338821_01", "password": ""},
+                {"user": "0000338821_01", "password": "a\nb"}):
+        with pytest.raises(ValueError):
+            t.act("login", bad)
+    view = t.act("login", {"user": "0000338821_01", "password": "New@Dec26"})
+    _idle(t)
+    saved = json.loads((tmp_path / "sdms-login.json").read_text())
+    assert saved["user"] == "0000338821_01" and saved["password"] == "New@Dec26" and saved["saved_at"]
+    assert stat.S_IMODE(os.stat(tmp_path / "sdms-login.json").st_mode) == 0o600
+    assert runs[-1][0] == "indents" and t.results["login"]["ok"]                 # (logged in once to check it)
+    assert "New@Dec26" not in json.dumps(view) + json.dumps(t.view())            # never shown back
+    assert t.view()["login"]["days"] == 0 and not t.view()["login"]["due"]
+
+
+def test_a_refused_password_stops_every_task_until_a_new_one_is_saved(tmp_path):
+    """SDMS Pro refusing the saved password (it expires monthly): nothing runs, by hand or by
+    itself, so the account isn't locked by retries; a new password that works clears it."""
+    runs, told = [], []
+    t = _tasks(tmp_path, runs, told)
+    t._run = lambda task, home, out, timeout, **kw: (runs.append((task, kw)), {
+        "ok": False, "error": "SDMS Pro didn't log in (Invalid Username or Password)"})[1]
+    t.act("indents", {})
+    _idle(t)
+    assert t.view()["login"]["refused_at"]
+    with pytest.raises(ValueError, match="refused the saved password"):
+        t.act("status", {})
+    t.act("auto", {"on": True})
+    assert not t.acknowledge("7014814715", "OD23U8210", auto=True)
+    t._run = lambda task, home, out, timeout, **kw: (runs.append((task, kw)), {"ok": True, "open": {}})[1]
+    t.act("login", {"user": "0000338821_01", "password": "New@Jan27"})
+    _idle(t)
+    assert not t.view()["login"].get("refused_at") and t.results["login"]["ok"]
+    t.act("status", {})                                                          # runs again

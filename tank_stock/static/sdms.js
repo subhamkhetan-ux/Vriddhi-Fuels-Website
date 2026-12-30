@@ -91,14 +91,32 @@
   function render() {
     const s = state;
     const busy = s.busy;
-    $("dot").className = `dot ${busy ? "live" : s.login_saved ? "ok" : "bad"}`;
-    $("stateText").textContent = !s.login_saved ? "The SDMS Pro login isn't saved on the server"
+    const lg = s.login || {};
+    const usable = s.login_saved && !lg.refused_at;
+    $("dot").className = `dot ${busy ? "live" : usable ? "ok" : "bad"}`;
+    $("stateText").textContent = !s.login_saved ? "The SDMS Pro login isn't saved yet"
+      : lg.refused_at && !busy ? "SDMS Pro refused the saved password"
       : busy ? `Running: ${busy.what}… ${since(busy.since)}` : "Ready";
-    $("stateSub").textContent = !s.login_saved ? "Run infra/fueltrans/sdms-login.sh on the server once."
+    $("stateSub").textContent = !usable && !busy ? "Save it under SDMS Pro login, below."
       : s.waiting.length ? `Waiting its turn: ${s.waiting.join(", ")}` : busy ? "One task at a time; it logs out at the end." : "";
     for (const id of ["ackGo", "indentsGo", "statusGo", "checkGo", "placeGo", "trainGo"]) {
-      $(id).disabled = !s.login_saved || Boolean(busy);
+      $(id).disabled = !usable || Boolean(busy);
     }
+    // the login: its age, and a refused or month-old password opens the box
+    $("loginSum").textContent = !s.login_saved ? "not saved" : lg.refused_at ? "⚠️ refused"
+      : lg.due ? `⚠️ ${lg.days} days old` : lg.days !== undefined ? `saved ${lg.days === 0 ? "today" : `${lg.days} day${lg.days === 1 ? "" : "s"} ago`}` : "saved";
+    $("loginNote").textContent = !s.login_saved ? "Nothing can run until the login is saved."
+      : lg.refused_at ? `SDMS Pro refused this password on ${when(lg.refused_at)}. Nothing runs (automatic ones neither) until the new one is saved, so the account isn't locked.`
+      : lg.due ? "SDMS Pro asks for a new password every month: change it there, then save it here." : `Saved for ${lg.user}.`;
+    if (!usable || lg.due) $("loginPanel").open = true;
+    if (!$("lgUser").value && document.activeElement !== $("lgUser")) $("lgUser").value = lg.user || "";
+    $("lgSave").disabled = Boolean(busy);
+    draw("loginResult", (s.results || {}).login, (box, res) => {
+      if (!res.ok) return errorBox(box, res, "That login didn't work");
+      box.className = "result ok";
+      box.appendChild(el("div", "", "✅ SDMS Pro took the saved login."));
+      box.appendChild(meta(res));
+    });
     $("autoAck").checked = s.auto_ack;
     $("autoAck").disabled = !s.login_saved;
     $("autoIndent").checked = s.auto_indent;
@@ -263,6 +281,14 @@
     act("ack", { invoice: inv, tt, transport: ackKind === "transport", approved: $("ackApprove").checked });
   });
   $("autoAck").addEventListener("change", (e) => act("auto", { on: e.target.checked }));
+  $("lgSave").addEventListener("click", async () => {
+    const user = $("lgUser").value.trim();
+    const password = $("lgPass").value;
+    if (!/^\d{6,10}(_\d{1,3})?$/.test(user)) return alert("The username: digits, e.g. 0000338821_01.");
+    if (!password) return alert("Type the new password.");
+    await act("login", { user, password });
+    $("lgPass").value = "";                                  // (never kept on the page)
+  });
   $("autoIndent").addEventListener("change", (e) => {
     if (e.target.checked && !confirm("Place an indent (HS 22 KL, same day) in SDMS Pro by itself each time a new OD23U8210 invoice comes in?")) {
       e.target.checked = false;

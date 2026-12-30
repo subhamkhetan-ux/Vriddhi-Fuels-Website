@@ -22,13 +22,15 @@ die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 [ -t 0 ] || die "Run it in a terminal (ssh -t …): it asks for the password."
 sudo test -f "$APP/tank_stock/sdms_tasks.py" || die "The tank stock code here has no SDMS Pro part yet: run infra/fueltrans/tank-stock-setup.sh first."
 
-read -rp "RO SAP code (SDMS Pro's username, 6 digits): " sd_user
-[[ "$sd_user" =~ ^[0-9]{6}$ ]] || die "That isn't a 6-digit SAP code; nothing saved."
+read -rp "SDMS Pro's username (e.g. 0000338821_01): " sd_user
+[[ "$sd_user" =~ ^[0-9]{6,10}(_[0-9]{1,3})?$ ]] || die "That isn't an SDMS Pro username (digits, e.g. 0000338821_01); nothing saved."
 read -rsp "SDMS Pro password (hidden): " sd_pass; echo
 [ -n "$sd_pass" ] || die "No password given; nothing saved."
 SD_USER="$sd_user" SD_PASS="$sd_pass" python3 -c '
 import json, os
-print(json.dumps({"user": os.environ["SD_USER"], "password": os.environ["SD_PASS"]}))' \
+from datetime import datetime, timezone
+print(json.dumps({"user": os.environ["SD_USER"], "password": os.environ["SD_PASS"],
+                  "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}))' \
   | sudo install -m 600 -o runner -g runner /dev/stdin "$FILE"
 unset sd_pass
 echo "Saved (owner-only)."

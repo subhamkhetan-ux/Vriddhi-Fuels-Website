@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -26,7 +27,10 @@ from pathlib import Path
 
 from . import sdms
 
-TIMEOUTS = {"ack": 300, "indents": 240, "check": 240, "status": 420, "place": 300, "train": 480}
+TIMEOUTS = {"ack": 300, "indents": 240, "check": 240, "status": 420, "place": 300, "train": 480, "login": 240}
+USERNAME = re.compile(r"[0-9]{6,10}(_[0-9]{1,3})?")       # SDMS Pro's username: 0000338821_01
+PASSWORD_DAYS = 30                                       # SDMS Pro asks for a new password every month
+REFUSED = "didn't log in"                                # (sdms.py's words for a refused login)
 PREPARED_S = 600
 OWN_TTS = ("OD23U8210",)
 AUTO_INDENT = {"product": "HS", "kl": 22.0, "transport": False}    # our own TT's next indent, that day
@@ -34,7 +38,7 @@ AUTO_INDENT_LOOK_S = 60                # how often the decant app's new invoices
 AUTO_INDENT_BACK_S = 12 * 3600         # an invoice older than this places nothing (the server was off)
 LABELS = {"ack": "acknowledging a receipt", "indents": "reading the open indents",
           "status": "reading the indents' status", "check": "checking the indents open that day",
-          "place": "placing an indent", "train": "the training run"}
+          "place": "placing an indent", "train": "the training run", "login": "checking the new login"}
 
 
 def _now() -> str:
@@ -113,6 +117,57 @@ class SdmsTasks:
         d = self._json("sdms-login.json", {})
         return bool(d.get("user") and d.get("password"))
 
+    def login_info(self) -> dict:
+        """The saved login for the page: never its password."""
+        d = self._json("sdms-login.json", {})
+        if not d.get("user"):
+            return {}
+        info = {"user": d["user"], "saved_at": d.get("saved_at"), "refused_at": d.get("refused_at")}
+        try:
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(d["saved_at"])
+            info["days"] = age.days
+            info["due"] = age.days >= PASSWORD_DAYS - 3
+        except (KeyError, TypeError, ValueError):
+            pass
+        return info
+
+    def save_login(self, user, password) -> dict:
+        """The page's "Save login" (SDMS Pro's monthly new password), then one check that it logs in."""
+        user, password = str(user or "").strip(), str(password or "")
+        if not USERNAME.fullmatch(user):
+            raise ValueError("The username: digits, e.g. 0000338821_01.")
+        if not 1 <= len(password) <= 128 or "\n" in password or "\r" in password:
+            raise ValueError("Type the password (one line, up to 128 characters).")
+        if self.busy:
+            raise RuntimeError(f"SDMS Pro is busy ({self.busy['what']}); save the login when it finishes.")
+        self._write_login({"user": user, "password": password,
+                           "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+        self.results.pop("login", None)
+        self._start("login", lambda out: self.results.__setitem__("login", self._task("login", out)))
+        return self.view()
+
+    def _write_login(self, d: dict) -> None:
+        f = self.home / "sdms-login.json"
+        tmp = f.with_name(f".{f.name}.{os.getpid()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(d, fh)
+        os.replace(tmp, f)
+
+    def _refused(self, res: dict) -> None:
+        """A refused login stops every task until a new password is saved (no account lockout);
+        a login that works clears it."""
+        d = self._json("sdms-login.json", {})
+        if not d.get("user"):
+            return
+        if not res.get("ok") and REFUSED in str(res.get("error") or ""):
+            d["refused_at"] = _now()
+        elif res.get("ok") and d.get("refused_at"):
+            d.pop("refused_at")
+        else:
+            return
+        self._write_login(d)
+
     @property
     def auto_ack(self) -> bool:
         return bool(self._json("sdms-settings.json", {}).get("auto_ack"))
@@ -139,7 +194,8 @@ class SdmsTasks:
         prepared = None
         if self.prepared and time.time() < self.prepared["until"]:
             prepared = {k: v for k, v in self.prepared.items() if k != "req"}
-        return {"login_saved": self.login_saved(), "auto_ack": self.auto_ack, "auto_indent": self.auto_indent,
+        return {"login_saved": self.login_saved(), "login": self.login_info(),
+                "auto_ack": self.auto_ack, "auto_indent": self.auto_indent,
                 "busy": self.busy,
                 "waiting": self.waiting, "results": self.results, "prepared": prepared,
                 "latch": [{"key": k, "kind": kind, **v} for k, kind, v in recent]}
@@ -147,7 +203,11 @@ class SdmsTasks:
     # ---- one at a time ----
     def _start(self, kind: str, job, wait: bool = False) -> None:
         if not self.login_saved():
-            raise ValueError("Save the SDMS Pro login on the server first (infra/fueltrans/sdms-login.sh).")
+            raise ValueError("Save the SDMS Pro login first (SDMS Pro login, at the top of the page).")
+        refused = self.login_info().get("refused_at")
+        if refused and kind != "login":
+            raise ValueError(f"SDMS Pro refused the saved password ({refused[:16].replace('T', ' ')}): "
+                             "save the new one first (SDMS Pro login, at the top of the page).")
         with self._lock:
             if self.busy and not wait:
                 raise RuntimeError(f"SDMS Pro is busy ({self.busy['what']}); wait for it to finish.")
@@ -173,12 +233,15 @@ class SdmsTasks:
         threading.Thread(target=go, daemon=True, name=f"sdms-{kind}").start()
 
     def _task(self, kind: str, out: Path, **kw) -> dict:
-        res = self._run(kind, self.home, out, TIMEOUTS[kind], **kw)
+        res = self._run("indents" if kind == "login" else kind, self.home, out, TIMEOUTS[kind], **kw)
         res["at"] = _now()
+        self._refused(res)
         return res
 
     # ---- the page's buttons ----
     def act(self, action: str, body: dict) -> dict:
+        if action == "login":
+            return self.save_login(body.get("user"), body.get("password"))
         if action == "auto":
             return self.set_switch("auto_ack", body.get("on"))
         if action == "auto_indent":
@@ -248,7 +311,7 @@ class SdmsTasks:
     def check_invoices(self) -> list[str]:
         """Our own TT's invoices new since the switch went on: an indent each (started)."""
         s = self._json("sdms-settings.json", {})
-        if not s.get("auto_indent") or not self.login_saved():
+        if not s.get("auto_indent") or not self.login_saved() or self.login_info().get("refused_at"):
             return []
         since = datetime.now(timezone.utc) - timedelta(seconds=AUTO_INDENT_BACK_S)
         try:
@@ -299,7 +362,7 @@ class SdmsTasks:
     # ---- acknowledging (the page, and the automatic one) ----
     def acknowledge(self, invoice: str, vehicle: str, invoice_date: str = "", own: bool = True,
                     auto: bool = False) -> bool:
-        if auto and (not self.auto_ack or not self.login_saved()):
+        if auto and (not self.auto_ack or not self.login_saved() or self.login_info().get("refused_at")):
             return False
         done = (self._json("sdms-state.json", {}).get("invoice_ack") or {}).get(invoice) or {}
         if done.get("status") == "done":
