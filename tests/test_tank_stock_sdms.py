@@ -7,6 +7,7 @@ everything on the screen is as expected. A real Chromium; skipped without."""
 
 import json
 import os
+import sys
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -520,3 +521,70 @@ def test_a_refused_password_stops_every_task_until_a_new_one_is_saved(tmp_path):
     _idle(t)
     assert not t.view()["login"].get("refused_at") and t.results["login"]["ok"]
     t.act("status", {})                                                          # runs again
+
+
+# ---- kept logged in between tasks (sdms.py serve, sdms_tasks.Keeper) ----------------------------
+def test_a_kept_session_needs_no_second_login_and_logs_in_again_once_gone(portal, tmp_path):
+    sess = sdms.Session(lambda: (portal.page, lambda: None), "0000338821_01", "pw")
+    first = sdms.open_indents(sess.open(tmp_path))
+    assert not sess.run.kept and len(portal.sent("login")) == 1
+    second = sdms.open_indents(sess.open(tmp_path))                         # (it was on recent indents)
+    assert sess.run.kept and len(portal.sent("login")) == 1 and not portal.sent("logout")
+    assert second["open"]["rows"] == first["open"]["rows"]
+    portal.page.evaluate("localStorage.removeItem('auth')")                 # SDMS Pro ended it meanwhile
+    sess.open(tmp_path)
+    assert not sess.run.kept and len(portal.sent("login")) == 2
+    assert sess.close() and portal.sent("logout")
+
+
+def test_serve_answers_each_task_and_logs_out_at_the_end(portal, tmp_path, monkeypatch):
+    import io
+    (tmp_path / "sdms-login.json").write_text(json.dumps({"user": "0000338821_01", "password": "pw"}))
+    monkeypatch.setenv("SDMS_HOME", str(tmp_path))
+    r, w = os.pipe()
+    os.write(w, b'{"argv": ["indents"]}\n{"argv": ["indents"]}\n{"logout": true}\n')
+    os.close(w)
+    out = io.StringIO()
+    with os.fdopen(r) as stdin:
+        sdms.serve(stdin, out, keep_s=30, open_page=lambda: (portal.page, lambda: None))
+    a, b, end = [json.loads(x) for x in out.getvalue().splitlines()]
+    assert a["ok"] and a["kept"] and not a["was_logged_in"] and not a["logged_out"]
+    assert b["ok"] and b["was_logged_in"] and len(portal.sent("login")) == 1
+    assert end == {"ok": True, "logged_out": True, "ended": True} and portal.sent("logout")
+
+
+FAKE_SERVE = r"""
+import json, sys
+n = 0
+for line in sys.stdin:
+    req = json.loads(line)
+    if req.get("logout"):
+        print(json.dumps({"ok": True, "logged_out": True, "ended": True}), flush=True)
+        break
+    n += 1
+    print(json.dumps({"ok": True, "kept": True, "n": n, "argv": req["argv"]}), flush=True)
+"""
+
+
+def test_the_keeper_runs_tasks_in_one_browser_and_logs_it_out(tmp_path):
+    fake = tmp_path / "fake_serve.py"
+    fake.write_text(FAKE_SERVE)
+    k = sdms_tasks.Keeper(keep_s=60, cmd=[sys.executable, "-I", str(fake)])
+    a = k("indents", tmp_path, tmp_path / "out", 30)
+    b = k("ack", tmp_path, None, 30, invoice="7014814715", own=True)
+    assert (a["n"], b["n"]) == (1, 2)                                        # the same process
+    assert b["argv"] == ["ack", "--invoice", "7014814715", "--own"] and a["argv"][-2] == "--out"
+    assert k.until > time.time() + 50
+    proc = k.proc
+    assert k.end() and k.until == 0 and proc.poll() is not None
+    assert k("indents", tmp_path, None, 30)["n"] == 1                        # a fresh one after
+    k.end()
+
+
+def test_the_recent_indents_leave_the_page_after_5_minutes(tmp_path):
+    from datetime import datetime
+    t = _tasks(tmp_path, [])
+    old = datetime.fromtimestamp(time.time() - sdms_tasks.RECENT_S - 1).astimezone().isoformat()
+    t.results["indents"] = {"ok": True, "at": old, "open": {"rows": [["1"]]}, "recent": {"columns": ["SO"], "rows": [["1"]]}}
+    view = t.view()["results"]["indents"]
+    assert view["recent"] == {"columns": [], "rows": [], "cleared": True} and view["open"]["rows"]

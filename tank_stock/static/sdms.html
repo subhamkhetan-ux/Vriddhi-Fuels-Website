@@ -136,6 +136,21 @@
   .tablewrap td { padding: 9px 8px; border-bottom: 1px solid var(--glass-line-soft); vertical-align: top; }
   h3 { font: 800 13px/1.3 var(--display); margin: 14px 0 0; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
   .tt { font: 800 14px/1.2 var(--display); color: var(--accent); }
+  .sess { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px;
+          padding-top: 10px; border-top: 1px solid var(--glass-line-soft); }
+  .sess .up { white-space: nowrap; flex: none; }
+  /* the indents: an open and a recent card, each with its Share; the recent one filtered by status */
+  .card { margin-top: 10px; padding: 12px; border-radius: 14px; border: 1px solid var(--glass-line-soft); background: rgba(255,255,255,.03); }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .card-head b { font: 800 14px/1.3 var(--display); }
+  .card-head .note { margin-left: 6px; }
+  .filters { margin-top: 10px; gap: 6px; }
+  .filters .chip { padding: 7px 11px; font-size: 12.5px; }
+  .filters .chip span { color: var(--faint); margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .filters .chip[aria-pressed="true"] span { color: rgba(255,255,255,.8); }
+  td.st { font-weight: 700; white-space: nowrap; }
+  td.st.ne { color: var(--mid); } td.st.sc { color: #6aa8ff; } td.st.dn { color: var(--ok); }
+  .share-row { display: flex; justify-content: flex-end; margin-top: 10px; }
   ul.hist { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
   ul.hist li { padding: 8px 0; border-bottom: 1px solid var(--glass-line-soft); display: flex; gap: 8px; justify-content: space-between; }
   .pill { font: 800 11px/1 var(--display); padding: 4px 7px; border-radius: 6px; text-transform: uppercase; letter-spacing: .04em; }
@@ -166,6 +181,8 @@
   <section>
     <div class="bar-state"><span class="dot" id="dot"></span>
       <div style="min-width:0"><b id="stateText">Loading…</b><span class="note" id="stateSub"></span></div></div>
+    <div class="sess" id="sessRow" hidden><span class="note" id="sessText"></span>
+      <button class="up" id="sessEnd" type="button">Log out now</button></div>
   </section>
 
   <details class="panel" id="loginPanel">
@@ -241,12 +258,13 @@
       <h3>Acknowledgements and indents sent</h3>
       <ul class="hist" id="hist"></ul>
       <h3>Training run</h3>
-      <p class="note">Read only: logs in, opens every page the tasks use (TT Acknowledgement, Open Indents, recent indents, View/Cancel Indent, Create Indent), takes a picture and a summary of each, logs out. Nothing is pressed. Download the pictures as a zip and send its report.json to Claude to fit the tasks to the real pages.</p>
+      <p class="note">Read only: logs in, opens every page the tasks use (TT Acknowledgement, Open Indents, recent indents, View/Cancel Indent, Create Indent), takes a picture and a summary of each. Nothing is pressed. Download the pictures as a zip and send its report.json to Claude to fit the tasks to the real pages.</p>
       <div class="row"><button class="alt" id="trainGo" type="button">Run the training run</button></div>
       <div class="result" id="trainResult"></div>
     </div>
   </details>
 </main>
+<script src="sdms-share.js"></script>
 <script src="sdms.js"></script>
 </body>
 </html>
