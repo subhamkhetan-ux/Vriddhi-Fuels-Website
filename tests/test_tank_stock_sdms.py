@@ -436,15 +436,6 @@ def test_an_indent_is_placed_only_after_its_check_and_with_its_code(tmp_path):
         t.act("place", {"code": p["code"]})
 
 
-def test_a_transport_ack_needs_its_approval(tmp_path):
-    t = _tasks(tmp_path, [])
-    with pytest.raises(ValueError, match="approval"):
-        t.act("ack", {"invoice": "7014748089", "tt": "OD15D2442", "transport": True})
-    with pytest.raises(ValueError, match="isn't our own TT"):
-        t.act("ack", {"invoice": "7014748089", "tt": "OD15D2442"})
-    t.act("ack", {"invoice": "7014748089", "tt": "OD15D2442", "transport": True, "approved": True})
-
-
 def test_one_task_at_a_time(tmp_path):
     import threading
     gate, runs = threading.Event(), []
@@ -693,7 +684,45 @@ def test_the_decanted_tts_are_listed_to_acknowledge_with_their_invoice(tmp_path,
         time.sleep(0.02)
     got = t.view()["decanted"]["rows"]
     assert [(r["invoice"], r["own"]) for r in got] == [("7014814715", False), ("7014845708", True)]
-    t.login_saved = lambda: True
-    t.acknowledge = lambda inv, tt, day="", own=True, auto=False: ran.append((inv, tt, day, own))
-    t.act("ack", {"invoice": "7014814715", "tt": "OD15D2442", "transport": True, "approved": True})
-    assert ran == [("7014814715", "OD15D2442", "29/12/2026", False)]
+    (tmp_path / "sdms-login.json").write_text(json.dumps({"user": "0000338821_01", "password": "pw"}))
+    t.act("ack_bulk", {"invoices": ["7014814715"], "approved": True})
+    for _ in range(300):
+        if not t.busy:
+            break
+        time.sleep(0.01)
+    assert [(k["invoice"], k["vehicle"], k["date"], k.get("own")) for k in ran] == [("7014814715", "OD15D2442", "29/12/2026", False)]
+
+
+def test_several_ticked_tts_are_acknowledged_one_after_another_with_one_approval(tmp_path):
+    runs, told, photos = [], [], []
+    t = _tasks(tmp_path, runs, told)
+    t.st.notify_photo = lambda png, text: photos.append(text)
+    t.decanted = lambda latch=None: {"rows": [
+        {"invoice": "7014845708", "tt": "OD17T8988", "date": "30/12/2026", "own": False, "ack": ""},
+        {"invoice": "7014814715", "tt": "OD15D2181", "date": "29/12/2026", "own": False, "ack": ""},
+        {"invoice": "7014841961", "tt": "OD23U8210", "date": "30/12/2026", "own": True, "ack": ""}]}
+    with pytest.raises(ValueError, match="Tick the TTs"):
+        t.act("ack_bulk", {"invoices": []})
+    with pytest.raises(ValueError, match="Not in the Decanted list now.*7014000000"):    # (only what the list has)
+        t.act("ack_bulk", {"invoices": ["7014845708", "7014000000"], "approved": True})
+    with pytest.raises(ValueError, match="approve"):
+        t.act("ack_bulk", {"invoices": ["7014845708", "7014841961"]})
+    t.act("ack_bulk", {"invoices": ["7014845708", "7014841961", "7014845708"], "approved": True})
+    _idle(t)
+    # each with the decant app's TT and its own date, once; whose TT goes with it
+    assert [(k, kw["invoice"], kw["vehicle"], kw["own"], kw["date"]) for k, kw in runs] == [
+        ("ack", "7014845708", "OD17T8988", False, "30/12/2026"), ("ack", "7014841961", "OD23U8210", True, "30/12/2026")]
+    res = t.view()["results"]["ack_bulk"]
+    assert [(x["invoice"], x["done"]) for x in res["items"]] == [("7014845708", True), ("7014841961", True)]
+    assert len(told) == 1 and told[0].startswith("SDMS Pro: 2 of 2 acknowledged") and not photos   # one text, no picture
+
+
+def test_a_successful_automatic_ack_tells_telegram_in_text_only(tmp_path):
+    told, photos = [], []
+    t = _tasks(tmp_path, [], told)
+    t.st.notify_photo = lambda png, text: photos.append(text)
+    (tmp_path / "05-ack.png").write_bytes(b"png")
+    t._tell_auto("7014841961", "OD23U8210", {"ok": True, "done": True, "shortage": "0"}, tmp_path)
+    assert told and "acknowledged" in told[0] and not photos
+    t._tell_auto("7014841962", "OD23U8210", {"ok": False, "error": "no row"}, tmp_path)     # (a failure keeps its picture)
+    assert photos and "wasn't acknowledged" in photos[0]

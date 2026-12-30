@@ -9,7 +9,6 @@
   const $ = (id) => document.getElementById(id);
   let state = null;
   let timer = null;
-  let ackKind = "own";
   let indKind = "own";
   const shown = {};          // what each result box was last drawn from
   // Recent indents: which statuses show (kept on this phone)
@@ -143,7 +142,7 @@
       $("sessText").textContent = `Logged in to SDMS Pro · logs out by itself at ${at}`;
     }
     $("sessEnd").disabled = Boolean(busy);
-    for (const id of ["ackGo", "indentsGo", "statusGo", "checkGo", "placeGo", "trainGo"]) {
+    for (const id of ["indentsGo", "statusGo", "checkGo", "placeGo", "trainGo"]) {
       $(id).disabled = !usable || Boolean(busy);
     }
     // the login: its age, and a refused or month-old password opens the box
@@ -171,6 +170,21 @@
     const r = s.results || {};
 
     drawPicks(s.decanted || {}, usable && !busy);
+
+    draw("bulkResult", r.ack_bulk, (box, res) => {
+      if (!res.ok) return errorBox(box, res, "The ticked ones weren't acknowledged");
+      const items = res.items || [];
+      const good = items.filter((x) => x.ok && (x.done || x.already));
+      box.className = `result ${res.running ? "" : good.length === items.length ? "ok" : "bad"}`;
+      box.appendChild(el("div", "", res.running ? `Acknowledging… ${items.length} done so far`
+        : `${good.length === items.length ? "✅" : "⚠️"} ${good.length} of ${items.length} acknowledged`));
+      for (const x of items) {
+        const fine = x.ok && (x.done || x.already);
+        box.appendChild(el("div", "meta", `${fine ? "✅" : "⚠️"} ${x.tt} · invoice ${x.invoice}`
+          + (fine ? (x.already ? " · acknowledged already" : ` · Excellent · shortage ${x.shortage || "0"}`) : ` · ${x.error || "SDMS Pro doesn't say it took: check it"}`)));
+      }
+      box.appendChild(meta(res));
+    });
 
     draw("ackResult", r.ack, (box, res) => {
       const a = res.asked || {};
@@ -440,61 +454,78 @@
   }
 
   // ---- TT Acknowledgement ----
-  // decanted TTs of today's and yesterday's invoices not acknowledged yet: a tap fills the invoice, the TT and whose TT
-  let picked = "";
+  // decanted TTs of today's and yesterday's invoices not acknowledged yet: tick one or several,
+  // then one approval (transport TTs) and one press
+  const ticked = new Set();                                // (several, acknowledged at once)
   function drawPicks(d, can) {
     const box = $("ackList");
     const rows = d.rows || [];
-    const sig = JSON.stringify([rows, d.error, can, picked]);
+    for (const i of [...ticked]) if (!rows.some((x) => x.invoice === i && x.ack !== "done")) ticked.delete(i);
+    const sig = JSON.stringify([rows, d.error, can, [...ticked]]);
     if (box.dataset.sig === sig) return;                  // (unchanged: no redraw under the finger)
     box.dataset.sig = sig;
     box.replaceChildren();
-    box.appendChild(el("div", "head", rows.length ? "Decanted · today and yesterday · tap one to acknowledge" : "Decanted · today and yesterday"));
+    box.appendChild(el("div", "head", rows.length ? "Decanted · today and yesterday · tick the ones to acknowledge" : "Decanted · today and yesterday"));
     if (!rows.length) {
-      box.appendChild(el("div", "meta", d.error ? `⚠️ ${d.error}: type the invoice and TT below.`
-        : "Nothing from today or yesterday is waiting: for an older one, type the invoice and TT below."));
+      box.appendChild(el("div", "meta", d.error ? `⚠️ ${d.error}: try again in a minute.`
+        : "Nothing from today or yesterday is waiting to be acknowledged."));
       return;
     }
     for (const x of rows) {
       const done = x.ack === "done";
       const b = el("button", "pick");
       b.type = "button";
-      b.disabled = done || !can;
-      b.setAttribute("aria-pressed", String(picked === x.invoice));
+      b.disabled = done || !can || !x.tt;
+      b.setAttribute("aria-pressed", String(ticked.has(x.invoice)));
       b.appendChild(el("span", "tt", x.tt || "TT ?"));
       b.appendChild(el("span", `tag${done ? " done" : ""}`, done ? "✅ Acknowledged" : x.own ? "Our TT" : "Transport TT"));
       b.appendChild(el("span", "sub", [`Invoice ${x.invoice}`, x.date && `of ${x.date}`, x.at && `decanted ${when(x.at)}`,
         x.ack && !done ? `earlier try: ${x.ack}` : ""].filter(Boolean).join(" · ")));
-      b.addEventListener("click", () => {
-        picked = x.invoice;
-        setAck(x.own ? "own" : "transport");
-        $("ackInv").value = x.invoice;
-        $("ackTT").value = x.tt;
+      b.addEventListener("click", () => {                 // (the row ticks it too)
+        if (ticked.has(x.invoice)) ticked.delete(x.invoice); else ticked.add(x.invoice);
         drawPicks(d, can);
-        (x.own ? $("ackGo") : $("ackApproveBox")).scrollIntoView({ block: "center", behavior: "smooth" });
       });
-      box.appendChild(b);
+      const row = el("div", "pickrow");
+      const tick = el("input", "sel");
+      tick.type = "checkbox";
+      tick.checked = ticked.has(x.invoice);
+      tick.disabled = done || !can || !x.tt;
+      tick.setAttribute("aria-label", `Tick ${x.tt} invoice ${x.invoice} to acknowledge it with others`);
+      tick.addEventListener("change", () => {
+        if (tick.checked) ticked.add(x.invoice); else ticked.delete(x.invoice);
+        drawPicks(d, can);
+      });
+      row.append(tick, b);
+      box.appendChild(row);
+    }
+    // the ticked ones: one approval, one press
+    const sel = rows.filter((x) => ticked.has(x.invoice));
+    if (sel.length) {
+      const transport = sel.filter((x) => !x.own);
+      const bar = el("div", "bulk");
+      let ok = null;
+      if (transport.length) {
+        const lab = el("label", "tick");
+        ok = el("input");
+        ok.type = "checkbox";
+        ok.id = "bulkApprove";
+        lab.append(ok, ` I approve acknowledging ${transport.length === 1 ? "this transport TT's invoice" : `these ${transport.length} transport TTs' invoices`}: ${transport.map((x) => x.tt).join(", ")}`);
+        bar.appendChild(lab);
+      }
+      const go = el("button", "main", sel.length === 1 ? `Acknowledge ${sel[0].tt} · Excellent` : `Acknowledge ${sel.length} ticked · Excellent`);
+      go.type = "button";
+      go.disabled = !can;
+      go.addEventListener("click", () => {
+        if (ok && !ok.checked) return alert("Tick that you approve the transport TTs' invoices.");
+        if (!confirm(`Acknowledge ${sel.length === 1 ? "this" : `these ${sel.length}`} in SDMS Pro, vehicle condition Excellent${sel.length === 1 ? "" : ", one after another"}?\n\n`
+          + sel.map((x) => `${x.tt} · invoice ${x.invoice}`).join("\n"))) return;
+        act("ack_bulk", { invoices: sel.map((x) => x.invoice), approved: Boolean(ok && ok.checked) });
+        ticked.clear();
+      });
+      bar.appendChild(go);
+      box.appendChild(bar);
     }
   }
-  function setAck(kind) {
-    ackKind = kind;
-    for (const b of document.querySelectorAll("[data-tt]")) b.setAttribute("aria-pressed", String(b.dataset.tt === kind));
-    $("ackTT").readOnly = kind === "own";
-    if (kind === "own") $("ackTT").value = "OD23U8210";
-    else if ($("ackTT").value === "OD23U8210") $("ackTT").value = "";
-    $("ackApproveBox").hidden = kind === "own";
-    $("ackApprove").checked = false;
-  }
-  for (const b of document.querySelectorAll("[data-tt]")) b.addEventListener("click", () => setAck(b.dataset.tt));
-  $("ackGo").addEventListener("click", () => {
-    const inv = $("ackInv").value.trim();
-    const tt = $("ackTT").value.trim().toUpperCase();
-    if (!/^\d{6,12}$/.test(inv)) return alert("Enter the SAP invoice number.");
-    if (ackKind === "transport" && !tt) return alert("Enter the transport TT's number.");
-    if (ackKind === "transport" && !$("ackApprove").checked) return alert("Tick that you approve this transport TT's invoice.");
-    if (!confirm(`Acknowledge invoice ${inv} for ${tt} in SDMS Pro, vehicle condition Excellent?`)) return;
-    act("ack", { invoice: inv, tt, transport: ackKind === "transport", approved: $("ackApprove").checked });
-  });
   $("autoAck").addEventListener("change", (e) => act("auto", { on: e.target.checked }));
   $("lgSave").addEventListener("click", async () => {
     const user = $("lgUser").value.trim();
