@@ -356,7 +356,8 @@
       text = "Live"; dot.classList.add("live");
       sub = `Tank ${watch.join(", ")} ${howOften(live)}`
         + `${live.last_read ? ` · last read ${clock(live.last_read)}` : ""}`
-        + `${(live.sending || []).length || live.auto_upload ? " · sending to decant" : ""}`;
+        + `${(live.sending || []).length || live.auto_upload ? " · sending to decant" : ""}`
+        + `${live.until ? ` · stops at ${hhmm(live.until)}` : ""}`;
     } else if (state.busy) {
       text = "Reading the tanks…"; dot.classList.add("wait"); sub = `started ${ago(state.busy.since)}`;
     } else {

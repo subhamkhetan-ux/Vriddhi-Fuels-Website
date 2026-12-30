@@ -87,7 +87,9 @@ function signIn() {
   };
 }
 function dashboard() {
-  app.innerHTML = header() + ['Create Indent', 'View/Cancel Indent', 'Open Indents', 'RO Supply Status', 'TT Acknowledgement']
+  // the real side menu: its submenus (with a "TT Acknowledgement" of their own) stay hidden
+  const menu = `<aside><ul class=submenu style="display:none"><li>${S.shown} RO</li><li>TT Acknowledgement</li><li>Open Indents</li></ul></aside>`;
+  app.innerHTML = header().replace('<header>', menu + '<header>') + ['Create Indent', 'View/Cancel Indent', 'Open Indents', 'RO Supply Status', 'TT Acknowledgement']
     .map((t) => `<div class=tile><span>${t}</span></div>`).join('');
   wire();
   [...app.querySelectorAll('.tile span')].forEach((s) => s.onclick = () => ({

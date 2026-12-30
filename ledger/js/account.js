@@ -13,6 +13,7 @@ export const BULK_COLUMNS = {
   group: ['date', 'name', 'bill', 'qty', 'rate', 'amount', 'paid', 'tds', 'shortage', 'balance', 'product', 'remarks'],
   po: ['date', 'bill', 'qty', 'rate', 'amount', 'paid', 'tds', 'shortage', 'balance', 'product', 'po', 'remarks'],
   po_units: ['date', 'bill', 'qty', 'rate', 'amount', 'paid', 'tds', 'shortage', 'balance', 'unit', 'product', 'po', 'remarks'],
+  single: ['date', 'bill', 'qty', 'rate', 'amount', 'paid', 'tds', 'shortage', 'balance', 'product', 'remarks'],
 };
 export const COLUMN_HEAD = {
   date: 'Date', name: 'Billing Name', bill: 'Bill No.', qty: 'Volume', rate: 'Price', amount: 'Amount', paid: 'Paid',
@@ -23,6 +24,7 @@ export const DEFAULT_BULK_WIDTHS = {
   group: [12.16, 50.33, 15.83, 11.5, 9.83, 15, 16.83, 9.83, 13, 18.66, 12, 13.16],
   po: [12.16, 12.16, 11.5, 9.83, 15, 15, 9.83, 13, 15.5, 12.83, 18.66, 24.83],
   po_units: [13, 11.33, 11.5, 9.83, 19, 16.5, 9.83, 13, 17.16, 18.33, 27, 17.83, 26.33],
+  single: [12.16, 12.16, 11.5, 9.83, 15, 15, 9.83, 13, 15.5, 12.83, 24.83],
 };
 
 const LABEL = { HSD: 'DIESEL', MS: 'PETROL', XG: 'XtraGreen' };

@@ -18,7 +18,7 @@ export const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, ' ').re
 
 // Each bulk sheet's PO lists with every bill's PO (the Bulk sheets' rule)
 export function poGroups(data) {
-  return data.groups.filter((g) => g.kind !== 'group').map((g) => {
+  return data.groups.filter((g) => g.kind === 'po' || g.kind === 'po_units').map((g) => {
     const bills = data.bills.filter((b) => b.group === g.code).sort(billOrder);
     const pos = data.pos.filter((p) => p.group_code === g.code);
     const res = allocate({ kind: g.kind, units: g.units, pos, bills, rule: g.po_rule });

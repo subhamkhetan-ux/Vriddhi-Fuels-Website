@@ -1969,6 +1969,8 @@ async function viewBulkAccount(code) {
   render();
 }
 
+const noPo = (kind) => kind === 'group' || kind === 'single';
+
 // the *_Bulk sheet as in Excel (column letters, widths, number formats)
 function bulkSheet(res, data, name) {
   const g = data.group;
@@ -2521,7 +2523,7 @@ async function masterChosen(file, input) {
         <h3>Bulk ledgers</h3>
         <div class="table-wrap"><table class="compact">
           <thead><tr><th>Sheet</th><th>Customer</th><th class="r">POs</th><th class="r">Diesel bills</th><th>PO check</th><th>Sheet totals</th></tr></thead>
-          <tbody>${preview.groups.map((g) => `<tr><td>${esc(g.code)}${g.units.length ? ` <span class="muted">(${g.units.map(esc).join(' / ')})</span>` : ''}</td><td>${g.members.map(esc).join(', ')}</td><td class="r">${g.kind === 'group' ? '—' : g.pos}</td><td class="r">${g.bills}</td><td>${g.kind === 'group' ? '<span class="muted">group ledger, no POs</span>' : checkLine(g.check)}</td><td>${totalsLine(g.totals)}</td></tr>`).join('')}</tbody>
+          <tbody>${preview.groups.map((g) => `<tr><td>${esc(g.code)}${g.units.length ? ` <span class="muted">(${g.units.map(esc).join(' / ')})</span>` : ''}</td><td>${g.members.map(esc).join(', ')}</td><td class="r">${noPo(g.kind) ? '—' : g.pos}</td><td class="r">${g.bills}</td><td>${noPo(g.kind) ? `<span class="muted">${g.kind === 'group' ? 'group ledger, no POs' : 'one company, no POs'}</span>` : checkLine(g.check)}</td><td>${totalsLine(g.totals)}</td></tr>`).join('')}</tbody>
         </table></div>
         ${goneHtml}
         ${roomHtml(preview.room)}

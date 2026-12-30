@@ -383,7 +383,8 @@ function readBulk(ws, code, gst, date1904, warn) {
   }
 
   const hasPoColumn = hdr['po no'] != null;
-  let kind = 'group';
+  // without POs: one company ("Customer:", no Billing Name column), else a group ledger
+  let kind = hdr['billing name'] == null && !groupAt && customer ? 'single' : 'group';
   if (hasPoColumn) kind = registers.length >= 2 ? 'po_units' : 'po';
   if (hasPoColumn && registers.length === 0) warn(`${code}: has a PO No. column but no PO list was found.`);
   const units = kind === 'po_units' ? registers.map((g) => g.unit || '') : [];
@@ -536,12 +537,12 @@ function readBulk(ws, code, gst, date1904, warn) {
 
   return {
     group: {
-      code, title: text(ws, 0, 0), kind, units, period_from: periodFrom, opening, ...(kind !== 'group' ? { po_rule: poRule } : {}),
+      code, title: text(ws, 0, 0), kind, units, period_from: periodFrom, opening, ...(hasPoColumn ? { po_rule: poRule } : {}),
       // a group: the opening per billing name (as on Customer GST)
       opening_by_unit: kind === 'group' ? openingByCompany : openingByUnit, layout: bulkLayout(ws),
     },
     members: [...members.values()],
-    pos: registers.flatMap((g) => g.pos),
+    pos: hasPoColumn ? registers.flatMap((g) => g.pos) : [],
     bills,
     summary,
     ledgerCheck,
@@ -703,7 +704,7 @@ export function extractMaster(wb) {
   bulk.forEach((b) => b.members.forEach((m) => addCustomer(m, { bulk_group: b.group.code })));
 
   // PO check: the app's rule on the workbook's data vs. the POs Excel shows.
-  const checks = bulk.filter((b) => b.group.kind !== 'group').map((b) => {
+  const checks = bulk.filter((b) => b.group.kind === 'po' || b.group.kind === 'po_units').map((b) => {
     const rows = b.bills
       .map((r) => {
         const s = byKey.get(billKey(r.product, r.sale_date, r.bill_no));

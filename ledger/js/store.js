@@ -242,7 +242,7 @@ export function memoryStore(seed = {}, { email = 'demo@example.com' } = {}) {
       let groups = 0;
       for (const g of p.groups || []) {
         const code = trim(g.code);
-        if (!code || seenGroups.has(code) || !['po', 'po_units', 'group'].includes(g.kind)) continue;
+        if (!code || seenGroups.has(code) || !['po', 'po_units', 'group', 'single'].includes(g.kind)) continue;
         seenGroups.add(code);
         const row = {
           code, title: g.title || '', kind: g.kind, units: g.units || [], period_from: g.period_from || null,
