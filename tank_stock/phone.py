@@ -55,7 +55,23 @@ from .capture import CaptureError
 
 QUICK_S = 10                  # seconds: the decant app's answers, at most
 REQUEST_FRESH_S = 15 * 60     # a request older than this, never answered: not taken up (as auto.py's)
-MONITOR_MAX_S = 3 * 3600      # a phone's monitoring ends after this
+MONITOR_DEFAULT_S = 3 * 3600  # a phone's monitoring ends after its timer (``for_s``), else this
+MONITOR_MAX_S = 24 * 3600     # (the longest timer)
+
+
+def monitor_for(req: dict) -> int:
+    """A monitor request's timer, in seconds: 1 min to 24 h (3 h if none)."""
+    try:
+        s = int(req.get("for_s") or 0)
+    except (TypeError, ValueError):
+        s = 0
+    return max(60, min(MONITOR_MAX_S, s)) if s else MONITOR_DEFAULT_S
+
+
+def span(s: int) -> str:
+    """5400 -> "1 h 30 min"."""
+    h, m = divmod(round(s / 60), 60)
+    return " ".join(p for p in (f"{h} h" if h else "", f"{m} min" if m else "") if p) or "0 min"
 MONITOR_EVERY_S = 10          # live reads while a phone monitors, unless it asks for another interval
 EVERY = (5, 3600)             # the intervals a phone may ask for (as the page's)
 RECONNECT_GAP_S = 60          # seconds between tries to connect again for a phone
@@ -192,7 +208,7 @@ class PhoneStock:
         if req["kind"] == "monitor" and req.get("state") == "monitoring":
             until = dz._ts(req.get("until")) or 0
             if now >= until:
-                self._end(rid, f"stopped after {MONITOR_MAX_S // 3600} h; start it again to carry on")
+                self._end(rid, f"its {span(monitor_for(req))} timer ran out; start it again to carry on")
             elif not self.watch:                       # (the service restarted)
                 self._watch(rid, req, until)
             return
@@ -212,16 +228,16 @@ class PhoneStock:
         elif req["kind"] == "upload":
             self._upload(rid, req)
         else:
-            until = now + MONITOR_MAX_S
+            until = now + monitor_for(req)
             if self._watch(rid, req, until):
-                hours = MONITOR_MAX_S // 3600
+                hours = span(monitor_for(req))
                 if self.st.from_fueltrans():               # (its live data: as the figures come)
                     self._answer(LIVE, rid, {"state": "monitoring", "until": dz.iso(until), "every": None, "live": True,
-                                             "message": f"as FuelTrans' live data brings them, for up to {hours} h"})
+                                             "message": f"as FuelTrans' live data brings them, for {hours}"})
                 else:
                     every = self.watch["every"]
                     self._answer(LIVE, rid, {"state": "monitoring", "until": dz.iso(until), "every": every,
-                                             "message": f"every {every} s, for up to {hours} h"})
+                                             "message": f"every {every} s, for {hours}"})
 
     def _nos(self, ids) -> tuple[list, dict]:
         """The tank numbers of these tank ids (every tank if none are named)."""

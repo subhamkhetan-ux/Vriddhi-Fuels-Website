@@ -219,6 +219,13 @@ def invoices_and_sessions(now=None) -> tuple[list, list]:
     return invoices, sessions
 
 
+def new_invoices(since: datetime, timeout: int = 15) -> list:
+    """Invoices added to the app after ``since``, oldest first (SDMS auto-indent)."""
+    after = urllib.parse.quote(since.isoformat(timespec="seconds"))
+    return _rest("GET", f"dec_invoices?created_at=gt.{after}&order=created_at.asc&limit=50"
+                        "&select=invoice_no,invoice_date,tt_no,created_at,dismissed", timeout=timeout) or []
+
+
 def session_value(session_id: str, key: str, timeout: int = 10):
     """One key of a decantation's data (a phone's request in it), without the rest."""
     rows = _rest("GET", f"dec_sessions?id=eq.{urllib.parse.quote(session_id)}&select=v:data->{key}", timeout=timeout) or []

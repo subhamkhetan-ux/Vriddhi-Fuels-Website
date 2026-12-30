@@ -34,7 +34,8 @@ function picks() {
   const keep = (list) => (Array.isArray(list) ? list.filter((id) => ids.includes(id)) : ids);
   const nos = pumpList().map((n) => n.pump);
   const pumps = Array.isArray(p.pumps) ? p.pumps.filter((n) => nos.includes(n)) : [];
-  return { capture: keep(p.capture), live: keep(p.live), pumps };
+  const tm = p.timer && Number.isFinite(p.timer.h) && Number.isFinite(p.timer.m) ? p.timer : { h: 3, m: 0 };
+  return { capture: keep(p.capture), live: keep(p.live), pumps, timer: tm };
 }
 function savePicks(patch) {
   try { localStorage.setItem(LS, JSON.stringify({ ...picks(), ...patch })); } catch { /* private tab: this visit only */ }
@@ -154,9 +155,12 @@ function liveCard(p) {
     : there?.decantation ? '<div class="hint">An automatic decantation runs on it: it stops when that is done.</div>'
       : '<button class="btn sm" data-m="stopAnyLive">■ Stop</button>';
   return `<h2>Live monitoring</h2><div class="card">
-      <div class="hint">The tank stock server follows FuelTrans' live data and sends these tanks' volume to the app as it changes, until you stop it or 3 hours pass. The tank tiles on the Decant tab follow it.</div>
+      <div class="hint">The tank stock server follows FuelTrans' live data and sends these tanks' volume to the app as it changes, until you stop it or its timer runs out. The tank tiles on the Decant tab follow it.</div>
       <div class="hint" style="margin:10px 0 6px">Tanks to watch</div>
       ${chips('live', on ? watched : p.live, on || stopping)}
+      ${on ? '' : `<div class="hint" style="margin:12px 0 6px">Stop after</div>
+      <div class="minsec"><input type="number" id="monH" min="0" max="24" step="1" inputmode="numeric" value="${p.timer.h}" aria-label="Stop after, hours"><span>h</span>
+        <input type="number" id="monM" min="0" max="59" step="1" inputmode="numeric" value="${p.timer.m}" aria-label="Stop after, minutes"><span>min</span></div>`}
       <div class="row-actions" style="justify-content:flex-start">
         ${on ? stop : `<button class="cta sm" data-m="startLive" ${p.live.length && !stopping ? '' : 'disabled'}>▶ Start live monitoring</button>`}</div>
       ${status}
@@ -252,6 +256,11 @@ async function showPicture(img, path) {
 const ask = (slot, req) => saveConfig({ [slot]: req ? { id: newId('R'), at: new Date().toISOString(), by: by(), ...req } : null });
 
 function bind(el) {
+  // the timer is kept as it is typed (a redraw then shows it again)
+  el.addEventListener('change', (e) => {
+    if (e.target.id !== 'monH' && e.target.id !== 'monM') return;
+    savePicks({ timer: { h: Number(el.querySelector('#monH')?.value || 0), m: Number(el.querySelector('#monM')?.value || 0) } });
+  });
   el.addEventListener('click', async (e) => {
     const t = e.target;
     const pump = t.closest('[data-mpump]');
@@ -290,7 +299,11 @@ function bind(el) {
       return;
     }
     if (act === 'startLive') {
-      await ask('stockMonitor', { kind: 'monitor', tanks: p.live });
+      const h = Number(el.querySelector('#monH')?.value || 0), m = Number(el.querySelector('#monM')?.value || 0);
+      const secs = Math.round(h * 3600 + m * 60);
+      if (!Number.isFinite(secs) || secs < 60 || secs > 24 * 3600) { toast('Set the timer between 1 minute and 24 hours.'); return; }
+      savePicks({ timer: { h, m } });
+      await ask('stockMonitor', { kind: 'monitor', tanks: p.live, for_s: secs });
       return;
     }
     if (act === 'stopLive') { await ask('stockMonitor', null); return; }

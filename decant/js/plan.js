@@ -9,9 +9,10 @@
 //      in whichever way the loads come (keeping the room margin).
 //   4. Our delivery tankers — how much diesel they can take (Loading app).
 //   5. Arrived — indents whose invoice has come in (off the plan), last.
+//   The indent SMS card (before the indents) writes the SMS to send IOCL.
 
 import { fromServer,
-  PRODUCTS, dipAtLitres, indentKL, loadChambers, matchIndents, normTT, ownTT, planIndents, roomOf, round2, saleOffUntil, smallestTransport,
+  PRODUCTS, dipAtLitres, indentKL, indentSms, loadChambers, matchIndents, normTT, ownTT, planIndents, roomOf, round2, saleOffUntil, smallestTransport, smsDefaultDate,
   tankerSpace, transportOptions,
 } from './core.js';
 import { newId, saveConfig, saveTankReading, state } from './store.js';
@@ -25,6 +26,14 @@ let bound = null;
 const typed = {};                                  // tank id -> {kind: 'l' | 'd', value} not saved yet
 let stockEdit = false;                             // the stock card shows its typing boxes
 let tidying = false;
+// The indent SMS being written: tt our own TT's number or 'X' (transport);
+// date '' follows the default (today, tomorrow from 7 pm) until one is chosen.
+const sms = { tt: '', date: '', hs: '22', ms: '' };
+const SMS_PRESETS = {
+  own22: { own: true, hs: '22', ms: '' },
+  own17: { own: true, hs: '17', ms: '5' },
+  tr20: { own: false, hs: '20', ms: '' },
+};
 
 const kl = (x) => `${round2(x)} KL`;
 const layoutText = (caps) => caps.join('+');
@@ -88,6 +97,7 @@ export function renderPlan(el) {
   const space = tankerSpace(tankers.vehicles, state.settings.excludeTankers || [], state.config.tankersOff || {}, { back: state.config.tankersBack || {} });
   el.innerHTML = `
     ${stockCard()}
+    ${smsCard()}
     <h2>Indents placed <span class="count">${active.length}</span><span class="sp"></span>${active.length > 1 ? '<button class="btn sm ghost" data-clearloads>Clear all</button>' : ''}</h2>
     <div class="card">
       ${active.length ? active.map((p, i) => indentRow(p, active, i)).join('') : '<div class="empty" style="margin-bottom:10px">Add each load you\'ve placed an indent for — on our TT or a transport TT.</div>'}
@@ -98,6 +108,67 @@ export function renderPlan(el) {
       ${res.missing.length ? `<div class="banner">No stock for ${res.missing.map(tankName).join(', ')} yet — add it under <b>Stock now</b>.</div>` : ''}` : ''}
     ${tankersCard(space)}
     ${arrivedCard(all, arrived)}`;
+}
+
+// ---- the indent SMS ----
+function smsNow() {
+  const plates = ownPlates();
+  if (sms.tt !== 'X' && !plates.includes(sms.tt)) sms.tt = plates[0] || 'X';
+  return { ...sms, date: sms.date || smsDefaultDate() };
+}
+
+// -> {text, problem, note}
+function smsCheck(s) {
+  let text = '', problem = '', note = '';
+  try { text = indentSms(s); } catch (x) { problem = x.message; }
+  const total = (Number(s.hs) || 0) + (Number(s.ms) || 0);
+  if (!problem && s.tt !== 'X') {
+    const cap = (ownTT(s.tt, state.settings)?.chambers || []).reduce((a, b) => a + b, 0);
+    if (cap && total > cap) problem = `${s.tt} carries ${cap} KL; this is ${round2(total)} KL.`;
+  } else if (!problem && total < smallestTransport(state.settings.transportTTs)) {
+    note = `Transport TTs are ${smallestTransport(state.settings.transportTTs)} KL or more.`;
+  }
+  return { text: problem ? '' : text, problem, note };
+}
+
+function smsCard() {
+  const s = smsNow();
+  const c = smsCheck(s);
+  const plates = ownPlates();
+  const dayWord = sms.date ? '' : ' (default)';
+  return `<div class="card">
+    <div class="sect-title">Indent SMS</div>
+    <div class="hint" style="margin:-4px 0 8px">Fill it in, copy it, then send it to IOCL from your SMS app.</div>
+    <div class="chipset" role="group" aria-label="Quick presets">
+      <button type="button" class="chipbtn" data-smspre="own22">Our TT · HS 22</button>
+      <button type="button" class="chipbtn" data-smspre="own17">Our TT · HS 17 + MS 5</button>
+      <button type="button" class="chipbtn" data-smspre="tr20">Transport TT · HS 20</button>
+    </div>
+    <div class="hint" style="margin:12px 0 6px">TT</div>
+    <div class="chipset" role="group" aria-label="TT">
+      ${plates.map((p) => `<button type="button" class="chipbtn${s.tt === p ? ' on' : ''}" data-smstt="${esc(p)}" aria-pressed="${s.tt === p}">${esc(p)}</button>`).join('')}
+      <button type="button" class="chipbtn${s.tt === 'X' ? ' on' : ''}" data-smstt="X" aria-pressed="${s.tt === 'X'}">Transport TT (X)</button>
+    </div>
+    <div class="grid3" style="margin-top:12px;grid-template-columns:minmax(0,1.6fr) 1fr 1fr">
+      <label class="f">Date${dayWord}<input type="date" data-sms="date" value="${esc(s.date)}"></label>
+      <label class="f">HS (KL)<input type="number" inputmode="decimal" min="0" max="40" step="1" data-sms="hs" value="${esc(s.hs)}" placeholder="0"></label>
+      <label class="f">MS (KL)<input type="number" inputmode="decimal" min="0" max="40" step="1" data-sms="ms" value="${esc(s.ms)}" placeholder="0"></label>
+    </div>
+    <div class="hint" style="margin-top:6px">Today by default; tomorrow after 7 pm.</div>
+    <div data-smsout style="margin-top:12px;padding:12px;border-radius:10px;background:var(--glass-2);border:1px solid var(--glass-line);font-family:var(--mono);font-size:15px;user-select:all;-webkit-user-select:all;word-break:break-word;min-height:1.4em">${esc(c.text)}</div>
+    <div class="hint${c.problem ? ' bad' : ''}" data-smsmsg style="margin-top:6px">${esc(c.problem || c.note)}</div>
+    <div class="row-actions"><button class="cta sm" data-smscopy ${c.text ? '' : 'disabled'}>Copy SMS</button></div>
+  </div>`;
+}
+
+// typing: the SMS follows without redrawing the tab
+function smsRefresh(el) {
+  const c = smsCheck(smsNow());
+  el.querySelector('[data-smsout]').textContent = c.text;
+  const msg = el.querySelector('[data-smsmsg]');
+  msg.textContent = c.problem || c.note;
+  msg.classList.toggle('bad', Boolean(c.problem));
+  el.querySelector('[data-smscopy]').disabled = !c.text;
 }
 
 function stockCard() {
@@ -325,6 +396,24 @@ function bind(el) {
       render();
       return;
     }
+    const pre = t.closest('[data-smspre]');
+    if (pre) {
+      const p = SMS_PRESETS[pre.dataset.smspre];
+      const plates = ownPlates();
+      Object.assign(sms, { hs: p.hs, ms: p.ms, tt: p.own ? (plates.includes(sms.tt) ? sms.tt : plates[0] || 'X') : 'X' });
+      render();
+      return;
+    }
+    const smsTT = t.closest('[data-smstt]');
+    if (smsTT) { sms.tt = smsTT.dataset.smstt; render(); return; }
+    if (t.closest('[data-smscopy]')) {
+      const { text } = smsCheck(smsNow());
+      if (!text) return;
+      let copied = true;
+      try { await navigator.clipboard.writeText(text); } catch { copied = false; }
+      toast(copied ? `Copied: ${text} — send it to IOCL now.` : `${text} (copy it from the box)`, 6000);
+      return;
+    }
     if (t.closest('[data-addload]')) { indentForm(); return; }
     const ed = t.closest('[data-editload]');
     if (ed) { indentForm(allIndents().find((l) => l.id === ed.dataset.editload)); return; }
@@ -385,6 +474,11 @@ function bind(el) {
   });
   el.addEventListener('input', (e) => {
     const t = e.target;
+    if (t.dataset.sms) {
+      sms[t.dataset.sms] = t.value;
+      smsRefresh(el);
+      return;
+    }
     const id = t.dataset.stl || t.dataset.std;
     if (!id) return;
     const other = el.querySelector(t.dataset.stl ? `[data-std="${id}"]` : `[data-stl="${id}"]`);

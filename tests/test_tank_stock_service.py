@@ -508,6 +508,32 @@ def test_live_monitoring_nobody_watches_and_that_sends_nothing_ends_by_itself(st
     assert station.view()["sessions"]["recent"][0]["by"] == "agent"
 
 
+def test_live_monitoring_with_a_timer_runs_till_then_page_open_or_not(station, monkeypatch):
+    """The page's "Stop after" hours and minutes: it runs that long though nobody
+    has the page open, then stops by itself; changed while it runs, from now."""
+    monkeypatch.setattr(service, "UNWATCHED_STOP", 0)
+    station.seen_at = 0                                                     # the page is closed
+    station.start_live({"tanks": [3], "auto_upload": False, "for_s": 5400})
+    assert wait_for(lambda: station.live and station.live["reads"] >= 1)
+    live = station.live
+    time.sleep(0.2)
+    assert station.live is live                                             # (past its first "unwatched" check)
+    assert live["timer_s"] == 5400 and abs(live["until"] - (time.time() + 5400)) < 5
+    assert not station._unwatched(live) and "for_s" not in station.settings
+    station.set_live_timer(120)                                             # changed: 2 min from now
+    assert abs(station.live["until"] - (time.time() + 120)) < 5
+    station.live["until"] = time.time() - 1                                 # (the time is up)
+    assert wait_for(lambda: station.live is None)
+    assert station.live_last["reason"] == "its 2 min timer ran out"
+
+
+def test_the_timer_is_checked():
+    assert [service.live_timer(v) for v in (0, None, "", 30, 5400, "3600")] == [0, 0, 0, 60, 5400, 3600]
+    for bad in (-60, 25 * 3600, "soon"):
+        with pytest.raises(ValueError):
+            service.live_timer(bad)
+
+
 def test_the_page_in_front_of_someone_keeps_live_monitoring_on(station, monkeypatch):
     monkeypatch.setattr(service, "UNWATCHED_STOP", 60)
     station.seen_at = time.time()
@@ -1014,12 +1040,29 @@ def test_monitoring_on_your_own_live_session_leaves_it_on(station, phone):
 
 def test_monitoring_ends_after_its_time(station, phone, monkeypatch):
     from tank_stock import phone as phone_mod
-    monkeypatch.setattr(phone_mod, "MONITOR_MAX_S", 0)
+    monkeypatch.setattr(phone_mod, "MONITOR_DEFAULT_S", 0)
     phone.ask("monitor")
     station.phone.check()
     assert wait_for(lambda: station.live and station.live["reads"] >= 1)
     station.phone.check()
-    assert phone.mon["state"] == "ended" and "stopped after" in phone.mon["message"]
+    assert phone.mon["state"] == "ended" and "timer ran out" in phone.mon["message"]
+    assert wait_for(lambda: station.live is None)
+
+
+def test_the_decant_apps_monitoring_runs_for_its_timer(station, phone, tmp_path):
+    """The decant app's "Stop after" hours and minutes (for_s): monitoring runs that long."""
+    from tank_stock import decantation as dz
+    from tank_stock.phone import monitor_for, span
+    assert [monitor_for({"for_s": s}) for s in (None, 5400, 10, 10 ** 6, "x")] == [3 * 3600, 5400, 60, 24 * 3600, 3 * 3600]
+    assert span(5400) == "1 h 30 min" and span(7200) == "2 h" and span(600) == "10 min"
+    (tmp_path / "login.json").write_text(json.dumps({"source": "fueltrans", "password": "pw"}))
+    station.session_cls = FakeFeed
+    phone.ask("monitor", for_s=5400)
+    station.phone.check()
+    assert phone.mon["message"] == "as FuelTrans' live data brings them, for 1 h 30 min"
+    assert abs(dz._ts(phone.mon["until"]) - (time.time() + 5400)) < 30
+    phone.data["stockMonitor"] = None
+    station.phone.check()
     assert wait_for(lambda: station.live is None)
 
 
@@ -1161,7 +1204,7 @@ def test_the_decant_apps_monitoring_from_fueltrans_has_no_interval(station, phon
     phone.ask("monitor")
     station.phone.check()
     assert phone.mon["state"] == "monitoring" and phone.mon["live"] and phone.mon["every"] is None
-    assert phone.mon["message"] == "as FuelTrans' live data brings them, for up to 3 h"
+    assert phone.mon["message"] == "as FuelTrans' live data brings them, for 3 h"
     assert wait_for(lambda: station.live and station.live.get("feed") and station.db.writes)
     assert station.db.writes[-1]["tank_id"] == "T3"                          # its volume, as it comes
     phone.data["stockMonitor"] = None                                        # "Stop"

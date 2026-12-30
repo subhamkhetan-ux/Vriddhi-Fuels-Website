@@ -783,3 +783,19 @@ test('how long a decanting took, for the result: minutes, then hours and minutes
   assert.equal(fmtDuration('2026-11-17T05:17:00Z', null), '');                                   // not done yet
   assert.equal(fmtDuration('2026-11-17T05:38:00Z', '2026-11-17T05:17:00Z'), '');                 // the wrong way round
 });
+
+test('the indent SMS: our TT, a mixed load, a transport TT', async () => {
+  const { indentSms, smsDefaultDate } = await import('../../decant/js/core.js');
+  assert.equal(indentSms({ date: '2026-12-30', hs: '22', ms: '', tt: 'OD23U8210' }), 'IOCL IND 301226 HS 22 VH OD23U8210');
+  assert.equal(indentSms({ date: '2026-12-30', hs: 17, ms: 5, tt: 'od 23 u 8210' }), 'IOCL IND 301226 HS 17 MS 5 VH OD23U8210');
+  assert.equal(indentSms({ date: '2027-01-02', hs: '20', ms: '0', tt: 'X' }), 'IOCL IND 020127 HS 20 VH X');
+  assert.equal(indentSms({ date: '2027-01-02', hs: '', ms: '12', tt: 'X' }), 'IOCL IND 020127 MS 12 VH X');
+  assert.throws(() => indentSms({ date: '', hs: 22, tt: 'X' }), /date/);
+  assert.throws(() => indentSms({ date: '2026-12-30', hs: 0, ms: '', tt: 'X' }), /KL/);
+  assert.throws(() => indentSms({ date: '2026-12-30', hs: -2, tt: 'X' }), /HS/);
+  assert.throws(() => indentSms({ date: '2026-12-30', hs: 22, tt: '' }), /TT/);
+  // today until 7 pm IST, then tomorrow
+  assert.equal(smsDefaultDate(Date.parse('2026-12-30T18:59:00+05:30')), '2026-12-30');
+  assert.equal(smsDefaultDate(Date.parse('2026-12-30T19:00:00+05:30')), '2026-12-31');
+  assert.equal(smsDefaultDate(Date.parse('2026-12-31T23:30:00+05:30')), '2027-01-01');
+});

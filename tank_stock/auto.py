@@ -265,7 +265,7 @@ class AutoDecant:
                 raise AutoError(blocking[0])
             self.run, self.screens, self.probes, self.lows = None, {}, {}, {}
             self.abort.clear()
-            self.info = {"invoice_no": invoice_no, "tt_no": inv.get("tt_no"), "plan": {str(k): v for k, v in plan.items()},
+            self.info = {"invoice_no": invoice_no, "tt_no": inv.get("tt_no"), "invoice_date": inv.get("invoice_date"), "plan": {str(k): v for k, v in plan.items()},
                          "started": _now(), "error": "", "log": [], "proof_id": str(int(time.time() * 1000)),
                          "proofs": {}}
             self._prune_proofs()
@@ -904,6 +904,7 @@ class AutoDecant:
             if not self.run.held() and not self.info.get("ack_told"):
                 self.info["ack_told"] = True
                 self._tell(self._ack_text())             # (on its own, to copy and send)
+                self._auto_ack()
             self._send_sheet()
             self._stop_live_if_ours()
         else:
@@ -973,6 +974,26 @@ class AutoDecant:
         self._tell(f"📩 {self._title()}: half of our TT is decanted — its decantation acknowledgement may go now "
                    "(the next message: copy it and send it).")
         self._tell(self._ack_text())
+        self._auto_ack()
+
+    def _auto_ack(self) -> None:
+        """Our own TT: as its ACK message goes, its receipt is acknowledged in
+        SDMS Pro too, if switched on on the SDMS page (sdms_tasks.py: in the
+        background, once per invoice; Telegram says how it went)."""
+        sdms = getattr(self.st, "sdms", None)
+        if not sdms or not self._own_tt():
+            return
+        s = self.run.s
+        inv = str(s.get("invoice_no") or self.info.get("invoice_no") or "")
+        tt = str(s.get("tt_no") or self.info.get("tt_no") or "")
+        day = str(self.info.get("invoice_date") or "")
+        try:
+            started = sdms.acknowledge(inv, tt, day, own=True, auto=True)
+        except Exception:  # noqa: BLE001 - never in the way of the decantation
+            traceback.print_exc()
+            return
+        if started:
+            self._tell(f"🤖 {self._title()}: acknowledging its receipt in SDMS Pro too (vehicle condition Excellent)…")
 
     def _ack_note(self) -> str:
         """About it, in the "finished" message: the message itself follows on its own once the truck is empty."""

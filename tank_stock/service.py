@@ -52,6 +52,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -62,10 +63,11 @@ from urllib.parse import parse_qs, urlparse
 
 from . import cards as cards_mod
 from . import decant, fueltrans, telegram
+from .sdms_tasks import SdmsTasks
 from .feed import FuelTransFeed
 from .auto import AutoDecant, AutoError
 from .capture import CaptureError, Session, parse_ids
-from .phone import LiveStatus, PhoneStock
+from .phone import LiveStatus, PhoneStock, span
 from .pumps import Pumps
 
 HOME = Path(os.environ.get("TANK_STOCK_HOME", "/opt/agents/tank-stock"))
@@ -102,6 +104,7 @@ LIVE_RESEND_S = 60               # ... a tank's volume that hasn't changed: sent
                                  #     app knows it is still watched (a tank started there that isn't rising
                                  #     yet shows as waiting, not as draining by the clock)
 FEED_MISSING_S = 90              # a watched tank its live data hasn't brought this long: the screen is read instead
+LIVE_TIMER_MAX_S = 24 * 3600     # the page's "Stop after" timer: at most this
 UNWATCHED_STOP = 900             # seconds: live monitoring nobody has open (and that sends nothing) ends
 REQUEST_EVERY = 30               # seconds: has a phone asked for a decantation to be finished here, or for its stock?
 SESSIONS_KEPT = 200              # AnyDesk sessions remembered (sessions.jsonl)
@@ -118,6 +121,8 @@ STATIC_FILES = {
     "/pumps": ("pumps.html", "text/html; charset=utf-8"),         # the Vriddhi Fuels app's Pumps tab
     "/pumps.js": ("pumps.js", "text/javascript; charset=utf-8"),
     "/picture.js": ("picture.js", "text/javascript; charset=utf-8"),   # the decanting picture (decant-js/)
+    "/sdms": ("sdms.html", "text/html; charset=utf-8"),           # the Vriddhi Fuels app's SDMS tab
+    "/sdms.js": ("sdms.js", "text/javascript; charset=utf-8"),
 }
 # The decant app's decanting picture and spoken instructions (its own code,
 # served as it is: the page draws and speaks them on the phone, as the decant
@@ -257,6 +262,7 @@ class Station:
         self._no_cards_told = 0.0        # when Telegram last got "no tank cards" with the screen
         self.seen_at = time.time()       # when the page was last open in front of someone
         self.last = _read_json(home / "last.json", {})
+        self.sdms = SdmsTasks(self)      # IOCL SDMS Pro, the SDMS page's tasks (sdms_tasks.py, sdms.py)
         self.auto = AutoDecant(self)
         self.phone = PhoneStock(self)    # a phone's "Check stock now" / "Monitor the stock" (decant home page)
         self.pumps = Pumps(home, self._fueltrans_url, notify=notify)   # the Pumps tab (pumps.py)
@@ -608,13 +614,25 @@ class Station:
             raise RuntimeError("Live monitoring is already running.")
         if self.busy.locked() and not auto:
             raise RuntimeError("The agent is busy with the PC right now; try again in a minute.")
-        s = self.settings if auto else self.save_settings(new_settings or {})
+        new_settings = dict(new_settings or {})
+        for_s = live_timer(new_settings.pop("for_s", 0))
+        s = self.settings if auto else self.save_settings(new_settings)
         self.live = {"state": "connecting", "since": now_iso(), "tanks": s["tanks"], "by_auto": auto,
+                     "timer_s": for_s, "until": time.time() + for_s if for_s else None,
                      "interval_s": s["interval_s"], "auto_upload": s["auto_upload"],
                      "reads": 0, "failed": 0, "figures": {}, "uploads": {},
                      "stop": threading.Event(), "wake": threading.Event()}
         (self.home / "live-log.csv").unlink(missing_ok=True)       # (the change log of earlier versions)
         threading.Thread(target=self._live_run, args=(self.live,), daemon=True, name="live").start()
+        return self.live_view()
+
+    def set_live_timer(self, for_s) -> dict | None:
+        """The page's "Stop after" for the running session, from now (0: none)."""
+        live = self.live
+        if not live:
+            raise RuntimeError("Live monitoring isn't running.")
+        s = live_timer(for_s)
+        live.update(timer_s=s, until=time.time() + s if s else None)
         return self.live_view()
 
     def stop_live(self, why: str = "stopped by you", force: bool = False) -> None:
@@ -661,6 +679,9 @@ class Station:
                     live["stop_reason"] = (f"nobody had the page open for {UNWATCHED_STOP // 60} min, "
                                            "so the session was closed to free the server's memory")
                     break
+                if self._timer_out(live):
+                    live["stop_reason"] = f"its {span(live['timer_s'])} timer ran out"
+                    break
                 if live["failed"] >= MAX_FAILED_READS:
                     reason = f"{MAX_FAILED_READS} reads in a row failed ({live.get('last_error', '')})"
                     break
@@ -672,6 +693,10 @@ class Station:
                 while time.monotonic() < due and not live["stop"].is_set():
                     live["wake"].clear()
                     live["wake"].wait(timeout=min(CHECK_EVERY, max(0.1, due - time.monotonic())))
+                    if self._timer_out(live):             # (on time, not at the next read)
+                        live["stop_reason"] = f"its {span(live['timer_s'])} timer ran out"
+                        live["stop"].set()
+                        break
                     if not session.alive():
                         reason = getattr(session, "lost", "") or "AnyDesk ended the session"
                         final = session.screen()          # what AnyDesk shows now
@@ -713,6 +738,10 @@ class Station:
         if live.get("beat", True):
             self.auto.on_read(live)
 
+    def _timer_out(self, live) -> bool:
+        """The page's timer ran out (never in the middle of an automatic decantation)."""
+        return bool(live.get("until")) and time.time() >= live["until"] and not self.auto.active()
+
     def _every(self, live) -> int:
         """Seconds between live reads: shorter while a decantation needs them."""
         return self.phone.interval(self.auto.interval(live["interval_s"]))
@@ -721,8 +750,9 @@ class Station:
         """Live monitoring that nobody watches and that does nothing on its
         own (no sending to the decant app, no automatic decantation, no phone
         monitoring) only holds AnyDesk, its screen and memory: it ends."""
-        if live.get("by_auto") or live.get("auto_upload") or self.auto.active() or self.phone.active():
-            return False
+        if (live.get("by_auto") or live.get("auto_upload") or live.get("until") or self.auto.active()
+                or self.phone.active()):
+            return False                 # (a timer: it runs till then, page open or not)
         since = max(self.seen_at, datetime.fromisoformat(live["since"]).timestamp())
         return time.time() - since > UNWATCHED_STOP
 
@@ -1362,6 +1392,17 @@ class Station:
         }
 
 
+def live_timer(v) -> int:
+    """The page's "Stop after" in seconds: 0 (none), else 1 min to 24 h."""
+    try:
+        s = int(float(v or 0))
+    except (TypeError, ValueError):
+        raise ValueError("The timer: hours and minutes.") from None
+    if s < 0 or s > LIVE_TIMER_MAX_S:
+        raise ValueError("The timer: up to 24 hours.")
+    return max(60, s) if s else 0
+
+
 def flow_lpm(points, now: float) -> float | None:
     """L/min over the last FLOW_WINDOW_S of (time, litres) points: the slope
     of a least-squares line, so one jumpy reading doesn't swing it."""
@@ -1433,7 +1474,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in STATIC_FILES:
             name, ctype = STATIC_FILES[url.path]
             body = (STATIC / name).read_bytes()
-            if name in ("index.html", "pumps.html"):
+            if name in ("index.html", "pumps.html", "sdms.html"):
                 body = body.replace(b"__CSRF__", self.server.csrf.encode())  # type: ignore[attr-defined]
             return self._send(200, body, ctype)
         if url.path.startswith("/decant-js/") and url.path[len("/decant-js/"):] in PICTURE_FILES:
@@ -1442,6 +1483,10 @@ class Handler(BaseHTTPRequestHandler):
             if parse_qs(url.query).get("seen") == ["1"]:          # the page is in front of someone
                 self.station.seen_at = time.time()
             return self._json(200, self.station.view())
+        if url.path == "/api/sdms":
+            return self._json(200, self.station.sdms.view())
+        if url.path == "/api/sdms/pictures.zip" or url.path.startswith("/api/sdms/shot/"):
+            return self._sdms_file(url.path)
         if url.path == "/api/pumps":
             if parse_qs(url.query).get("seen") == ["1"]:          # the Pumps page is in front of someone
                 self.station.pumps.seen()
@@ -1509,6 +1554,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, self.station.pumps.set_alerts(body.get("on")))
             if path == "/api/live/start":
                 return self._json(202, {"live": self.station.start_live(body)})
+            if path == "/api/live/timer":
+                return self._json(200, {"live": self.station.set_live_timer(body.get("for_s"))})
             if path == "/api/live/stop":
                 self.station.stop_live()
                 return self._json(200, {"stopping": True})
@@ -1516,6 +1563,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(200, {"results": self.station.upload_last(body.get("tanks") or [])})
             if path == "/api/settings":
                 return self._json(200, {"settings": self.station.save_settings(body)})
+            if path.startswith("/api/sdms/"):
+                return self._json(202, {"sdms": self.station.sdms.act(path[len("/api/sdms/"):], body)})
             if path == "/api/auto/check":
                 return self._json(200, self.station.auto.check(str(body.get("invoice_no") or ""), body.get("plan") or {}))
             if path == "/api/auto/takeover":
@@ -1534,6 +1583,20 @@ class Handler(BaseHTTPRequestHandler):
             msg = "the server's disk is full" if isinstance(exc, OSError) and exc.errno == 28 else type(exc).__name__
             return self._json(500, {"error": f"That didn't work on the server ({msg})."})
         self._json(404, {"error": "Not found."})
+
+    def _sdms_file(self, path: str):
+        folder = self.station.sdms.shots_dir()
+        if path == "/api/sdms/pictures.zip":
+            from .sdms import zip_shots
+            report = None
+            if (folder / "report.json").exists():
+                report = json.loads((folder / "report.json").read_text())
+            return self._send(200, zip_shots(folder, report), "application/zip")
+        name = path[len("/api/sdms/shot/"):]
+        f = folder / f"{name}.png"
+        if not re.fullmatch(r"[0-9a-z-]{1,60}", name) or not f.exists():
+            return self._json(404, {"error": "No such picture."})
+        return self._send(200, f.read_bytes(), "image/png")
 
     def _capture(self, tanks, upload, decantation):
         try:
@@ -1569,6 +1632,7 @@ def main(argv=None) -> int:
     threading.Thread(target=station.pumps.run, args=(stop,), daemon=True, name="pumps").start()   # (asleep until started)
     threading.Thread(target=station.status.loop, args=(stop,), daemon=True, name="status").start()
     threading.Thread(target=station.auto.photo_loop, args=(stop,), daemon=True, name="photo").start()
+    threading.Thread(target=station.sdms.watch_invoices, args=(stop,), daemon=True, name="sdms-invoices").start()
     hosts = os.environ.get("TANK_STOCK_HOSTS", "").split(",")
     users = os.environ.get("TANK_STOCK_USERS", "").split(",")
     httpd = make_server(station, args.port, hosts, users)
