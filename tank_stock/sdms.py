@@ -37,7 +37,7 @@ import re
 import sys
 import time
 import zipfile
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 ORIGIN = "https://utkarsh.indianoil.co.in"
@@ -93,8 +93,12 @@ def parse_day(text: str) -> date | None:
     return None
 
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
 def today() -> date:
-    return datetime.now().astimezone().date()
+    """Today in India (the server's clock may be UTC)."""
+    return datetime.now(IST).date()
 
 
 def shortage_values(columns: list[str], rows: list[list[str]]) -> list[float] | None:

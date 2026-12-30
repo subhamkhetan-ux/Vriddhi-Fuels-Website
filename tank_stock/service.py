@@ -1632,6 +1632,7 @@ def main(argv=None) -> int:
     threading.Thread(target=station.pumps.run, args=(stop,), daemon=True, name="pumps").start()   # (asleep until started)
     threading.Thread(target=station.status.loop, args=(stop,), daemon=True, name="status").start()
     threading.Thread(target=station.auto.photo_loop, args=(stop,), daemon=True, name="photo").start()
+    threading.Thread(target=station.sdms.watch_invoices, args=(stop,), daemon=True, name="sdms-invoices").start()
     hosts = os.environ.get("TANK_STOCK_HOSTS", "").split(",")
     users = os.environ.get("TANK_STOCK_USERS", "").split(",")
     httpd = make_server(station, args.port, hosts, users)

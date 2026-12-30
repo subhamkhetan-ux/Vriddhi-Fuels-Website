@@ -4,8 +4,10 @@ results and pictures kept for the page.
 
 Placing an indent goes in two steps: "check" (a read-only look at the
 indents already open for that day) and then "place", only for that checked
-request, within 10 minutes. The optional auto-acknowledgement (our own TT's
-receipt, as its ACK message goes) is a switch on the page, off unless set.
+request, within 10 minutes. Two switches on the page, off unless set:
+auto-acknowledgement (our own TT's receipt, as its ACK message goes) and
+auto-indent (a new invoice for our own TT in the decant app places its next
+indent: HS 22 KL for that day, once per invoice).
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ import sys
 import threading
 import time
 import traceback
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from . import sdms
@@ -27,6 +29,9 @@ from . import sdms
 TIMEOUTS = {"ack": 300, "indents": 240, "check": 240, "status": 420, "place": 300, "train": 480}
 PREPARED_S = 600
 OWN_TTS = ("OD23U8210",)
+AUTO_INDENT = {"product": "HS", "kl": 22.0, "transport": False}    # our own TT's next indent, that day
+AUTO_INDENT_LOOK_S = 60                # how often the decant app's new invoices are looked at
+AUTO_INDENT_BACK_S = 12 * 3600         # an invoice older than this places nothing (the server was off)
 LABELS = {"ack": "acknowledging a receipt", "indents": "reading the open indents",
           "status": "reading the indents' status", "check": "checking the indents open that day",
           "place": "placing an indent", "train": "the training run"}
@@ -95,6 +100,7 @@ class SdmsTasks:
         self.prepared = None                   # the checked indent waiting for "Place"
         self._lock = threading.Lock()
         self._turn = threading.Lock()
+        self._auto_reqs: set[str] = set()      # auto-indents started here (one try per invoice)
 
     # ---- files ----
     def _json(self, name: str, default):
@@ -111,9 +117,15 @@ class SdmsTasks:
     def auto_ack(self) -> bool:
         return bool(self._json("sdms-settings.json", {}).get("auto_ack"))
 
-    def set_auto_ack(self, on) -> dict:
+    @property
+    def auto_indent(self) -> bool:
+        return bool(self._json("sdms-settings.json", {}).get("auto_indent"))
+
+    def set_switch(self, name: str, on) -> dict:
         d = self._json("sdms-settings.json", {})
-        d["auto_ack"] = bool(on)
+        if name == "auto_indent" and on and not d.get("auto_indent"):
+            d["auto_indent_since"] = datetime.now(timezone.utc).isoformat(timespec="seconds")   # (none before)
+        d[name] = bool(on)
         (self.home / "sdms-settings.json").write_text(json.dumps(d))
         return self.view()
 
@@ -127,7 +139,8 @@ class SdmsTasks:
         prepared = None
         if self.prepared and time.time() < self.prepared["until"]:
             prepared = {k: v for k, v in self.prepared.items() if k != "req"}
-        return {"login_saved": self.login_saved(), "auto_ack": self.auto_ack, "busy": self.busy,
+        return {"login_saved": self.login_saved(), "auto_ack": self.auto_ack, "auto_indent": self.auto_indent,
+                "busy": self.busy,
                 "waiting": self.waiting, "results": self.results, "prepared": prepared,
                 "latch": [{"key": k, "kind": kind, **v} for k, kind, v in recent]}
 
@@ -167,7 +180,9 @@ class SdmsTasks:
     # ---- the page's buttons ----
     def act(self, action: str, body: dict) -> dict:
         if action == "auto":
-            return self.set_auto_ack(body.get("on"))
+            return self.set_switch("auto_ack", body.get("on"))
+        if action == "auto_indent":
+            return self.set_switch("auto_indent", body.get("on"))
         if action == "ack":
             inv = str(body.get("invoice") or "").strip()
             tt = str(body.get("tt") or "").strip().upper()
@@ -221,6 +236,65 @@ class SdmsTasks:
         self.results["place"] = {**self._task("place", out, req=p["req"], product=p["product"], kl=f"{p['kl']:g}",
                                              date=p["date"], transport=p["transport"]),
                                  "asked": {k: p[k] for k in ("product", "kl", "date", "transport")}}
+
+    # ---- auto-indent: our own TT's new invoice places its next indent ----
+    def watch_invoices(self, stop: threading.Event) -> None:
+        while not stop.wait(AUTO_INDENT_LOOK_S):
+            try:
+                self.check_invoices()
+            except Exception:  # noqa: BLE001 - the next look tries again
+                traceback.print_exc()
+
+    def check_invoices(self) -> list[str]:
+        """Our own TT's invoices new since the switch went on: an indent each (started)."""
+        s = self._json("sdms-settings.json", {})
+        if not s.get("auto_indent") or not self.login_saved():
+            return []
+        since = datetime.now(timezone.utc) - timedelta(seconds=AUTO_INDENT_BACK_S)
+        try:
+            since = max(since, datetime.fromisoformat(s.get("auto_indent_since") or ""))
+        except ValueError:
+            pass
+        latch = self._json("sdms-state.json", {}).get("indent_so") or {}
+        own = {sdms._norm(t) for t in OWN_TTS}
+        started = []
+        for row in self.st.decant.new_invoices(since):
+            inv = str(row.get("invoice_no") or "")
+            req = f"inv-{inv}"
+            if (not inv or row.get("dismissed") or sdms._norm(row.get("tt_no") or "") not in own
+                    or req in latch or req in self._auto_reqs):
+                continue
+            self._auto_reqs.add(req)               # (one try: a failure is told, never retried)
+            self._start("place", lambda out, inv=inv, tt=row.get("tt_no"): self._auto_place(out, inv, tt),
+                        wait=True)
+            started.append(inv)
+        return started
+
+    def _auto_place(self, out: Path, invoice: str, tt: str) -> None:
+        day = sdms.today().strftime("%d/%m/%Y")
+        p = AUTO_INDENT
+        res = self._task("place", out, req=f"inv-{invoice}", product=p["product"], kl=f"{p['kl']:g}",
+                         date=day, transport=p["transport"])
+        res["asked"] = {"product": p["product"], "kl": p["kl"], "date": day, "transport": False,
+                        "auto": True, "invoice": invoice}
+        self.results["place"] = res
+        what = f"{p['product']} {p['kl']:g} KL for {day} (after {tt} invoice {invoice})"
+        if res.get("ok") and res.get("so"):
+            text = (f"{'✅' if res.get('verified') else '⚠️'} SDMS Pro: indent placed by itself — {what}: "
+                    f"SO {res['so']}{'' if res.get('verified') else ', not seen in recent indents yet: check it'}.")
+        elif res.get("ok"):
+            text = f"⚠️ SDMS Pro: the indent {what} was submitted but no SO number showed: check recent indents."
+        else:
+            text = (f"⚠️ SDMS Pro: the indent {what} wasn't placed: {res.get('error') or 'no reason given'}. "
+                    "It isn't tried again: place it on the SDMS page if it is still needed.")
+        pics = sorted(out.glob("error-*.png")) or sorted(out.glob("09-*.png"))
+        try:
+            if pics:
+                self.st.notify_photo(pics[0].read_bytes(), text)
+            else:
+                self.st.notify(text)
+        except Exception:  # noqa: BLE001 - Telegram is a nice-to-have
+            pass
 
     # ---- acknowledging (the page, and the automatic one) ----
     def acknowledge(self, invoice: str, vehicle: str, invoice_date: str = "", own: bool = True,

@@ -264,6 +264,15 @@ The tasks:
 - **Optional:** a switch acknowledges OD23U8210 by itself when the
   automatic decantation sends its `IOCL ACK4` message. It is off unless
   switched on, and Telegram says how it went.
+- **Optional: Auto-indent for our TT.** When a new OD23U8210 invoice
+  comes into the decant app, the server places its next indent by itself:
+  HS 22 KL for the same day, with the transporter box unticked.
+  - The server looks at the decant app's new invoices every minute.
+  - It places one indent per invoice, even if one is already open that
+    day. A failed try isn't repeated: Telegram tells you, and you place it
+    on the page.
+  - Invoices from before the switch went on, or more than 12 h old, place
+    nothing.
 
 Safety rules:
 - **One task at a time.** Each task runs in its own process with its own

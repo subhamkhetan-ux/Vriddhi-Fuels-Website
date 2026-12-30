@@ -442,3 +442,34 @@ def test_the_task_process_answers_in_json(tmp_path):
     pytest.importorskip("playwright.sync_api")
     res = sdms_tasks.run_task("indents", tmp_path, None, 60)          # (no login saved here)
     assert res["ok"] is False and "isn't saved" in res["error"]
+
+
+def test_auto_indent_places_our_tts_next_indent_once_per_new_invoice(tmp_path):
+    """Switched on: each new OD23U8210 invoice in the decant app places HS 22 KL
+    for that day, once (never again for it, nor for invoices from before the switch)."""
+    from datetime import datetime, timedelta, timezone
+    runs, told, asked = [], [], []
+    t = _tasks(tmp_path, runs, told)
+    later = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
+    rows = [{"invoice_no": "7014900001", "tt_no": "OD 23 U 8210", "created_at": later},
+            {"invoice_no": "7014900002", "tt_no": "OD15D2442", "created_at": later},              # a transport TT
+            {"invoice_no": "7014900003", "tt_no": "OD23U8210", "dismissed": True, "created_at": later}]
+
+    def new_invoices(since):
+        asked.append(since)
+        return rows
+    t.st.decant = SimpleNamespace(new_invoices=new_invoices)
+    assert t.check_invoices() == [] and asked == []                         # off: nothing looked at
+    t.act("auto_indent", {"on": True})
+    assert t.view()["auto_indent"]
+    assert t.check_invoices() == ["7014900001"]
+    assert asked[-1] >= datetime.now(timezone.utc) - timedelta(minutes=1)   # (only from the switch on)
+    _idle(t)
+    task, kw = runs[-1]
+    assert task == "place" and kw["req"] == "inv-7014900001" and kw["product"] == "HS" and kw["kl"] == "22"
+    assert kw["date"] == f"{sdms.today():%d/%m/%Y}" and not kw["transport"]
+    assert t.results["place"]["asked"]["auto"] and any("indent placed by itself" in m and "SO 0917899999" in m for m in told)
+    assert t.check_invoices() == [] and len(runs) == 1                      # once per invoice
+    t.act("auto_indent", {"on": False})
+    rows.append({"invoice_no": "7014900004", "tt_no": "OD23U8210", "created_at": later})
+    assert t.check_invoices() == [] and len(runs) == 1

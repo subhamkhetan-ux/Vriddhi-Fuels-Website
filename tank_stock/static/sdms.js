@@ -101,6 +101,11 @@
     }
     $("autoAck").checked = s.auto_ack;
     $("autoAck").disabled = !s.login_saved;
+    $("autoIndent").checked = s.auto_indent;
+    $("autoIndent").disabled = !s.login_saved;
+    $("autoIndentNote").textContent = s.auto_indent
+      ? "On: once per invoice, even if an indent is open that day; Telegram tells how it went."
+      : "Off: indents are placed only from here.";
     const r = s.results || {};
 
     draw("ackResult", r.ack, (box, res) => {
@@ -166,6 +171,7 @@
       if (!res.asked) return errorBox(box, res, "Couldn't check that day's indents");
       if (!res.ok) return errorBox(box, res, "The indent wasn't placed");
       box.className = `result ${res.so && res.verified ? "ok" : "bad"}`;
+      if (res.asked.auto) box.appendChild(el("div", "meta", `By itself, after invoice ${res.asked.invoice}: ${res.asked.product} ${res.asked.kl} KL for ${res.asked.date}`));
       box.appendChild(el("div", "", res.so ? `${res.verified ? "✅" : "⚠️"} Indent placed: SO ${res.so}${res.verified ? " (seen in recent indents)" : " — not seen in recent indents yet: check it"}`
         : `⚠️ Submitted, but no SO number showed: check recent indents before placing it again. ${(res.messages || []).join(" · ")}`));
       box.appendChild(meta(res));
@@ -257,6 +263,13 @@
     act("ack", { invoice: inv, tt, transport: ackKind === "transport", approved: $("ackApprove").checked });
   });
   $("autoAck").addEventListener("change", (e) => act("auto", { on: e.target.checked }));
+  $("autoIndent").addEventListener("change", (e) => {
+    if (e.target.checked && !confirm("Place an indent (HS 22 KL, same day) in SDMS Pro by itself each time a new OD23U8210 invoice comes in?")) {
+      e.target.checked = false;
+      return;
+    }
+    act("auto_indent", { on: e.target.checked });
+  });
 
   // ---- indents ----
   $("indentsGo").addEventListener("click", () => act("indents"));
