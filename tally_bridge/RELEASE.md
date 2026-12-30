@@ -1,3 +1,11 @@
+Version **1.5.8** reads each new bill by itself on a Tally whose Day Book keeps to one date:
+
+- **What 1.5.7 found.** The office's Tally gives its Day Book for the one date Tally is on, however the dates are sent. Only the voucher collection returned other dates, and 1.5.7 then set it aside because a few minor fields were missing. Each saved bill again cost the whole voucher list (over two seconds) and a whole day's Day Book.
+- **Quicker ways to ask for one date.** The bridge now also tries a Day Book taken from a given date, one with its period set inside the report, and the vouchers of a single date. It keeps the first that returns complete bills within a second.
+- **A few missing minor fields no longer rule a way out** when nothing better works. Amounts, quantity, rate, customer and vehicle must still match exactly.
+- **Checked at every start**, also right after a restart. The Activity page shows the result of each way.
+- No SQL change. Open the app and choose **Update now**.
+
 Version **1.5.7** brings bills made in Tally to the app quickly again:
 
 - **Bills of every date are read.** Tally's Day Book could keep to the one date Tally itself was on, whatever date the bridge asked for. Bills of another date were then *listed but not returned*, sometimes for hours, and the Activity page said *This Tally does not filter its Day Book*. The bridge now tries several ways of asking at each start, with bills it already holds from different days, and keeps the first that works. The Activity page says which.

@@ -203,7 +203,9 @@ class Worker:
         changed = [i for g, i in current.items() if g not in optional and (g in refresh or g not in known
                    or i[2] != known[g]["alter_id"] or known[g]["deleted"])]
         if not getattr(self.tally, "dated", True):
-            self.tally.settle_dates(self.store.samples(kind))
+            self.tally.settle_dates(self.store.samples(kind), self.store.get("way"))
+            if self.tally.dated:
+                self.store.set("way", self.tally.way)
         filters = getattr(self.tally, "filters", True)
         if filters is None or filters and getattr(self.tally, "quick", True) is None:
             same = next((g for g, i in current.items() if g not in optional and g in known
@@ -557,8 +559,8 @@ class Worker:
         moved, stored, mark = self.changed_in_tally(), self.store.get("mark"), self.pending_mark
         light = getattr(self.tally, "quick", None) is True and None not in (mark, stored) and mark >= stored
         done = False
-        if light and not bootstrap and not asked:
-            self.relist = self.relist or self.initial_scan
+        # Every start lists the days once, and proves with held bills how this Tally is to be asked.
+        if light and not bootstrap and not asked and not self.initial_scan:
             echo = any(t <= self.clock() for _, times in self.echoes for t in times)
             if not moved and self.unread_due():
                 self.read_unread("Voucher")

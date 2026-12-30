@@ -2206,26 +2206,36 @@ def test_a_slow_tally_is_given_longer_pauses(store):
 
 
 class OwnDay(Desk):
-    """A Tally whose Day Book keeps to the date Tally itself is on, unless the dates come as `heeds` says."""
+    """A Tally whose Day Book keeps to the date Tally itself is on, unless asked as `heeds` says: one of
+    tally.WAYS as (how, date form). `year`: how long going through the whole year takes."""
     def __init__(self, heeds, **kw):
-        super().__init__(**kw); self.heeds, self.on = heeds, "20261018"
+        super().__init__(**kw); self.heeds, self.on, self.took, self.partial = heeds, "20261018", [], False
         for v, day in zip(self.vouchers, ("20261015", "20261016", "20261017", "20261018", "20261019")): v.find("DATE").text = day
     def post(self, xml):
-        import datetime as dt
-        q = parse(xml)
-        if q.findtext(".//ID") != "Day Book" and q.findtext(".//REPORTNAME") != "Day Book":
-            if q.find(".//COLLECTION/FETCH") is None: return super().post(xml)
-            self.asked.append("lines")
-            import re, xml.etree.ElementTree as ET
-            f = q.findtext(".//SYSTEM"); one, low, high = (re.search(x, f) for x in (r"\$MasterID = (\d+)", r"\$AlterID > (\d+)", r"\$AlterID <= (\d+)"))
-            return b"<E><COLLECTION>" + b"".join(ET.tostring(v) for v in self.vouchers if self.heeds == "collection" and (
-                v.findtext("MASTERID") == one[1] if one else int(low[1]) < int(v.findtext("ALTERID")) <= int(high[1] if high else 9999))) + b"</COLLECTION></E>"
-        sv = q.find(".//SVFROMDATE"); form = "plain"
-        if sv.get("TYPE") == "Date": form = "marked" if sv.text.isdigit() else "months"
-        day = self.on
-        if form == self.heeds: day = sv.text if sv.text.isdigit() else dt.datetime.strptime(sv.text, "%d-%b-%Y").strftime("%Y%m%d")
-        self.hidden = {v.findtext("GUID") for v in self.vouchers if v.findtext("DATE") != day}
-        return super().post(xml)
+        import datetime as dt, re, xml.etree.ElementTree as ET
+        q = parse(xml); f = q.findtext(".//SYSTEM") or ""
+        report = "Day Book" in (q.findtext(".//ID"), q.findtext(".//REPORTNAME"))
+        lines = q.find(".//COLLECTION/FETCH") is not None
+        if not report and not lines: return super().post(xml)
+        sv = q.find(".//SVFROMDATE")
+        of = q.findtext(".//CHILDOF") or next((e.text for e in q.iter("LOCAL") if "Child Of" in e.text), "") or next((e.text for e in q.iter("SET")), "")
+        how = "date" if q.find(".//CHILDOF") is not None else "year" if lines else "child" if "Child Of" in of else "set" if of else "sent"
+        given = re.search(r'"([^"]+)"', of)[1] if of else sv.text
+        form = "words" if not given.isdigit() else "plain" if how == "sent" and sv.get("TYPE") != "Date" else "digits"
+        day = given if given.isdigit() else dt.datetime.strptime(given, "%d-%b-%Y").strftime("%Y%m%d")
+        self.took.append(how)
+        if (how, form) != self.heeds: day = self.on if report else None
+        if report:
+            self.hidden = {v.findtext("GUID") for v in self.vouchers if v.findtext("DATE") != day}
+            return super().post(xml)
+        one, low, high = (re.search(x, f) for x in (r"\$MasterID = (\d+)", r"\$AlterID > (\d+)", r"\$AlterID <= (\d+)"))
+        out = [copy.deepcopy(v) for v in self.vouchers if day and (how == "year" or v.findtext("DATE") == day) and (
+            v.findtext("MASTERID") == one[1] if one else int(low[1]) < int(v.findtext("ALTERID")) <= int(high[1] if high else 9999))]
+        for v in out if self.partial else []:
+            for a in v.iter("ACCOUNTINGALLOCATIONS.LIST"):
+                for e in list(a):
+                    if e.tag not in ("LEDGERNAME", "AMOUNT"): a.remove(e)
+        return b"<E><COLLECTION>" + b"".join(ET.tostring(v) for v in out) + b"</COLLECTION></E>"
     def make(self, day="20261019"):
         super().make(); self.vouchers[-1].find("DATE").text = day
 
@@ -2234,7 +2244,12 @@ def held_from(store, server):
     store.stage([object_data("Voucher", v) for v in server.vouchers]); store.uploaded(store.upload_batch())
 
 
-@pytest.mark.parametrize("heeds,way", [("marked", 0), ("months", 1), ("plain", 2), ("collection", 3)])
+def ways():
+    from tally_bridge.tally import WAYS
+    return [(w[1:], n) for n, w in enumerate(WAYS)]
+
+
+@pytest.mark.parametrize("heeds,way", ways())
 def test_the_bridge_finds_how_this_tally_takes_dates_and_reads_bills_of_any_day(store, heeds, way):
     server, logged = OwnDay(heeds), []
     held_from(store, server); w, clock = at_desk(store, server, log=logged.append)
@@ -2242,10 +2257,37 @@ def test_the_bridge_finds_how_this_tally_takes_dates_and_reads_bills_of_any_day(
     assert w.tally.dated and w.tally.way == way and w.tally.quick is True and any("any date" in x for x in logged)
     server.asked.clear(); server.make("20261019"); server.make("20261018"); w.run_for(10)  # Tally itself is on the 18th
     assert {"guid-0006", "guid-0007"} <= set(store.known("Voucher")) and "list" not in server.asked
+    # The next start begins with the way that worked.
+    server.took.clear(); w, clock = at_desk(store, server); w.run_for(5)
+    assert w.tally.way == way and set(server.took) == {heeds[0]}
+
+
+def test_the_office_tally_of_december_is_read_bill_by_bill(store):
+    """What the office's log of 31 Dec showed: only the collection gives other dates, and it leaves out
+    a few fields. It is used all the same, never the list and the whole day for each bill."""
+    server, logged = OwnDay(("date", "words")), []; server.partial = True
+    held_from(store, server); w, clock = at_desk(store, server, log=logged.append); w.run_for(20)
+    assert w.tally.quick is True and w.tally.filters is True
+    checks = next(x for x in logged if x.startswith("Asking Tally for bills of other dates"))
+    assert "marked dates 1/" in checks and "the vouchers of a date 4/4" in checks and len(checks) < 1200
+    server.asked.clear(); server.took.clear()
+    for day in ("20261019", "20261018", "20261019"): server.make(day); w.run_for(30)
+    assert len(store.known("Voucher")) == 8 and not {"list", "whole", "by guid"} & set(server.asked) and set(server.took) == {"date"}
+
+
+def test_a_slow_way_is_used_only_when_no_quick_one_works(store):
+    server = OwnDay(("year", "digits")); held_from(store, server); w, clock = at_desk(store, server)
+    post = server.post
+    def slow(xml):
+        n = len(server.took); r = post(xml)
+        if server.took[n:] == ["year"]: clock[0] += 2.3
+        return r
+    server.post = slow; w.run_for(40)
+    assert w.tally.dated and w.tally.way == 9
 
 
 def test_a_tally_that_takes_no_dates_at_all_is_said_so_and_read_as_far_as_it_goes(store):
-    server, logged = OwnDay("none"), []
+    server, logged = OwnDay(None), []
     held_from(store, server); w, clock = at_desk(store, server, log=logged.append); w.run_for(20)
     assert w.tally.dated is False and w.tally.quick is False and any("one date only" in x for x in logged)
     server.make("20261018"); w.run_for(60)
@@ -2255,13 +2297,13 @@ def test_a_tally_that_takes_no_dates_at_all_is_said_so_and_read_as_far_as_it_goe
 
 
 def test_one_bill_deleted_since_does_not_spoil_the_check_of_dates(store):
-    server = OwnDay("marked"); held_from(store, server); del server.vouchers[2]
+    server = OwnDay(("sent", "digits")); held_from(store, server); del server.vouchers[2]
     w, clock = at_desk(store, server); w.run_for(20)
     assert w.tally.dated and w.tally.way == 0
 
 
 def test_a_check_of_dates_that_failed_is_made_again_later(store):
-    server = OwnDay("none"); held_from(store, server); w, clock = at_desk(store, server); w.run_for(20)
+    server = OwnDay(None); held_from(store, server); w, clock = at_desk(store, server); w.run_for(20)
     assert w.tally.dated is False
-    server.heeds = "marked"; server.make("20261019"); w.run_for(3700); server.make("20261018"); w.run_for(60); server.make("20261019"); w.run_for(60)
+    server.heeds = ("sent", "digits"); server.make("20261019"); w.run_for(3700); server.make("20261018"); w.run_for(60); server.make("20261019"); w.run_for(60)
     assert w.tally.dated and w.tally.quick is True and len(store.known("Voucher")) == 8

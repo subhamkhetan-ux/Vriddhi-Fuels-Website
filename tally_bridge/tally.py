@@ -27,15 +27,29 @@ REPORTS = {"daybook": "Day Book", "ledger": "Ledger Vouchers", "trial_balance": 
            "payables": "Bills Payable", "stock": "Stock Summary", "cash_bank": "Cash/Bank Summary"}
 
 
-# How a period is written for the Day Book. Tally's own samples mark the dates with TYPE="Date"; unmarked,
-# as the bridge sent them before 1.5.7, a Tally can ignore them and give the vouchers of the date Tally
-# itself is on. settle_dates() finds the first of these that returns vouchers of any date. The last one is
-# not the Day Book but the voucher collection with its lines: it goes through the whole year each time.
-WAYS = ("marked dates (20261231)", "marked dates (31-Dec-2026)", "plain dates", "the voucher collection, which is slower")
-COLLECTION = 3
+# How a date is asked for. A Day Book sets its own period to the date Tally itself is on, so on the office's
+# Tally the dates sent with the request (the first three ways) are ignored, however they are written.
+# settle_dates() finds the quickest of these that returns vouchers of any date. (name, how, date form):
+#   sent  the request's SVFROMDATE/SVTODATE      child  the Day Book's vouchers taken from that date
+#   set   the period set inside the Day Book     date   the voucher collection of that date, with its lines
+#   year  the voucher collection of the whole year, with its lines: always slow, the last resort
+WAYS = (("marked dates", "sent", "digits"), ("marked dates in words", "sent", "words"), ("plain dates", "sent", "plain"),
+        ("the Day Book of a date", "child", "words"), ("the Day Book of a date in digits", "child", "digits"),
+        ("a Day Book period", "set", "words"), ("a Day Book period in digits", "set", "digits"),
+        ("the vouchers of a date", "date", "words"), ("the vouchers of a date in digits", "date", "digits"),
+        ("the vouchers of the year", "year", "digits"))
+QUICK = 1.0  # a way that takes longer than this (seconds) is used only if no other is quicker
 LINES = ("AllLedgerEntries.*", "AllLedgerEntries.BillAllocations.*", "LedgerEntries.*", "LedgerEntries.BillAllocations.*",
          "AllInventoryEntries.*", "AllInventoryEntries.BatchAllocations.*", "AllInventoryEntries.AccountingAllocations.*")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def in_words(day):
+    return f"{day.day}-{MONTHS[day.month - 1]}-{day.year}"
+
+
+def days_between(start, end):
+    return [start + dt.timedelta(days=n) for n in range((end - start).days + 1)]
 
 
 class TallyProblem(RuntimeError):
@@ -107,7 +121,7 @@ def yes(value):
     return str(value).lower() in ("yes", "true", "1")
 
 
-def export_request(company, kind, methods="*", formula=None, since=None, fetch=()):
+def export_request(company, kind, methods="*", formula=None, since=None, fetch=(), of=None):
     if kind not in KINDS + ("Company", "Ledger", "StockItem", "VoucherType"):
         raise ValueError("Unknown Tally collection")
     e = ET.Element("ENVELOPE")
@@ -130,6 +144,8 @@ def export_request(company, kind, methods="*", formula=None, since=None, fetch=(
         tag(col, "NATIVEMETHOD", method)
     for lines in fetch:
         tag(col, "FETCH", lines)
+    if of:
+        tag(col, "CHILDOF", of)
     if formula:
         tag(col, "FILTERS", "VFBridgeFilter")
         tag(msg, "SYSTEM", formula, TYPE="Formulae", NAME="VFBridgeFilter")
@@ -649,9 +665,9 @@ class Tally:
             raise TallyProblem("Company GUID changed. Sync paused for restore or financial-year review.")
         return matches[0]
 
-    def collection(self, kind, methods="*", formula=None, identities=True, since=None, fetch=()):
-        what = "the voucher list" + ("" if since else " of the whole year") if kind == "Voucher" else "a " + kind + " check"
-        root = parse(self.ask(export_request(self.company, kind, methods, formula, since, fetch), what))
+    def collection(self, kind, methods="*", formula=None, identities=True, since=None, fetch=(), of=None, what=None):
+        name = "the voucher list" + ("" if since else " of the whole year") if kind == "Voucher" else "a " + kind + " check"
+        root = parse(self.ask(export_request(self.company, kind, methods, formula, since, fetch, of), what or name))
         col = root.find(".//COLLECTION")
         if col is None:
             raise TallyProblem("Tally did not return a complete collection")
@@ -676,36 +692,66 @@ class Tally:
         return self.collection("Voucher", META, " OR ".join("$GUID = " + literal(g) for g in guids))
 
     def period(self, sv, start, end):
+        form = WAYS[self.way][2]
         for k, day in (("SVFROMDATE", start), ("SVTODATE", end)):
-            if self.way == 1:
-                tag(sv, k, f"{day.day}-{MONTHS[day.month - 1]}-{day.year}", TYPE="Date")
+            if form == "words":
+                tag(sv, k, in_words(day), TYPE="Date")
             else:
-                tag(sv, k, day.strftime("%Y%m%d"), **({} if self.way == 2 else {"TYPE": "Date"}))
+                tag(sv, k, day.strftime("%Y%m%d"), **({} if form == "plain" else {"TYPE": "Date"}))
 
-    def settle_dates(self, samples):
-        """Find a way of asking that returns vouchers of any date, not just of the date Tally is on:
-        tried with one held voucher of each of several dates (Store.samples), which must come back
-        alone and with the same bill."""
+    def literal_date(self, day):
+        return '$$Date:"' + (in_words(day) if WAYS[self.way][2] == "words" else day.strftime("%Y%m%d")) + '"'
+
+    def settle_dates(self, samples, first=None):
+        """Find the quickest way of asking that returns vouchers of any date, not just of the date
+        Tally is on: tried with one held voucher of each of several dates (Store.samples), which must
+        come back alone and with the same bill. `first`: the way that worked last time."""
         if len(samples) < 2 or self.dated or self.dated is False and self.clock() - self.dated_at < 3600:
             return  # nothing to compare yet, settled, or tried within the hour
         again, self.dated_at = self.dated is False, self.clock()
-        for self.way in range(len(WAYS)):
-            back = 0
+        need = max(2, len(samples) - 1)  # one may have been deleted or re-dated since
+        best, notes, order = None, [], list(range(len(WAYS)))
+        if first in order:
+            order.insert(0, order.pop(order.index(first)))
+        for self.way in order:
+            if best and WAYS[self.way][1] == "year":
+                break
+            back, asked, why, lost, start = [], 0, "", [], self.spent
             for guid, master, alter, day, held in samples:
                 day = dt.datetime.strptime(day, "%Y%m%d").date()
+                asked += 1
                 try:
                     nodes = self.daybook_where(day, day, "$MasterID = " + str(int(master)), "a check of its dates")
-                except TallyProblem:
-                    continue
-                if [text(v, "GUID") for v in nodes] == [guid] and complete(nodes[0]) and (
-                        identity(nodes[0])[2] != alter or read_fuel(nodes[0])[0] == read_held(held)):
-                    back += 1
-            if back >= max(2, len(samples) - 1):  # one may have been deleted or re-dated since
-                self.dated = True
-                if again:
-                    self.quick = self.filters = None  # to be looked at anew
-                self.log("Tally gives vouchers of any date when asked with " + WAYS[self.way])
-                return
+                    if len(nodes) > 1:
+                        why = "gave others too"
+                    elif nodes and text(nodes[0], "GUID") == guid:
+                        if complete(nodes[0]) and (identity(nodes[0])[2] != alter or read_fuel(nodes[0])[0] == read_held(held)):
+                            back.append(day)
+                            if identity(nodes[0])[2] == alter:
+                                lost += [n for n in lacking(held.get("xml"), nodes[0]) if "LIST" in n and n not in lost]
+                        else:
+                            why = "gave part of a bill"
+                except TallyProblem as e:
+                    why = str(e)[:80]
+                if asked - len(back) > len(samples) - need:
+                    break
+            took = (self.spent - start) / asked
+            notes.append(f"{WAYS[self.way][0]} {len(back)}/{asked}" + (" (" + ", ".join(f"{d:%d-%b}" for d in back) + ")" if 0 < len(back) < need else "")
+                         + f" {took:.1f}s" + (" " + why if why else "") + (f" lacks {len(lost)} fields: " + ", ".join(lost)[:200] if lost else ""))
+            # A quick one before a complete one: what Tally's screen waits for matters most.
+            score = (took > QUICK, len(lost), took)
+            if len(back) >= need and (best is None or score < best[1]):
+                best = (self.way, score)
+                if not lost and took <= QUICK:
+                    break
+        if not again:
+            self.log("Asking Tally for bills of other dates: " + "; ".join(notes))
+        if best:
+            self.way, self.dated = best[0], True
+            # Just proven alone and right with several vouchers: no need to compare another.
+            self.filters, self.quick = True, None
+            self.log("Tally gives vouchers of any date when asked for " + WAYS[self.way][0])
+            return
         self.way, self.dated, self.quick, self.filters = 0, False, False, False
         if not again:
             self.log("Tally gave vouchers of one date only, however it was asked: bills of other dates may come late")
@@ -713,6 +759,8 @@ class Tally:
     def daybook(self, start, end):
         """Tally's Day Book export: the same complete vouchers as a Day Book XML file.
         A collection export with NativeMethod * omits ledger and inventory lines."""
+        if WAYS[self.way][1] in ("child", "set"):
+            return [v for day in days_between(start, end) for v in self.daybook_where(day, day, None, "a whole day's Day Book")]
         env = ET.Element("ENVELOPE")
         tag(ET.SubElement(env, "HEADER"), "TALLYREQUEST", "Export Data")
         desc = ET.SubElement(ET.SubElement(ET.SubElement(env, "BODY"), "EXPORTDATA"), "REQUESTDESC")
@@ -732,8 +780,13 @@ class Tally:
         documented report filter (Collection : Default : Add : Filter), scoped to this request.
         A report keeps to its period; a voucher COLLECTION goes through the whole year whatever
         period it is given, so this is the light way to ask."""
-        if self.way == COLLECTION:
-            nodes = self.collection("Voucher", ("*",) + META, formula, fetch=LINES)
+        how = WAYS[self.way][1]
+        if how in ("date", "year"):
+            nodes = self.collection("Voucher", ("*",) + META, formula, fetch=LINES, of=self.literal_date(start) if how == "date" else None, what=what)
+            for v in nodes:  # an invoice holds its lines once, as in Tally's own export
+                if filled(v, "LEDGERENTRIES.LIST"):
+                    for copy_ in v.findall("ALLLEDGERENTRIES.LIST"):
+                        v.remove(copy_)
             return [v for v in nodes if start <= voucher_date(v) <= end and not yes(text(v, "ISOPTIONAL"))]
         env = ET.Element("ENVELOPE")
         h = ET.SubElement(env, "HEADER")
@@ -747,9 +800,16 @@ class Tally:
         msg = ET.SubElement(ET.SubElement(desc, "TDL"), "TDLMESSAGE")
         report = ET.SubElement(msg, "REPORT", NAME="Day Book", ISMODIFY="Yes", ISFIXED="No",
                                ISINITIALIZE="No", ISOPTION="No", ISINTERNAL="No")
-        tag(report, "LOCAL", "Collection : Default : Add : Filter : VFBridgeOnly")
+        if how == "child":
+            tag(report, "LOCAL", "Collection : Default : Child Of : " + self.literal_date(start))
+        elif how == "set":  # the report's own variables: the period on Tally's screen is not touched
+            tag(report, "SET", "SVFromDate : " + self.literal_date(start))
+            tag(report, "SET", "SVToDate : " + self.literal_date(end))
+        if formula:
+            tag(report, "LOCAL", "Collection : Default : Add : Filter : VFBridgeOnly")
         tag(report, "LOCAL", "Collection : Default : Add : Fetch : MasterID, AlterID, VoucherTypeName, VoucherNumber")
-        tag(msg, "SYSTEM", formula, TYPE="Formulae", NAME="VFBridgeOnly")
+        if formula:
+            tag(msg, "SYSTEM", formula, TYPE="Formulae", NAME="VFBridgeOnly")
         return list(parse(self.ask(ET.tostring(env, encoding="unicode"), what)).iter("VOUCHER"))
 
     def changed(self, after, until, start, end, enough=None):
@@ -758,8 +818,7 @@ class Tally:
         counter moved. None when Tally's answer shows that it did not filter."""
         formula = "$AlterID > " + str(int(after)) + (" AND $AlterID <= " + str(int(until)) if until else "")
         # Day by day, as the dates were proven; the collection is asked once.
-        days = [start + dt.timedelta(days=n) for n in range((end - start).days + 1)]
-        spans = [(start, end)] if self.way == COLLECTION else [(d, d) for d in reversed(days)]
+        spans = [(start, end)] if WAYS[self.way][1] == "year" else [(d, d) for d in reversed(days_between(start, end))]
         # A Tally that ignored the dates would give the same vouchers for each day: kept once.
         # Today comes first; when it explains all `enough` steps of the counter, yesterday is not asked.
         nodes = []
@@ -929,7 +988,7 @@ class Tally:
         day = voucher_date(v)
         copy_ = next((x for x in self.daybook(day, day) if text(x, "GUID") == text(v, "GUID")), None)
         if copy_ is None or identity(copy_) != identity(v):
-            raise NotSent(describe(v) + " is being saved in Tally")
+            raise NotSent(describe(v) + " is being saved in Tally, or Tally does not give its whole copy just now")
         return copy_
 
     def import_voucher(self, p, existing=None):
