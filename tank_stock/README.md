@@ -240,17 +240,23 @@ runs the IOCL SDMS Pro tasks on this server, on demand, so the SDMS password
 never leaves it. SDMS Pro only answers from India.
 
 The tasks:
-- **TT Acknowledgement.** Give the invoice; it is our TT OD23U8210, or a
-  transport TT that you approve for that invoice. It checks the row's
-  invoice, the TT and a shortage of 0, sets Vehicle Condition to Excellent,
-  presses Acknowledge once, then checks the status again.
-  - **Decanted** lists the decant app's decantations of today's and
-    yesterday's invoices (IST; by the invoice's date, else the day it was
-    decanted; read at most once a minute) that aren't acknowledged yet.
-    Older ones aren't listed (they are acknowledged already); one
-    acknowledged from here leaves the list. Tap one: the invoice, the TT
-    and Our TT / Transport TT fill in by themselves (a transport TT still
-    needs its approval ticked). Typing stays for an older one.
+- **TT Acknowledgement.** From the **Decanted** list only (no typing):
+  the decant app's decantations of today's and yesterday's invoices (IST;
+  by the invoice's date, else the day it was decanted; read at most once a
+  minute) not acknowledged yet. Older ones aren't listed (they are
+  acknowledged already); one acknowledged from here leaves the list.
+  - Tick one or several (the row ticks it too), tick the one approval for
+    the transport TTs among them, press **Acknowledge** and confirm.
+  - The server acknowledges each in turn in one SDMS Pro session: it
+    checks the row's invoice, the TT (the decant app's) and a shortage of
+    0, sets Vehicle Condition to Excellent, presses Acknowledge once, then
+    checks the status again. Once per invoice; at most 10 at once; only
+    invoices on the list. The page shows each one's result; Telegram gets
+    one text for the lot.
+  - Our TT OD23U8210 can also be acknowledged by itself when its
+    decantation's ACK message goes (the switch under the list).
+  - Telegram: a successful acknowledgement is a text message only; one
+    that didn't take comes with its picture.
 - **Open indents.** The dashboard's Open Indents, plus recent indents.
   - Recent indents show only Order Not Executed and Shipment Created at
     first. Chips switch to one of the two, or to All; the phone remembers

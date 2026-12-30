@@ -31,7 +31,7 @@ from pathlib import Path
 from . import sdms
 
 TIMEOUTS = {"ack": 300, "indents": 240, "check": 240, "status": 420, "place": 300, "train": 480, "login": 240,
-            "cancel": 360}
+            "cancel": 360, "ack_bulk": 300}
 KEEP_S = sdms.KEEP_S                                     # a kept session ends this long after its last task
 RECENT_S = 5 * 60                                        # the recent indents stay on the page this long
 USERNAME = re.compile(r"[0-9]{6,10}(_[0-9]{1,3})?")       # SDMS Pro's username: 0000338821_01
@@ -40,12 +40,13 @@ REFUSED = "didn't log in"                                # (sdms.py's words for 
 PREPARED_S = 600
 OWN_TTS = ("OD23U8210",)
 AUTO_INDENT = {"product": "HS", "kl": 22.0, "transport": False}    # our own TT's next indent, that day
-DECANTED_S = 60                        # the decant app's finished decantations: read again after
+DECANTED_S = 60
+BULK_MAX = 10                          # acknowledged at once, at most                        # the decant app's finished decantations: read again after
 AUTO_INDENT_LOOK_S = 60                # how often the decant app's new invoices are looked at
 AUTO_INDENT_BACK_S = 12 * 3600         # an invoice older than this places nothing (the server was off)
 LABELS = {"ack": "acknowledging a receipt", "indents": "reading the open indents",
           "status": "reading the indents' status", "check": "checking the indents open that day",
-          "place": "placing an indent", "train": "the training run", "cancel": "cancelling an indent", "login": "checking the new login"}
+          "place": "placing an indent", "train": "the training run", "cancel": "cancelling an indent", "ack_bulk": "acknowledging several", "login": "checking the new login"}
 
 
 def _now() -> str:
@@ -419,20 +420,8 @@ class SdmsTasks:
             return self.set_switch("auto_ack", body.get("on"))
         if action == "auto_indent":
             return self.set_switch("auto_indent", body.get("on"))
-        if action == "ack":
-            inv = str(body.get("invoice") or "").strip()
-            tt = str(body.get("tt") or "").strip().upper()
-            transport = bool(body.get("transport"))
-            if not inv.isdigit() or not 6 <= len(inv) <= 12:
-                raise ValueError("Invoice: the SAP invoice number (digits).")
-            if transport and not body.get("approved"):
-                raise ValueError("A transport TT's receipt needs your approval for this invoice: tick it.")
-            if not transport:
-                tt = tt or OWN_TTS[0]
-                if sdms._norm(tt) not in {sdms._norm(t) for t in OWN_TTS}:
-                    raise ValueError(f"{tt} isn't our own TT: choose Transport TT and approve it.")
-            known = next((r for r in self._decanted[1].get("rows") or [] if r.get("invoice") == inv), None)
-            self.acknowledge(inv, tt, (known or {}).get("date", ""), own=not transport)
+        if action == "ack_bulk":
+            self.acknowledge_many(body.get("invoices"), bool(body.get("approved")))
         elif action in ("indents", "status", "train"):
             self._start(action, lambda out: self._simple(action, out))
         elif action == "check":
@@ -583,6 +572,55 @@ class SdmsTasks:
         self._start("ack", job, wait=auto)
         return True
 
+    def acknowledge_many(self, invoices, approved: bool) -> None:
+        """Several of the Decanted list's invoices, one after another in one SDMS Pro session:
+        each checked and pressed as one acknowledgement is (once per invoice). Only invoices on
+        the list now, with the decant app's TT; a transport TT among them needs approved."""
+        listed = {r["invoice"]: r for r in self.decanted()["rows"]}
+        want = list(dict.fromkeys(str(i).strip() for i in invoices or [] if str(i).strip()))
+        if not want:
+            raise ValueError("Tick the TTs to acknowledge first.")
+        if len(want) > BULK_MAX:
+            raise ValueError(f"At most {BULK_MAX} at once.")
+        gone = [i for i in want if i not in listed]
+        if gone:
+            raise ValueError(f"Not in the Decanted list now (acknowledged already, or too old): {', '.join(gone)}. "
+                             "Refresh the page and tick them again.")
+        items = [listed[i] for i in want]
+        if any(not r["own"] for r in items) and not approved:
+            raise ValueError("Tick that you approve acknowledging these transport TTs' invoices.")
+        if any(not r.get("tt") for r in items):
+            raise ValueError("A ticked one has no TT in the decant app: acknowledge it by typing instead.")
+
+        def job(out: Path) -> None:
+            done = []
+            self.results["ack_bulk"] = {"at": _now(), "ok": True, "running": True, "items": done}
+            for n, r in enumerate(items):
+                if self.login_info().get("refused_at"):
+                    done.append({"invoice": r["invoice"], "tt": r["tt"], "ok": False, "error": "not tried: the login was refused"})
+                    continue
+                sub = out / f"_{n}"
+                sub.mkdir(exist_ok=True)
+                try:
+                    res = self._task("ack", sub, invoice=r["invoice"], vehicle=r["tt"], own=r["own"], date=r.get("date") or "")
+                except Exception as exc:  # noqa: BLE001 - the next one still goes
+                    traceback.print_exc()
+                    res = {"ok": False, "error": type(exc).__name__}
+                for pic in sub.glob("*.png"):          # its pictures, named by its invoice
+                    pic.replace(out / f"{r['invoice']}-{pic.name}")
+                shutil.rmtree(sub, ignore_errors=True)
+                done.append({"invoice": r["invoice"], "tt": r["tt"], "own": r["own"],
+                             **{k: res.get(k) for k in ("ok", "done", "already", "error", "shortage", "status")}})
+            self.results["ack_bulk"] = {"at": _now(), "ok": True, "items": done}
+            good = [d for d in done if d.get("ok") and (d.get("done") or d.get("already"))]
+            lines = [f"{'✅' if d in good else '⚠️'} {d['tt']} · invoice {d['invoice']}"
+                     + ("" if d in good else f": {d.get('error') or 'it does not say it took'}") for d in done]
+            try:                                         # one text for the lot
+                self.st.notify(f"SDMS Pro: {len(good)} of {len(done)} acknowledged — Excellent\n" + "\n".join(lines))
+            except Exception:  # noqa: BLE001 - Telegram is a nice-to-have
+                pass
+        self._start("ack_bulk", job)
+
     def _tell_auto(self, invoice, vehicle, res, out: Path) -> None:
         """(the automatic one: the page may not be open, so Telegram says how it went)"""
         if res.get("ok") and res.get("already"):
@@ -594,7 +632,8 @@ class SdmsTasks:
             text = (f"⚠️ SDMS Pro: {vehicle} invoice {invoice} wasn't acknowledged: "
                     f"{res.get('error') or 'it does not say it took'} ({res.get('took_s', '?')} s). "
                     "Check it on the SDMS page, or acknowledge it by hand.")
-        pics = sorted(out.glob("error-*.png")) or sorted(out.glob("05-*.png"))
+        ok = res.get("ok") and (res.get("already") or res.get("done"))
+        pics = [] if ok else sorted(out.glob("error-*.png")) or sorted(out.glob("05-*.png"))   # (a picture only when it didn't take)
         try:
             if pics:
                 self.st.notify_photo(pics[0].read_bytes(), text)

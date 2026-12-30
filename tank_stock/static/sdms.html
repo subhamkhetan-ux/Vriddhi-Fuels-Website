@@ -113,6 +113,10 @@
   .seg { display: inline-flex; gap: 6px; margin-bottom: 12px; }
   /* TT Acknowledgement: the decanted TTs, tap one to fill the invoice and TT */
   .picks { display: grid; gap: 8px; margin-bottom: 14px; }
+  .pickrow { display: flex; align-items: center; gap: 10px; }
+  .pickrow .sel { width: 22px; height: 22px; flex: none; accent-color: var(--accent); }
+  .bulk { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--accent); border-radius: 14px; background: var(--mid-bg); }
+  .bulk .main { justify-self: start; }
   .picks .head { font-size: 12px; font-weight: 700; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; }
   .pick { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; text-align: left; width: 100%;
           font: inherit; color: var(--ink); background: var(--glass-2); border: 1px solid var(--glass-line); border-radius: 14px;
@@ -219,18 +223,9 @@
   <section id="ack">
     <h2>TT Acknowledgement</h2>
     <div class="picks" id="ackList" aria-label="Decanted TTs to acknowledge"></div>
-    <div class="seg" role="group" aria-label="Whose TT">
-      <button class="chip" type="button" data-tt="own" aria-pressed="true">Our TT</button>
-      <button class="chip" type="button" data-tt="transport" aria-pressed="false">Transport TT</button>
-    </div>
-    <div class="fields">
-      <label>SAP invoice no<input id="ackInv" inputmode="numeric" autocomplete="off" placeholder="7014814715"></label>
-      <label>TT no<input id="ackTT" type="text" autocomplete="off" value="OD23U8210" readonly></label>
-    </div>
-    <label class="tick" id="ackApproveBox" hidden><input type="checkbox" id="ackApprove"> I approve acknowledging this transport TT's invoice</label>
-    <div class="row"><button class="main" id="ackGo" type="button">Acknowledge · Excellent</button></div>
-    <p class="note">It checks the invoice, the TT and a shortage of 0 on the page before pressing anything, presses Acknowledge once, then checks the status again.</p>
+    <p class="note">For each, it checks the invoice, the TT and a shortage of 0 on the page before pressing anything, presses Acknowledge once, then checks the status again.</p>
     <label class="tick"><input type="checkbox" id="autoAck"> Acknowledge OD23U8210 by itself when its decantation's ACK message goes</label>
+    <div class="result" id="bulkResult"></div>
     <div class="result" id="ackResult"></div>
   </section>
 
