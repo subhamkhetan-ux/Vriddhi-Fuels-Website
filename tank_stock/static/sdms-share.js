@@ -17,7 +17,6 @@
     const m = /(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/.exec(s || "");
     return m ? `${Number(m[1])} ${MON[Number(m[2]) - 1] || m[2]}` : (s || "");
   };
-  const rupees = (n) => `₹${Math.round(n).toLocaleString("en-IN")}`;
   const kl = (s) => `${Number(s).toLocaleString("en-IN", { maximumFractionDigits: 3 })} KL`;
 
   // the status's colour: not executed amber, shipment created blue, dispatched green
@@ -30,7 +29,7 @@
     return C.muted;
   }
 
-  // an SDMS Pro table ({columns, rows}) -> [{so, status, product, amount, line, issue}]
+  // an SDMS Pro table ({columns, rows}) -> [{so, status, tt, product, line, issue}]
   function indents(t) {
     const cols = (t && t.columns || []).map((c) => String(c).toLowerCase());
     const at = (re, not) => cols.findIndex((c) => re.test(c) && !(not && not.test(c)));
@@ -44,15 +43,14 @@
       const v = (k) => (i[k] >= 0 && i[k] < r.length ? String(r[i[k]] || "").trim() : "");
       // "HSD-BSVI [PDRP]: 20.000 - 1962926.00 EBMS [PDRP]: 5.000 - 524764.00" (recent), else the material
       const parts = [...v("product").matchAll(/([^:]+?):\s*([\d.]+)\s*-\s*([\d.]+)/g)]
-        .map((m) => ({ name: m[1].trim(), kl: Number(m[2]), rs: Number(m[3]) }));
-      const amount = parts.reduce((a, p) => a + (p.rs || 0), 0);
+        .map((m) => ({ name: m[1].trim(), kl: Number(m[2]) }));
       const line = [v("booked") && `Booked ${day(v("booked"))}`, v("delivery") && `Delivery ${day(v("delivery"))}`,
                     v("type"), v("invoice") && `Invoice ${v("invoice")}`].filter(Boolean).join("  ·  ");
       const issue = v("issue");
       return {
         so: v("so") || String(r[0] || ""), status: v("status"), tt: v("tt"),
         product: parts.length ? parts.map((p) => `${p.name} ${kl(p.kl)}`).join("  +  ") : v("product"),
-        amount: amount > 0 ? rupees(amount) : "", line,
+        line,
         issue: issue && !/^reason not available$/i.test(issue) ? issue : "",
       };
     });
@@ -167,18 +165,19 @@
         const color = tone(r.status);
         box(g, PAD, y + 18, 5, rh - 36, 2.5, color, 0.9);
         T(g, PAD + 28, y + 40, r.so, { size: 26, weight: 800, max: 330 });
-        if (r.tt) {                                    // the TT, as big as the SO and lit up beside it
-          g.font = font(26, 800);
-          const x = PAD + 28 + Math.min(330, g.measureText(r.so).width) + 18;
-          const label = `TT ${r.tt}`;
-          const w = g.measureText(label).width + 28;
-          box(g, x, y + 10, w, 42, 12, color, 0.95);
-          T(g, x + 14, y + 40, label, { size: 26, weight: 800, fill: "#0b0807" });
-        }
         if (r.status) pill(g, W - PAD - 22, y + 16, r.status.toUpperCase(), color);
-        T(g, PAD + 28, y + 70, r.product, { size: 19, max: W - 2 * PAD - 56 - (r.amount ? 230 : 0) });
-        if (r.amount) T(g, W - PAD - 22, y + 72, r.amount, { size: 21, weight: 800, align: "right" });
-        T(g, PAD + 28, y + 98, r.line, { size: 16, fill: C.muted, max: W - 2 * PAD - 56 });
+        // on the right, under the status: the TT, big and lit up
+        let ttW = 0;
+        if (r.tt) {
+          g.font = font(24, 800);
+          const label = `TT ${r.tt}`;
+          ttW = g.measureText(label).width + 28;
+          box(g, W - PAD - 22 - ttW, y + 56, ttW, 40, 12, color, 0.95);
+          T(g, W - PAD - 22 - ttW / 2, y + 84, label, { size: 24, weight: 800, fill: "#0b0807", align: "center" });
+        }
+        const left = W - 2 * PAD - 56 - (ttW ? ttW + 24 : 0);
+        T(g, PAD + 28, y + 70, r.product, { size: 19, max: left });
+        T(g, PAD + 28, y + 98, r.line, { size: 16, fill: C.muted, max: left });
         if (r.issue) T(g, PAD + 28, y + 126, `Issue: ${r.issue}`, { size: 16, weight: 700, fill: C.bad, max: W - 2 * PAD - 56 });
         y += rh + 12;
       }

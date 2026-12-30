@@ -251,8 +251,8 @@ The tasks:
   - They leave the page 5 minutes after they were read; read them again
     for fresh ones.
   - Each Shipment Created row's **TT** is read from its Details, added
-    as a TT column (bold), and shown big and highlighted beside the SO
-    in the share picture.
+    as a TT column (bold). In the share picture it's on the right, under
+    the status, big and highlighted (the pictures show no amounts).
   - **Share** on either card, or **Share both**, makes a picture in the
     Ledger app's share look and hands it to WhatsApp (or downloads it).
 - **Cancel an indent.** On recent indents, only an Order Not Executed
