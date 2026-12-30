@@ -2048,7 +2048,7 @@ def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
             elif act < .41: db.close(); db = Store(path); w = start()
             step()
         office.calm = True
-        for _ in range(700): step()   # an hour in which nobody is at Tally
+        for _ in range(3200): step()   # five hours in which nobody is at Tally
         truth = {v.findtext("GUID"): int(v.findtext("ALTERID")) for v in office.vouchers if v.findtext("ISOPTIONAL") != "Yes"}
         held = {g: k["alter_id"] for g, k in db.known("Voucher").items() if not k["deleted"]}
         assert held == truth, (mode, seed)
@@ -2116,27 +2116,40 @@ def test_a_first_look_with_only_new_vouchers_leaves_the_light_way_to_the_next(st
     assert w.tally.quick is True
 
 
-def test_a_deleted_bill_leaves_the_app_once_nobody_is_at_tally(store):
-    server = Desk(); busy = [False]
-    w, clock = at_desk(store, server, busy=lambda pause=2: busy[0] and pause > 10)  # short pauses, never away
-    w.run_for(20); server.make(); w.run_for(100)
-    busy[0] = True; server.asked.clear()
-    del server.vouchers[0]; server.top += 1; w.run_for(300)
-    assert "list" not in server.asked and not store.known("Voucher")["guid-0001"]["deleted"]
-    busy[0] = False; w.run_for(60)
-    assert server.asked.count("list") == 1 and store.known("Voucher")["guid-0001"]["deleted"]
-    server.asked.clear(); w.run_for(1200)
-    assert set(server.asked) == {"company"}  # explained: nothing more to look for
-
-
-def test_a_cash_bill_costs_a_few_small_reads_never_a_list_each(store):
-    server = Desk(); w, clock = at_desk(store, server, busy=lambda pause=2: pause > 10)
+def test_an_altered_or_retyped_bill_is_noticed_at_once_without_the_list(store):
+    from tally_bridge.tally import tag
+    server = Desk(); w, clock = at_desk(store, server)
     w.run_for(20); server.make(); w.run_for(100); server.asked.clear()
-    for _ in range(10): server.top += 1; w.run_for(20)
-    w.run_for(200)
-    assert "list" not in server.asked and server.asked.count("changes") <= 25
-    server.make(); w.run_for(30)
-    assert "guid-0017" in store.known("Voucher")
+    server.top += 1; tag(server.vouchers[0], "NARRATION", "edited"); server.vouchers[0].find("ALTERID").text = str(server.top)
+    w.run_for(20)
+    assert store.known("Voucher")["guid-0001"]["alter_id"] == server.top
+    server.top += 1; server.vouchers[1].find("VOUCHERTYPENAME").text = "Cash Sales"; server.vouchers[1].find("ALTERID").text = str(server.top)
+    w.run_for(20)
+    assert store.known("Voucher")["guid-0002"]["deleted"]
+    w.run_for(1200)
+    assert not {"list", "by guid", "whole"} & set(server.asked)
+
+
+def test_cash_bills_cost_one_small_read_each_and_never_a_list(store):
+    server = Desk(); w, clock = at_desk(store, server)
+    w.run_for(20); server.make(); w.run_for(100); server.asked.clear()
+    for _ in range(10):
+        server.make(); server.vouchers[-1].find("VOUCHERTYPENAME").text = "Cash Sales"; w.run_for(20)
+    w.run_for(5 * 3600)
+    assert "list" not in server.asked and server.asked.count("changes") == 10
+    assert len(store.known("Voucher")) == 6  # a cash bill never enters the app
+
+
+def test_what_stays_unexplained_is_looked_up_once_tally_is_left_alone(store):
+    server = Desk(); away = [False]
+    w, clock = at_desk(store, server, busy=lambda pause=2: not away[0] and pause > 30)
+    w.run_for(20); server.make(); w.run_for(100); server.asked.clear()
+    del server.vouchers[0]; server.top += 1; w.run_for(5 * 3600)
+    assert "list" not in server.asked and server.asked.count("changes") == 4  # at once, then three times more
+    away[0] = True; w.run_for(60)
+    assert server.asked.count("list") == 1 and store.known("Voucher")["guid-0001"]["deleted"]
+    server.asked.clear(); w.run_for(5 * 3600)
+    assert set(server.asked) == {"company"}
 
 
 @pytest.mark.parametrize("mode", ["ignores", "refuses"])

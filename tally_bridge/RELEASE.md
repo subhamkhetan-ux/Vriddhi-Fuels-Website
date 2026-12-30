@@ -2,10 +2,10 @@ Version **1.5.6** keeps out of the way while you work in Tally:
 
 - **Accepting a bill no longer sets off a search.** After every bill saved in Tally (cash bills too), the bridge had Tally go through its whole list of vouchers. Tally's screen waits while it does that. It now asks one small question for just the bill that changed.
 - **It waits for a real pause.** A two-second pause used to count as "nobody is typing", so the bridge often cut in just after a bill was accepted or opened. It now waits 5 seconds, up to 30 where Tally answers slowly. While someone keeps working it waits one to ten minutes instead of one.
-- **Heavier checks wait until nobody is at Tally** (another window in front, or untouched for 45 seconds).
+- **The whole voucher list is read when the bridge starts, not while you work.** Bills are altered, not deleted, so nothing else needs it.
 - **Tally loads in peace.** For the first minute after Tally opens nothing is asked of it.
 - **You can see it.** Once an hour the Activity page says how many seconds the bridge kept Tally busy, and with what.
-- What this changes for you: a bill **deleted** in Tally, or moved to an older date, can take longer to leave the app: a minute or two on a fast Tally, half an hour on a slow one, longer if nobody leaves Tally alone for 45 seconds. New and edited bills appear as before, or a little later while someone keeps typing.
+- New bills, edited bills and bills saved as another voucher type come across as before, or a little later while someone keeps typing. A bill **deleted** in Tally, or moved to an older date, leaves the app only at the bridge's next start or in a long break.
 - No SQL change. Open the app and choose **Update now**.
 
 Version **1.5.5** posts a whole sheet of invoices in one go:

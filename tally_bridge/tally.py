@@ -700,16 +700,17 @@ class Tally:
         return list(parse(self.ask(ET.tostring(env, encoding="unicode"), what)).iter("VOUCHER"))
 
     def changed(self, after, until, start, end):
-        """Complete fuel vouchers of these days with an AlterID above `after` (and up to `until`), in
-        one question. None when Tally's answer shows that it did not filter."""
-        formula = FUEL_FILTER + " AND $AlterID > " + str(int(after)) + (" AND $AlterID <= " + str(int(until)) if until else "")
+        """Vouchers of any type of these days with an AlterID above `after` (and up to `until`), in one
+        question: a fuel bill saved as another type is seen too, and a cash bill explains why the
+        counter moved. None when Tally's answer shows that it did not filter."""
+        formula = "$AlterID > " + str(int(after)) + (" AND $AlterID <= " + str(int(until)) if until else "")
         nodes = self.daybook_where(start, end, formula, "the changed vouchers")
         for v in nodes:
             alter = identity(v)[2]
-            if series_of(v) is None or alter <= after or until and alter > until:
+            if alter <= after or until and alter > until:
                 self.quick = False
                 return None
-        return [v for v in nodes if complete(v)]
+        return [v for v in nodes if series_of(v) is None or complete(v)]
 
     def probe_quick(self, entry, start, end):
         """Settle, with a voucher already held, whether this Tally answers changed(), asked for

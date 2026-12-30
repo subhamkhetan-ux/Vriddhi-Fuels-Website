@@ -41,18 +41,16 @@ UNMARKED_EVERY = 60
 # how long reading waits for one, follow what a look costs on this PC (see patience()).
 TYPING_POST = 45     # an app invoice waits this long (seconds) for a pause of POST_PAUSE
 POST_PAUSE = 4
-AWAY = 45            # Tally not in front, or untouched this long: nobody is at it
 # Changes are read alone (Tally.changed), SLICE AlterIDs at a time; after more than SPAN of them (the
 # bridge was off for long) the list is read instead.
-SLICE, SPAN = 40, 400
-# When Tally's counter moved further than the vouchers read explain (a cash bill, or an invoice its Day
-# Book does not return yet), the same changes are asked for once more after these seconds...
-ECHO = (20, 90)
-# ...and the list of vouchers, which also shows deleted ones but makes Tally go through the whole
-# year, only while nobody is at Tally (or after LIST_LIMIT), and this many times its own length
-# apart: every minute where it takes half a second, every half hour where it takes 15.
-LIST_REST, LIST_MIN, LIST_MAX = 120, 60, 1800
-LIST_LIMIT = 7200
+SLICE, SPAN = 20, 400
+# When Tally's counter moved further than the vouchers read explain (an invoice its Day Book does not
+# return yet, a voucher of an older date), the same changes are asked for again after these seconds.
+ECHO = (20, 90, 600)
+# The list of vouchers, for which Tally goes through the whole year, is read when the bridge starts.
+# Bills are altered, not deleted, so after that it is only a safety net: when something stayed
+# unexplained, this many seconds apart at least and only once Tally was left alone for AWAY seconds.
+LIST_EVERY, AWAY = 4 * 3600, 300
 # Tally has just been opened: it is left alone this long (seconds) while it loads.
 LOADING = 60
 WAITING = 15  # between looks whether a closed or loading Tally answers yet
@@ -186,9 +184,7 @@ class Worker:
         floor = min([self.store.lowest_alter(kind, since.strftime("%Y%m%d"))] + [identity(m)[2] for m in self.entries.values()])
         floor = 0 if self.thorough else max(0, floor - 1)
         self.thorough = True  # until this one is through
-        spent = getattr(self.tally, "spent", 0)
         meta = self.tally.metadata(kind, floor, since)
-        self.store.note("list", round(getattr(self.tally, "spent", 0) - spent, 1))
         listed = {identity(m)[0] for m in meta}
         # 'Use Tally version' / 'Read again' may name an older voucher: read just those, whatever their date.
         refresh = set(self.config.get("refresh_guids") or []) if full else set()
@@ -220,7 +216,7 @@ class Worker:
         if seen is not None:
             late = any(i[2] <= seen and i not in missing for i in changed)
             self.unlisted = self.unlisted + 1 if late else 0
-            if self.unlisted >= 4:  # never expected; the list then does the work, as before 1.5.6
+            if self.unlisted >= 2:  # never expected; the list then does the work, as before 1.5.6
                 self.tally.quick = False
                 self.store.set("quick", None)
                 self.log("Reading changes alone kept missing vouchers: Tally's voucher list is read instead")
@@ -238,9 +234,9 @@ class Worker:
         self.relist, self.echoes, self.thorough = False, [], False
 
     def look(self, kind, after, mark):
-        """Read the fuel vouchers changed since Tally's counter stood at `after`, and only those: no list.
+        """Read the vouchers changed since Tally's counter stood at `after`, and only those: no list.
         False when the list is needed after all."""
-        after = min([after] + [e[0] for e in self.echoes])
+        after = min([after] + [m for m, times in self.echoes if times[0] <= self.clock()])
         if mark - after > SPAN:
             return False
         since, until = self.days()
@@ -253,11 +249,15 @@ class Worker:
                 self.store.set("quick", None)
                 return False
             current, known = self.validate_snapshot(kind, nodes)
-            fresh = [n for n in nodes if identity(n)[0] not in known or known[identity(n)[0]]["deleted"]
-                     or known[identity(n)[0]]["alter_id"] != identity(n)[2]]
+            fresh = []
+            for n in nodes:
+                k, fuel = known.get(identity(n)[0]), series_of(n) is not None
+                if fuel and (not k or k["deleted"] or k["alter_id"] != identity(n)[2]) or not fuel and k and not k["deleted"]:
+                    # Saved as another voucher type in Tally: no longer a fuel bill, it leaves the app.
+                    fresh.append(dict(object_data(kind, n), deleted=not fuel))
             if fresh:
                 self.tally.verify()  # still the paired company
-                self.store.stage([object_data(kind, n) for n in fresh])
+                self.store.stage(fresh)
             explained += len(current)
             if last:
                 break
@@ -270,9 +270,6 @@ class Worker:
             if mark != before:
                 self.echoes.append([before, [now + s for s in ECHO]])
         return True
-
-    def list_rest(self):
-        return min(LIST_MAX, max(LIST_MIN, LIST_REST * self.store.get("list", 10)))
 
     def patience(self):
         """(pause, limit): how long nobody may have touched Tally before it is asked anything, and how
@@ -565,8 +562,8 @@ class Worker:
                 return True
             if moved or echo:
                 done = self.look("Voucher", stored, mark)
-            elif not (self.relist and self.clock() - self.store.get("scan:Voucher", 0) >= self.list_rest()
-                      and not self.held("list", LIST_LIMIT, AWAY)):
+            elif not (self.relist and self.clock() - self.store.get("scan:Voucher", 0) >= LIST_EVERY
+                      and not self.busy(AWAY)):
                 return False
         elif not (moved or bootstrap or asked or self.initial_scan or self.unread_due()):
             return False
