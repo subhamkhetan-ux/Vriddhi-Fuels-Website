@@ -891,6 +891,29 @@ export function istISO(y, mo, d, h = 0, mi = 0, s = 0) {
   return `${y}-${p(mo)}-${p(d)}T${p(h)}:${p(mi)}:${p(s)}+05:30`;
 }
 
+// The indent SMS's default date: today, or tomorrow from 7 pm IST.
+export function smsDefaultDate(now = Date.now()) {
+  return new Date(now + IST_MS).getUTCHours() >= 19 ? istDate(now + 86400000) : istDate(now);
+}
+
+// The indent SMS to IOCL: "IOCL IND 301226 HS 17 MS 5 VH OD23U8210".
+// date 'YYYY-MM-DD'; hs/ms in KL (0 or empty: left out); tt our own TT's
+// number, or 'X' for a transport TT.
+export function indentSms({ date, hs, ms, tt }) {
+  const d = /^\d{2}(\d{2})-(\d{2})-(\d{2})$/.exec(date || '');
+  if (!d) throw new Error('Choose the date.');
+  const kl = (v, name) => {
+    const n = v === '' || v == null ? 0 : Number(v);
+    if (!Number.isFinite(n) || n < 0 || n > 40) throw new Error(`${name}: a quantity in KL.`);
+    return Math.round(n * 100) / 100;
+  };
+  const h = kl(hs, 'HS'), m = kl(ms, 'MS');
+  if (!(h + m > 0)) throw new Error('Type the KL of HS and/or MS.');
+  const vh = tt === 'X' ? 'X' : normTT(tt);
+  if (!vh) throw new Error('Choose the TT.');
+  return ['IOCL IND', `${d[3]}${d[2]}${d[1]}`, h ? `HS ${h}` : '', m ? `MS ${m}` : '', 'VH', vh].filter(Boolean).join(' ');
+}
+
 // dd/mm/yyyy (invoice dates) -> 'YYYY-MM-DD'
 export function dmyToIso(s) {
   const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(s || '').trim());
