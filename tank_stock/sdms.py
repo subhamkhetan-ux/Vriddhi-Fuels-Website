@@ -2,7 +2,10 @@
 the India server: the tasks Muse did, without the password leaving the server.
 
 One task per run, in a process of its own (``python -m tank_stock.sdms TASK``,
-one JSON line out), with its own Chromium that closes with it:
+one JSON line out), with its own Chromium that closes with it; or, from the
+SDMS page, ``python -m tank_stock.sdms serve``: one browser kept logged in,
+a task per JSON line in, its answer as a line out, logged out after 15
+minutes without a task (or at once, on a "logout" line):
 
   ack      TT Acknowledgement: one invoice's receipt, vehicle condition Excellent
   indents  the open indents (dashboard) and the recent indents
@@ -16,7 +19,9 @@ Rules (Muse's playbook and training pack):
   page's own security check (never press Refresh), sign in once, check the
   dashboard shows our SAP code. A blank page, a JSON error or a timeout:
   a picture, a fresh browser, one more try. A refused login is never retried.
-- Log out at the end, always (one session only).
+- Log out at the end, always (one session only); a kept session at its end.
+  A kept session is checked on the dashboard before each task, else logged
+  out and logged in afresh; anything going wrong in a task ends it.
 - Writes (Acknowledge, Submit) go once: the state latch (sdms-state.json)
   says "pending" before the press and "done"/"failed" after checking; a
   latch already there means never press again for it, only look.
@@ -34,6 +39,7 @@ import json
 import operator
 import os
 import re
+import select
 import sys
 import time
 import zipfile
@@ -46,6 +52,7 @@ RECEIPT_ACK = ORIGIN + "/sdmspro/indent/receipt-ack"
 RECENT = ORIGIN + "/sdmspro/indent/recent-indents"
 WAIT_MS = 30000
 DASHBOARD_MS = 60000
+KEEP_S = 15 * 60                     # serve: a kept session's life after its last task
 CHECK_MIN_S = float(os.environ.get("SDMS_CHECK_MIN_S", "15"))    # the page's own security check
 CHECK_MAX_S = float(os.environ.get("SDMS_CHECK_MAX_S", "30"))
 SUM = re.compile(r"(\d{1,4})\s*([+\-x×*])\s*(\d{1,4})\s*=\s*\?")
@@ -333,7 +340,7 @@ class Run:
     # ---- pages ----
     def dashboard(self) -> None:
         page = self.page
-        if page.get_by_text("Open Indents", exact=True).count():
+        if seen(page.get_by_text("Open Indents", exact=True)).count():
             return
         page.goto(ORIGIN + "/sdmspro", wait_until="domcontentloaded", timeout=45000)
         self.settle()
@@ -836,61 +843,128 @@ def _do(run: Run, args, latch: Latch, out: Path) -> dict:
     raise SdmsError(f"unknown task {t}")
 
 
-def _task(args) -> dict:
-    from playwright.sync_api import sync_playwright
+class Session:
+    """The logged-in SDMS Pro browser: one task's, or (serve) kept between tasks."""
+
+    def __init__(self, open_page, user: str, password: str):
+        self.open_page = open_page             # () -> (page, close): a fresh browser tab
+        self.user, self.password = user, password
+        self.run: Run | None = None
+        self._close = None
+
+    def open(self, out: Path | None) -> Run:
+        """A Run on the dashboard, logged in: the kept one if SDMS Pro still has it."""
+        run = self.run
+        if run:
+            run.out, run.shots, run.dialogs = out, [], []
+            try:
+                run.page.goto(ORIGIN + "/sdmspro", wait_until="domcontentloaded", timeout=45000)
+                run.settle(800)
+                if run.on_screen(sap_code(self.user), "TT Acknowledgement"):
+                    run.shot("03-dashboard")
+                    run.kept = True
+                    return run
+            except Exception:  # noqa: BLE001 - not there any more: log in afresh
+                pass
+            self.close()
+        page, self._close = self.open_page()
+        page.set_default_timeout(WAIT_MS)
+        self.run = Run(page, out)
+        self.run.kept = False
+        try:
+            self.run.login(self.user, self.password)
+        except BaseException:
+            self.close(logout=False)
+            raise
+        return self.run
+
+    def close(self, logout: bool = True) -> bool:
+        """Logs out (if logged in) and closes the tab: did SDMS Pro confirm the logout?"""
+        run, close = self.run, self._close
+        self.run = self._close = None
+        done = False
+        if run and logout:
+            done = run.logout()
+        if run:
+            try:
+                run.page.remove_listener("dialog", run._dialog)
+            except Exception:  # noqa: BLE001
+                pass
+        if close:
+            try:
+                close()
+            except Exception:  # noqa: BLE001
+                pass
+        return done
+
+
+def _attempt(sess: Session, args, latch: Latch, out: Path | None, started: float) -> dict:
+    """One task in the session: a blank page / timeout gets one more try, in a fresh tab."""
+    for attempt in (1, 2):
+        try:
+            run = sess.open(out)
+            res = _do(run, args, latch, out or Path("."))
+            res["dealer_seen"] = getattr(run, "dealer", False)
+            res["was_logged_in"] = run.kept
+            res["shots"] = run.shots
+            return {"ok": True, **res}
+        except Retry as exc:
+            sess.close()
+            # a write that got as far as its press is never tried again
+            pressed = args.task in ("ack", "place") and (
+                (latch.get("invoice_ack", args.invoice) or {}).get("status") == "pending" if args.task == "ack"
+                else bool(latch.get("indent_so", args.req)))
+            if attempt == 2 or pressed or time.time() - started > 150:
+                raise SdmsError(f"{exc} (tried {attempt}x)") from None
+        except BaseException:
+            sess.close()
+            raise
+    raise SdmsError("it stopped")
+
+
+def _login() -> tuple[str, str]:
     home = Path(os.environ.get("SDMS_HOME") or ".")
     try:
         cred = json.loads((home / "sdms-login.json").read_text())
-        user, password = str(cred["user"]), str(cred["password"])
+        return str(cred["user"]), str(cred["password"])
     except (OSError, ValueError, KeyError):
         raise SdmsError("the SDMS Pro login isn't saved on the server (run infra/fueltrans/sdms-login.sh)") from None
+
+
+def _tabs(browser):
+    def open_page():
+        ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-IN",
+                                  timezone_id="Asia/Kolkata", accept_downloads=True)
+        return ctx.new_page(), ctx.close
+    return open_page
+
+
+def _task(args, sess: Session | None = None) -> dict:
+    """The task, in the kept session (left logged in) or in a browser of its own (logged out)."""
+    home = Path(os.environ.get("SDMS_HOME") or ".")
     out = Path(args.out) if args.out else None
     if out:
         out.mkdir(parents=True, exist_ok=True)
     latch = Latch(home / "sdms-state.json")
     started = time.time()
+    if sess:
+        res = _attempt(sess, args, latch, out, started)
+        return {**res, "logged_out": False, "kept": sess.run is not None, "took_s": round(time.time() - started)}
+    from playwright.sync_api import sync_playwright
+    user, password = _login()
     with sync_playwright() as p:
         browser = _browser(p)
         try:
-            for attempt in (1, 2):
-                ctx = browser.new_context(viewport={"width": 1366, "height": 900}, locale="en-IN",
-                                          timezone_id="Asia/Kolkata", accept_downloads=True)
-                page = ctx.new_page()
-                page.set_default_timeout(WAIT_MS)
-                run = Run(page, out)
-                logged_in = False
-                try:
-                    run.login(user, password)
-                    logged_in = True
-                    res = _do(run, args, latch, out or Path("."))
-                    res["dealer_seen"] = getattr(run, "dealer", False)
-                    res["logged_out"] = run.logout()
-                    res["took_s"] = round(time.time() - started)
-                    res["shots"] = run.shots
-                    return {"ok": True, **res}
-                except Retry as exc:
-                    if logged_in:
-                        run.logout()
-                    # a write that got as far as its press is never tried again
-                    pressed = args.task in ("ack", "place") and (
-                        (latch.get("invoice_ack", args.invoice) or {}).get("status") == "pending" if args.task == "ack"
-                        else bool(latch.get("indent_so", args.req)))
-                    if attempt == 2 or pressed or time.time() - started > 150:
-                        raise SdmsError(f"{exc} (tried {attempt}x)") from None
-                except BaseException:
-                    if logged_in:
-                        run.logout()
-                    raise
-                finally:
-                    ctx.close()
+            one = Session(_tabs(browser), user, password)
+            res = _attempt(one, args, latch, out, started)
+            return {**res, "logged_out": one.close(), "took_s": round(time.time() - started)}
         finally:
             browser.close()
-    raise SdmsError("it stopped")
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="IOCL SDMS Pro tasks (one per run)")
-    ap.add_argument("task", choices=("ack", "indents", "check", "status", "place", "train"))
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(description="IOCL SDMS Pro tasks (one per run, or serve: kept logged in)")
+    ap.add_argument("task", choices=("ack", "indents", "check", "status", "place", "train", "serve"))
     ap.add_argument("--invoice", default="")
     ap.add_argument("--vehicle", default="")
     ap.add_argument("--own", action="store_true")
@@ -901,25 +975,95 @@ def main(argv=None) -> int:
     ap.add_argument("--kl", default="22")
     ap.add_argument("--transport", action="store_true")
     ap.add_argument("--out", default="")                      # pictures go here
-    args = ap.parse_args(argv)
+    return ap
+
+
+def answer(args, sess: Session | None = None) -> dict:
+    """One task's JSON answer: {"ok": True, ...} or {"ok": False, "error"}."""
     if args.task == "ack" and not (args.invoice and (args.vehicle or not args.own)):
-        out = {"ok": False, "error": "an invoice number (and our TT's number) are needed"}
-    elif args.task in ("place", "check") and not parse_day(args.date):
-        out = {"ok": False, "error": "a delivery date is needed"}
-    elif args.task == "place" and not args.req:
-        out = {"ok": False, "error": "a request id is needed"}
-    else:
-        started = time.time()
+        return {"ok": False, "error": "an invoice number (and our TT's number) are needed"}
+    if args.task in ("place", "check") and not parse_day(args.date):
+        return {"ok": False, "error": "a delivery date is needed"}
+    if args.task == "place" and not args.req:
+        return {"ok": False, "error": "a request id is needed"}
+    started = time.time()
+    try:
+        out = _task(args, sess)
+    except SdmsError as exc:
+        out = {"ok": False, "error": str(exc)}
+    except Exception as exc:  # noqa: BLE001 - a line for Telegram, whatever it was
+        if sess:
+            sess.close()
+        first = str(exc).splitlines()[0][:200] if str(exc) else ""
+        out = {"ok": False, "error": f"{type(exc).__name__}: {first}"}
+    out.setdefault("took_s", round(time.time() - started))
+    if args.out and not out.get("ok"):
+        out["shots"] = sorted(p.stem for p in Path(args.out).glob("*.png"))
+    return out
+
+
+def serve(stdin=None, stdout=None, keep_s: float = KEEP_S, open_page=None) -> None:
+    """Tasks as JSON lines ({"argv": [...]}, or {"logout": true}) in one kept session.
+
+    Ends (logged out) on a "logout" line, at the end of input, or keep_s after
+    the last task; the server asks for the logout itself, this is the backstop."""
+    stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+
+    def say(d):
+        stdout.write(json.dumps(d) + "\n")
+        stdout.flush()
+
+    def lines(sess):
+        while True:
+            if not select.select([stdin], [], [], keep_s)[0]:
+                return
+            line = stdin.readline()
+            if not line:
+                return
+            try:
+                req = json.loads(line)
+            except ValueError:
+                say({"ok": False, "error": "not a task"})
+                continue
+            if req.get("logout"):
+                return
+            try:
+                args = _parser().parse_args(req.get("argv") or [])
+            except SystemExit:
+                say({"ok": False, "error": "not a task"})
+                continue
+            say(answer(args, sess) if args.task != "serve" else {"ok": False, "error": "not a task"})
+
+    if open_page:
+        sess = Session(open_page, *_login())
         try:
-            out = _task(args)
-        except SdmsError as exc:
-            out = {"ok": False, "error": str(exc)}
-        except Exception as exc:  # noqa: BLE001 - a line for Telegram, whatever it was
-            first = str(exc).splitlines()[0][:200] if str(exc) else ""
-            out = {"ok": False, "error": f"{type(exc).__name__}: {first}"}
-        out.setdefault("took_s", round(time.time() - started))
-        if args.out and not out.get("ok"):
-            out["shots"] = sorted(p.stem for p in Path(args.out).glob("*.png"))
+            lines(sess)
+        finally:
+            say({"ok": True, "logged_out": sess.close(), "ended": True})
+        return
+    from playwright.sync_api import sync_playwright
+    try:
+        user, password = _login()
+    except SdmsError as exc:
+        say({"ok": False, "error": str(exc), "ended": True})
+        return
+    with sync_playwright() as p:
+        browser = _browser(p)
+        sess = Session(_tabs(browser), user, password)
+        try:
+            lines(sess)
+        finally:
+            done = sess.close()
+            browser.close()
+            say({"ok": True, "logged_out": done, "ended": True})
+
+
+def main(argv=None) -> int:
+    args = _parser().parse_args(argv)
+    if args.task == "serve":
+        serve()
+        return 0
+    out = answer(args)
     print(json.dumps(out))
     return 0 if out.get("ok") else 1
 

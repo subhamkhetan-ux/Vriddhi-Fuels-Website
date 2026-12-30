@@ -245,6 +245,13 @@ The tasks:
   invoice, the TT and a shortage of 0, sets Vehicle Condition to Excellent,
   presses Acknowledge once, then checks the status again.
 - **Open indents.** The dashboard's Open Indents, plus recent indents.
+  - Recent indents show only Order Not Executed and Shipment Created at
+    first. Chips switch to one of the two, or to All; the phone remembers
+    the choice.
+  - They leave the page 5 minutes after they were read; read them again
+    for fresh ones.
+  - **Share** on either card, or **Share both**, makes a picture in the
+    Ledger app's share look and hands it to WhatsApp (or downloads it).
 - **Status and TT.** View/Cancel Indent → Shipment Created → each one's
   Details for its TT. It never presses Cancel. If Details fails, the TT
   reads "unverified".
@@ -275,12 +282,18 @@ The tasks:
     nothing.
 
 Safety rules:
-- **One task at a time.** Each task runs in its own process with its own
-  Chromium.
+- **One task at a time.** The tasks run in one Chromium (`sdms.py serve`),
+  kept logged in for 15 minutes after the last task, so the next one
+  needn't log in. The page shows when it logs out, with **Log out now**.
+  - Before each task, the kept session is checked on the dashboard. If SDMS
+    Pro has ended it, the task logs in again.
+  - A task that goes wrong ends the session.
+  - Saving a new password ends it before the new one is checked.
 - **Login.** It works out SDMS Pro's sum, waits 15–30 s for the page's own
   security check and never presses Refresh. A refused login is never
   retried. A blank page, a JSON error or a timeout gets one more try in a
-  fresh browser. It always logs out.
+  fresh browser. It always logs out: at the end of its 15 minutes, or at
+  once with **Log out now**.
 - **State latch.** `sdms-state.json` is marked "pending" before each press
   and "done" or "failed" after. Anything already there is never pressed
   again. Anything on the screen that isn't as expected stops the task before

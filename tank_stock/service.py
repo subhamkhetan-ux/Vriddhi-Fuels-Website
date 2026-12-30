@@ -123,6 +123,7 @@ STATIC_FILES = {
     "/picture.js": ("picture.js", "text/javascript; charset=utf-8"),   # the decanting picture (decant-js/)
     "/sdms": ("sdms.html", "text/html; charset=utf-8"),           # the Vriddhi Fuels app's SDMS tab
     "/sdms.js": ("sdms.js", "text/javascript; charset=utf-8"),
+    "/sdms-share.js": ("sdms-share.js", "text/javascript; charset=utf-8"),   # (its share pictures)
 }
 # The decant app's decanting picture and spoken instructions (its own code,
 # served as it is: the page draws and speaks them on the phone, as the decant

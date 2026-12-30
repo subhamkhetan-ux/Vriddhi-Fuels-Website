@@ -12,6 +12,11 @@
   let ackKind = "own";
   let indKind = "own";
   const shown = {};          // what each result box was last drawn from
+  // Recent indents: which statuses show (kept on this phone)
+  const VIEWS = [["both", "Not executed + Shipment created"], ["ne", "Not executed"], ["sc", "Shipment created"], ["all", "All"]];
+  let recentView = VIEWS.some(([k]) => k === localStorage.getItem("sdmsRecentView")) ? localStorage.getItem("sdmsRecentView") : "both";
+  let shares = {};           // the share pictures, made before the tap (Web Share needs them ready)
+  let logo = null;
 
   async function api(method, path, body) {
     const res = await fetch(path, {
@@ -38,6 +43,22 @@
   const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const ddmmyyyy = (iso) => iso.split("-").reverse().join("/");
 
+  // which of the statuses a row has: "ne" (order not executed), "sc" (shipment created), "dn" (dispatched…)
+  const statusCol = (t) => {
+    const cols = (t.columns || []).map((c) => String(c).toLowerCase());
+    const i = cols.findIndex((c) => /execution status/.test(c));
+    return i >= 0 ? i : cols.findIndex((c) => /status/.test(c));
+  };
+  const kindOf = (text) => {
+    const s = String(text || "").toUpperCase().replace(/\s+/g, " ");
+    return /NOT EXECUTED/.test(s) ? "ne" : /SHIPMENT CREATED/.test(s) ? "sc" : /DISPATCH|DELIVER|INVOICED/.test(s) ? "dn" : "";
+  };
+  const rowKind = (t, r) => { const i = statusCol(t); return kindOf(i >= 0 ? r[i] : r.join(" ")); };
+  function filtered(t, view) {
+    if (!t || view === "all") return t;
+    return { ...t, rows: (t.rows || []).filter((r) => (view === "both" ? ["ne", "sc"] : [view]).includes(rowKind(t, r))) };
+  }
+
   function table(t) {
     const wrap = el("div", "tablewrap");
     if (!t || !(t.rows || []).length) return wrap;
@@ -46,9 +67,10 @@
     for (const c of t.columns || []) head.appendChild(el("th", "", c));
     tb.appendChild(el("thead")).appendChild(head);
     const body = el("tbody");
+    const si = statusCol(t);
     for (const r of t.rows) {
       const tr = el("tr");
-      for (const c of r) tr.appendChild(el("td", "", c));
+      r.forEach((c, i) => tr.appendChild(el("td", i === si ? `st ${kindOf(c)}` : "", c)));
       body.appendChild(tr);
     }
     tb.appendChild(body);
@@ -59,7 +81,8 @@
   function meta(res) {
     const bits = [when(res.at)];
     if (res.took_s !== undefined) bits.push(`took ${res.took_s} s`);
-    if (res.ok) bits.push(res.logged_out ? "logged out" : "⚠️ logout not confirmed");
+    if (res.was_logged_in) bits.push("no new login needed");
+    if (res.ok) bits.push(res.kept ? "kept logged in for 15 min" : res.logged_out ? "logged out" : "⚠️ logout not confirmed");
     return el("div", "meta", bits.filter(Boolean).join(" · "));
   }
   function errorBox(box, res, what) {
@@ -98,7 +121,14 @@
       : lg.refused_at && !busy ? "SDMS Pro refused the saved password"
       : busy ? `Running: ${busy.what}… ${since(busy.since)}` : "Ready";
     $("stateSub").textContent = !usable && !busy ? "Save it under SDMS Pro login, below."
-      : s.waiting.length ? `Waiting its turn: ${s.waiting.join(", ")}` : busy ? "One task at a time; it logs out at the end." : "";
+      : s.waiting.length ? `Waiting its turn: ${s.waiting.join(", ")}` : busy ? "One task at a time; it stays logged in 15 minutes after." : "";
+    // the kept SDMS Pro session: when it logs out by itself
+    $("sessRow").hidden = !s.session;
+    if (s.session) {
+      const at = new Date(s.session.until).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+      $("sessText").textContent = `Logged in to SDMS Pro · logs out by itself at ${at}`;
+    }
+    $("sessEnd").disabled = Boolean(busy);
     for (const id of ["ackGo", "indentsGo", "statusGo", "checkGo", "placeGo", "trainGo"]) {
       $(id).disabled = !usable || Boolean(busy);
     }
@@ -145,17 +175,62 @@
       box.appendChild(meta(res));
     });
 
-    draw("indentsResult", r.indents, (box, res) => {
+    draw("indentsResult", r.indents ? { ...r.indents, view: recentView } : null, (box, res) => {
       if (!res.ok) return errorBox(box, res, "Couldn't read the indents");
       const o = res.open || {};
-      box.appendChild(el("div", "", o.rows?.length ? `${o.rows.length} open indent${o.rows.length === 1 ? "" : "s"}`
-        : `No open indents${o.note ? ` (${o.note})` : ""}`));
-      box.appendChild(table(o));
-      if (res.recent?.rows?.length) {
-        box.appendChild(el("h3", "", "Recent indents"));
-        box.appendChild(table(res.recent));
-      } else if (res.recent?.note) box.appendChild(el("div", "meta", res.recent.note));
+      const rec = res.recent || {};
+      const shownRecent = filtered(rec, recentView);
+      const head = (title, note, key) => {
+        const h = el("div", "card-head");
+        const left = el("div");
+        left.appendChild(el("b", "", title));
+        if (note) left.appendChild(el("span", "note", note));
+        h.appendChild(left);
+        if (key) {
+          const b = el("button", "up", "Share");
+          b.type = "button"; b.dataset.share = key; b.disabled = true;
+          h.appendChild(b);
+        }
+        return h;
+      };
+      const open = el("div", "card");
+      open.appendChild(head(o.rows?.length ? `${o.rows.length} open indent${o.rows.length === 1 ? "" : "s"}` : "No open indents",
+        o.note && !o.rows?.length ? o.note : "", "open"));
+      open.appendChild(table(o));
+      box.appendChild(open);
+
+      const recent = el("div", "card");
+      if (rec.rows?.length) {
+        recent.appendChild(head("Recent indents", `${shownRecent.rows.length} of ${rec.rows.length}`, "recent"));
+        const chips = el("div", "chips filters");
+        chips.setAttribute("role", "group");
+        chips.setAttribute("aria-label", "Show recent indents");
+        for (const [k, label] of VIEWS) {
+          const n = k === "all" ? rec.rows.length : filtered(rec, k).rows.length;
+          const c = el("button", "chip", label);
+          c.type = "button";
+          c.setAttribute("aria-pressed", String(k === recentView));
+          c.appendChild(el("span", "", String(n)));
+          c.addEventListener("click", () => { recentView = k; localStorage.setItem("sdmsRecentView", k); render(); });
+          chips.appendChild(c);
+        }
+        recent.appendChild(chips);
+        recent.appendChild(shownRecent.rows.length ? table(shownRecent)
+          : el("div", "meta", "None with these statuses in the recent indents."));
+      } else {
+        recent.appendChild(head("Recent indents", "", null));
+        recent.appendChild(el("div", "meta", rec.cleared ? "Cleared 5 minutes after they were read: Open indents reads them again."
+          : rec.note || "None shown."));
+      }
+      box.appendChild(recent);
+      const row = el("div", "share-row");
+      const both = el("button", "alt", "Share both");
+      both.type = "button"; both.dataset.share = "both"; both.disabled = true;
+      row.appendChild(both);
+      box.appendChild(row);
       box.appendChild(meta(res));
+      for (const b of box.querySelectorAll("[data-share]")) b.addEventListener("click", () => share(b.dataset.share));
+      prepareShares(res, shownRecent);
     });
 
     draw("statusResult", r.status, (box, res) => {
@@ -238,6 +313,72 @@
     }
   }
 
+  // ---- share pictures (sdms-share.js) ----
+  const VIEW_LABEL = Object.fromEntries(VIEWS);
+  async function prepareShares(res, shownRecent) {
+    shares = {};
+    const S = window.SdmsShare;
+    if (!S) return;
+    if (!logo) {
+      logo = new Image();
+      logo.src = "icon-192.png";
+      try { await logo.decode(); } catch { logo = null; }
+    }
+    const at = new Date(res.at);
+    const readAt = at.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+    const stamp = at.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" })
+      .replace(/[^0-9A-Za-z]+/g, "-");
+    const open = S.indents(res.open);
+    const recent = shownRecent?.rows?.length ? S.indents(shownRecent) : [];
+    const count = (rows, re) => rows.filter((r) => re.test(r.status.toUpperCase())).length;
+    const tally = (rows) => [["NOT EXECUTED", String(count(rows, /NOT\s+EXECUTED/))], ["SHIPMENT CREATED", String(count(rows, /SHIPMENT\s+CREATED/))]];
+    const openCard = { title: "OPEN INDENTS", rows: open, empty: "No open indents" };
+    const recentCard = { title: `RECENT INDENTS · ${VIEW_LABEL[recentView].toUpperCase()}`, rows: recent, empty: "None with these statuses" };
+    const jobs = {
+      open: { what: "IOCL SDMS Pro · Open indents", hero: { label: "OPEN INDENTS", value: String(open.length), right: tally(open) }, sections: [openCard] },
+      recent: recent.length && { what: "IOCL SDMS Pro · Recent indents", sections: [recentCard],
+                                 hero: { label: `RECENT · ${VIEW_LABEL[recentView].toUpperCase()}`, value: String(recent.length), right: tally(recent) } },
+      both: { what: "IOCL SDMS Pro · Indents", sections: recent.length ? [openCard, recentCard] : [openCard],
+              hero: { label: "OPEN INDENTS", value: String(open.length),
+                      right: recent.length ? [["RECENT SHOWN", String(recent.length)], ["SHIPMENT CREATED", String(count(recent, /SHIPMENT\s+CREATED/))]] : tally(open) } },
+    };
+    const mine = {};
+    shares = mine;
+    for (const [k, job] of Object.entries(jobs)) {
+      if (!job) continue;
+      try {
+        const blob = await S.picture({ ...job, readAt, logo });
+        if (shares !== mine) return;                          // (redrawn meanwhile)
+        mine[k] = new File([blob], `sdms-${k === "both" ? "indents" : `${k}-indents`}-${stamp}.png`, { type: "image/png" });
+        for (const b of document.querySelectorAll(`[data-share="${k}"]`)) b.disabled = false;
+      } catch (e) {
+        console.error(e);
+      }
+    }
+  }
+  async function share(key) {
+    const file = shares[key];
+    if (!file) return;
+    const files = [file];
+    let can = false;
+    try { can = Boolean(navigator.canShare && navigator.canShare({ files })); } catch { can = false; }
+    if (can) {
+      try {
+        await navigator.share({ files });                   // the picture only: extra text can make apps drop it
+        return;
+      } catch (e) {
+        if (e && e.name === "AbortError") return;           // (closed the share sheet)
+      }
+    }
+    const a = el("a");
+    a.href = URL.createObjectURL(file);
+    a.download = file.name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+
   async function poll() {
     clearTimeout(timer);
     try {
@@ -299,6 +440,7 @@
 
   // ---- indents ----
   $("indentsGo").addEventListener("click", () => act("indents"));
+  $("sessEnd").addEventListener("click", () => act("logout"));
   $("statusGo").addEventListener("click", () => act("status"));
 
   // ---- place an indent: check, then place ----

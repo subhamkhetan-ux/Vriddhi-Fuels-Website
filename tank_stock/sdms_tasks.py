@@ -1,6 +1,8 @@
 """The SDMS page's side on the tank stock server: SDMS Pro tasks (sdms.py)
-started from the page, one at a time, each in a process of its own; their
-results and pictures kept for the page.
+started from the page, one at a time, in one browser kept logged in for 15
+minutes after the last task (sdms.py serve), so the next one needn't log in
+again; their results and pictures kept for the page. The recent indents a
+read brought are dropped from it after 5 minutes.
 
 Placing an indent goes in two steps: "check" (a read-only look at the
 indents already open for that day) and then "place", only for that checked
@@ -13,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -28,6 +31,8 @@ from pathlib import Path
 from . import sdms
 
 TIMEOUTS = {"ack": 300, "indents": 240, "check": 240, "status": 420, "place": 300, "train": 480, "login": 240}
+KEEP_S = sdms.KEEP_S                                     # a kept session ends this long after its last task
+RECENT_S = 5 * 60                                        # the recent indents stay on the page this long
 USERNAME = re.compile(r"[0-9]{6,10}(_[0-9]{1,3})?")       # SDMS Pro's username: 0000338821_01
 PASSWORD_DAYS = 30                                       # SDMS Pro asks for a new password every month
 REFUSED = "didn't log in"                                # (sdms.py's words for a refused login)
@@ -45,16 +50,21 @@ def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
-def run_task(task: str, home: Path, out: Path | None, timeout: float, **kw) -> dict:
-    """``python -m tank_stock.sdms TASK``: {"ok": True, ...} or {"ok": False, "error"}."""
-    cmd = [sys.executable, "-m", "tank_stock.sdms", task]
+def _argv(task: str, out: Path | None, **kw) -> list[str]:
+    argv = [task]
     for k, v in kw.items():
         if v is True:
-            cmd.append(f"--{k}")
+            argv.append(f"--{k}")
         elif v not in (None, False, ""):
-            cmd += [f"--{k}", str(v)]
+            argv += [f"--{k}", str(v)]
     if out:
-        cmd += ["--out", str(out)]
+        argv += ["--out", str(out)]
+    return argv
+
+
+def run_task(task: str, home: Path, out: Path | None, timeout: float, **kw) -> dict:
+    """``python -m tank_stock.sdms TASK``: {"ok": True, ...} or {"ok": False, "error"}."""
+    cmd = [sys.executable, "-m", "tank_stock.sdms", *_argv(task, out, **kw)]
     env = {**os.environ, "SDMS_HOME": str(home)}
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True,
                             cwd=str(Path(__file__).resolve().parents[1]))
@@ -72,6 +82,109 @@ def run_task(task: str, home: Path, out: Path | None, timeout: float, **kw) -> d
     except (ValueError, IndexError):
         why = (stderr.decode("utf-8", "replace").strip().splitlines() or ["it stopped"])[-1]
         return {"ok": False, "error": why[:300]}
+
+
+class Keeper:
+    """``python -m tank_stock.sdms serve``: the tasks in one browser kept logged in, which
+    is asked to log out keep_s after the last task (or at once: end()). Called as run_task."""
+
+    def __init__(self, keep_s: float = KEEP_S, cmd: list[str] | None = None):
+        self.keep_s = keep_s
+        self.cmd = cmd or [sys.executable, "-m", "tank_stock.sdms", "serve"]
+        self.proc = None
+        self.until = 0.0                       # when the kept session is logged out (0: none)
+        self._lines: queue.Queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._timer = None
+
+    def _spawn(self, home: Path) -> None:
+        env = {**os.environ, "SDMS_HOME": str(home)}
+        self.proc = proc = subprocess.Popen(
+            self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env,      # (stderr: the service's log)
+            start_new_session=True, cwd=str(Path(__file__).resolve().parents[1]), text=True, bufsize=1)
+        self._lines = lines = queue.Queue()
+
+        def read():
+            for line in proc.stdout:
+                lines.put(line)
+            lines.put(None)                    # (it ended)
+        threading.Thread(target=read, daemon=True, name="sdms-serve").start()
+
+    def _kill(self) -> None:
+        proc, self.proc, self.until = self.proc, None, 0.0
+        if proc and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)          # (its Chromium too)
+            except OSError:
+                pass
+            proc.wait()
+
+    def _ask(self, req: dict, timeout: float) -> dict | None:
+        try:
+            self.proc.stdin.write(json.dumps(req) + "\n")
+            self.proc.stdin.flush()
+        except (OSError, ValueError):
+            return None
+        end = time.time() + timeout
+        while True:
+            try:
+                line = self._lines.get(timeout=max(0.1, end - time.time()))
+            except queue.Empty:
+                return None
+            if line is None:
+                return None
+            try:
+                return json.loads(line)
+            except ValueError:
+                if time.time() > end:
+                    return None
+
+    def __call__(self, task: str, home: Path, out: Path | None, timeout: float, **kw) -> dict:
+        with self._lock:
+            alive = self.proc and self.proc.poll() is None
+            if alive and time.time() > self.until - 20:      # (about to end: a fresh one)
+                self._end()
+                alive = False
+            if not alive:
+                self._kill()
+                self._spawn(home)
+            res = self._ask({"argv": _argv(task, out, **kw)}, timeout)
+            if res is None:
+                self._kill()
+                return {"ok": False, "error": f"SDMS Pro took over {timeout / 60:.0f} minutes, or its browser stopped"}
+            if res.get("ended"):                              # (the login isn't saved, ...)
+                self._kill()
+                return {k: v for k, v in res.items() if k != "ended"}
+            if res.get("kept"):
+                self.until = time.time() + self.keep_s
+                if self._timer:
+                    self._timer.cancel()
+                self._timer = threading.Timer(self.keep_s + 1, self.end)
+                self._timer.daemon = True
+                self._timer.start()
+            else:
+                self._end()
+            return res
+
+    def _end(self) -> bool:
+        """(lock held) Log the kept session out and stop its browser."""
+        done = False
+        if self.proc and self.proc.poll() is None:
+            res = self._ask({"logout": True}, 60) or {}
+            done = bool(res.get("logged_out"))
+            try:
+                self.proc.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                pass
+        self._kill()
+        return done
+
+    def end(self) -> bool:
+        """Log out now (or when its time is up: a task since then keeps it)."""
+        with self._lock:
+            if isinstance(threading.current_thread(), threading.Timer) and time.time() < self.until - 1:
+                return False                                 # (a task since: its own timer ends it)
+            return self._end()
 
 
 def check_indent(product: str, kl, day: str, transport: bool, now: date | None = None) -> tuple[str, float, date]:
@@ -95,8 +208,8 @@ def check_indent(product: str, kl, day: str, transport: bool, now: date | None =
 
 
 class SdmsTasks:
-    def __init__(self, st, run=run_task):
-        self.st, self._run = st, run
+    def __init__(self, st, run=None):
+        self.st, self._run = st, run or Keeper()
         self.home: Path = st.home
         self.busy = None                       # {"kind", "what", "since"}
         self.waiting: list[str] = []           # what waits its turn (an auto-ack)
@@ -143,7 +256,11 @@ class SdmsTasks:
         self._write_login({"user": user, "password": password,
                            "saved_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
         self.results.pop("login", None)
-        self._start("login", lambda out: self.results.__setitem__("login", self._task("login", out)))
+
+        def check(out):
+            self._log_out()                                  # (the kept session had the old one)
+            self.results["login"] = self._task("login", out)
+        self._start("login", check)
         return self.view()
 
     def _write_login(self, d: dict) -> None:
@@ -194,11 +311,27 @@ class SdmsTasks:
         prepared = None
         if self.prepared and time.time() < self.prepared["until"]:
             prepared = {k: v for k, v in self.prepared.items() if k != "req"}
+        self._clear_recent()
+        until = getattr(self._run, "until", 0)
+        session = ({"until": datetime.fromtimestamp(until).astimezone().isoformat(timespec="seconds")}
+                   if until > time.time() else None)
         return {"login_saved": self.login_saved(), "login": self.login_info(),
                 "auto_ack": self.auto_ack, "auto_indent": self.auto_indent,
-                "busy": self.busy,
+                "busy": self.busy, "session": session,
                 "waiting": self.waiting, "results": self.results, "prepared": prepared,
                 "latch": [{"key": k, "kind": kind, **v} for k, kind, v in recent]}
+
+    def _clear_recent(self) -> None:
+        """The recent indents a read brought leave the page after RECENT_S."""
+        res = self.results.get("indents")
+        if not res or not (res.get("recent") or {}).get("rows"):
+            return
+        try:
+            age = (datetime.now().astimezone() - datetime.fromisoformat(res["at"])).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            return
+        if age >= RECENT_S:
+            res["recent"] = {"columns": [], "rows": [], "cleared": True}
 
     # ---- one at a time ----
     def _start(self, kind: str, job, wait: bool = False) -> None:
@@ -276,9 +409,16 @@ class SdmsTasks:
             self._start("place", lambda out: self._place(out, p))
         elif action == "forget":
             self.prepared = None
+        elif action == "logout":
+            threading.Thread(target=self._log_out, daemon=True, name="sdms-logout").start()
         else:
             raise ValueError("Not a task.")
         return self.view()
+
+    def _log_out(self) -> None:
+        end = getattr(self._run, "end", None)
+        if end and getattr(self._run, "until", 0):
+            end()
 
     def _simple(self, kind: str, out: Path) -> None:
         res = self._task(kind, out)
