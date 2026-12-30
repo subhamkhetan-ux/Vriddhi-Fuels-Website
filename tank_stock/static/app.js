@@ -239,6 +239,7 @@
       text = "Off.";
     }
     setStatus("liveState", text, err);
+    renderTimer(live);
     renderSessions(state.sessions);
     renderControl(live, prev);
     if (monitorDirty) return;
@@ -320,6 +321,27 @@
   }
 
   let pending = "";             // "Starting…" / "Stopping…" until the server says so
+  // the timer: what it is set to now, and when it stops
+  const hm = (s) => {
+    const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+    return [h ? `${h} h` : "", m ? `${m} min` : ""].filter(Boolean).join(" ") || "under a minute";
+  };
+  const hhmm = (sec) => new Date(sec * 1000).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+  function renderTimer(live) {
+    const auto = autoActive();
+    $("timer").hidden = auto;                             // (a decantation decides when it ends)
+    $("tSet").hidden = !live;
+    let text = "";
+    if (live && !auto) {
+      text = live.until
+        ? `Stops at ${hhmm(live.until)} (${hm(Math.max(0, live.until - Date.now() / 1000))} left), page open or not.`
+        : "No timer: it runs until you stop it (or 15 min after this page is closed, unless it is sending to the decant app).";
+    } else if (!live) {
+      text = timerSecs() > 0 ? `Go live stops by itself after ${hm(timerSecs())}, page open or not.` : "0 h 0 min: until you stop it.";
+    }
+    $("tLeft").textContent = text;
+  }
+
   function renderControl(live, prev) {
     const dot = $("dot");
     dot.className = "dot";
@@ -1263,6 +1285,25 @@
   for (const id of ["mEvery", "mUp", "mRe"]) $(id).addEventListener("input", () => { monitorDirty = true; });
   const liveSettings = () => ({ interval_s: Number($("mEvery").value), auto_upload: $("mUp").checked,
     reconnect: $("mRe").checked, tanks: [...watched] });
+  // "Stop after" hours and minutes (0 and 0: until you stop it); kept on this phone
+  const timerSecs = () => Math.round((Number($("tH").value) || 0) * 3600 + (Number($("tM").value) || 0) * 60);
+  try {
+    const t = JSON.parse(localStorage.getItem("ts-timer") || "null") || { h: 0, m: 0 };
+    $("tH").value = t.h; $("tM").value = t.m;
+  } catch (e) { $("tH").value = 0; $("tM").value = 0; }
+  const keepTimer = () => {
+    try { localStorage.setItem("ts-timer", JSON.stringify({ h: Number($("tH").value) || 0, m: Number($("tM").value) || 0 })); } catch (e) { /* private mode */ }
+  };
+  const timerOk = () => {
+    const s = timerSecs();
+    if (s < 0 || s > 24 * 3600 || (s > 0 && s < 60)) { setStatus("liveErr", "The timer: 1 minute to 24 hours (0 h 0 min: until you stop it).", true); return false; }
+    return true;
+  };
+  for (const id of ["tH", "tM"]) {
+    $(id).addEventListener("change", keepTimer);
+    $(id).addEventListener("input", () => { if (state) renderTimer(state.live); });
+  }
+  $("tSet").addEventListener("click", () => { if (timerOk()) { keepTimer(); send("api/live/timer", { for_s: timerSecs() }, "", "liveErr"); } });
   async function send(path, body, done, where = "mStatus") {
     try {
       await api("POST", path, body);
@@ -1275,7 +1316,12 @@
     }
   }
   $("mSave").addEventListener("click", () => send("api/settings", liveSettings(), "Saved."));
-  $("liveStart").addEventListener("click", () => { pending = "Starting…"; $("ctlText").textContent = pending; send("api/live/start", liveSettings(), "", "liveErr"); });
+  $("liveStart").addEventListener("click", () => {
+    if (!timerOk()) return;
+    keepTimer();
+    pending = "Starting…"; $("ctlText").textContent = pending;
+    send("api/live/start", { ...liveSettings(), for_s: timerSecs() }, "", "liveErr");
+  });
   $("liveStop").addEventListener("click", () => { pending = "Stopping…"; $("ctlText").textContent = pending; send("api/live/stop", {}, "", "liveErr"); });
 
   $("tsClose").addEventListener("click", closeTank);
