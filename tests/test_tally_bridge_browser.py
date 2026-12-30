@@ -1305,7 +1305,8 @@ def test_a_vehicle_corrected_in_tally_only_is_asked_about_not_billed_again(brows
 
 def test_a_sheet_without_the_cloud_and_an_old_trial_link(browser,server):
     import datetime as dt,xml.etree.ElementTree as ET
-    page=browser.new_page(viewport={'width':390,'height':900});asked=[];page.on('dialog',lambda d:(asked.append(d.message),d.accept()))
+    # No service worker: once it runs, it fetches config.js itself, past the route below, and the real one signs in.
+    page=browser.new_page(viewport={'width':390,'height':900},service_workers='block');asked=[];page.on('dialog',lambda d:(asked.append(d.message),d.accept()))
     page.route('**/*',lambda r:r.fulfill(content_type='application/javascript',body='window.VRIDDHI_TALLY_CONFIG={};') if r.request.url==server+'/tally/config.js'
         else r.continue_() if r.request.url.startswith(server) else r.abort())
     page.goto(server+'/tally/');page.evaluate("localStorage.setItem('vf_tally_trial_v1','{}')")
