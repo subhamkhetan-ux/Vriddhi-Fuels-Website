@@ -30,6 +30,20 @@ test('a sheet with the "Select PO" formula: the pick rule', () => {
   assert.deepEqual(again.mismatches, [{ date: '2026-04-03', bill_no: '6', excel: 'PO-B', app: 'pick a PO' }]);
 });
 
+test('one company without POs (DBL): its own kind, not a group', () => {
+  const wb = demoWorkbook();
+  const ws = wb.Sheets.Demo_Bulk;
+  assert.equal(ws.K5.v, 'PO No.');
+  delete ws.K5;                                         // the PO system taken off the sheet
+  const { payload, preview } = extractMaster(wb);
+  const g = payload.groups.find((x) => x.code === 'Demo_Bulk');
+  assert.equal(g.kind, 'single');
+  assert.ok(!('po_rule' in g));
+  assert.deepEqual(payload.pos.filter((p) => p.group_code === 'Demo_Bulk'), []);   // its old lists don't count
+  assert.equal(preview.groups.find((x) => x.code === 'Demo_Bulk').check, null);           // no PO check
+  assert.equal(payload.groups.find((x) => x.code === 'Crew_Bulk').kind, 'group');  // a real group stays one
+});
+
 test('picks only the sheets it needs', () => {
   assert.deepEqual(sheetsToRead(demoWorkbook().SheetNames), ['Tanker Master', 'HSD Bill', 'Master Paid', 'Outstanding', 'Demo_Bulk',
     'Twin_Bulk', 'Crew_Bulk', 'HSD Sale', 'MS Sale', 'XG Sale', 'Other Sale', 'Customer GST', 'Roadways']);

@@ -373,7 +373,7 @@
       $(`${t}Down`).hidden = false;
     }
   }
-  function show(t) {
+  function show(t, instant = false) {
     const was = tab;
     tab = t;
     for (const b of document.querySelectorAll(".tab")) {
@@ -395,7 +395,18 @@
     measure();
     if (t !== "xp") loadFramed(t);
     vfInk(document.querySelector(".tabbar"), '.tab[aria-selected="true"]');
+    showTab(instant);
     window.scrollTo(0, 0);
+  }
+  // a phone too narrow for every tab scrolls the bar: the chosen one is brought into view
+  function showTab(instant) {
+    const bar = document.querySelector(".tabbar"), on = bar.querySelector('.tab[aria-selected="true"]');
+    if (!on || bar.scrollWidth <= bar.clientWidth) return;
+    const pad = 10, l = on.offsetLeft - pad, r = on.offsetLeft + on.offsetWidth + pad - bar.clientWidth;
+    const left = bar.scrollLeft > l ? l : bar.scrollLeft < r ? r : bar.scrollLeft;
+    if (left === bar.scrollLeft) return;
+    const still = instant || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    bar.scrollTo({ left, behavior: still ? "auto" : "smooth" });
   }
   for (const b of document.querySelectorAll(".tab")) b.addEventListener("click", () => show(b.dataset.tab));
   document.querySelector(".tabbar").addEventListener("keydown", (e) => {
@@ -406,7 +417,7 @@
     if (to === undefined) return;
     e.preventDefault();
     const next = tabs[(to + tabs.length) % tabs.length];
-    show(next.dataset.tab);
+    show(next.dataset.tab, true);
     next.focus();
   });
   $("tsRetry").addEventListener("click", () => loadFramed("ts"));
@@ -417,7 +428,7 @@
   if (!["xp", "ts", "pm", "sd"].includes(first)) {
     try { first = localStorage.getItem("vf-tab") || "xp"; } catch (e) { first = "xp"; }
   }
-  show(["ts", "pm", "sd"].includes(first) ? first : "xp");
+  show(["ts", "pm", "sd"].includes(first) ? first : "xp", true);
 
   // Keep balances and the monitor status fresh while the page is open.
   setInterval(() => {

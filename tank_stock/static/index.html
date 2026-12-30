@@ -356,13 +356,6 @@
       <button class="main sm" id="liveStart" type="button">Go live</button>
       <button class="alt sm" id="liveStop" type="button" hidden>Stop</button>
     </div>
-    <div class="timer" id="timer">
-      <span class="tlabel">Stop after</span>
-      <input type="number" id="tH" min="0" max="24" step="1" inputmode="numeric" aria-label="Stop after, hours"><span>h</span>
-      <input type="number" id="tM" min="0" max="59" step="1" inputmode="numeric" aria-label="Stop after, minutes"><span>min</span>
-      <button class="up" id="tSet" type="button" hidden>Set</button>
-    </div>
-    <div class="note" id="tLeft"></div>
     <div class="status" id="liveErr"></div>
   </section>
 
@@ -402,6 +395,13 @@
     <summary>Live monitoring</summary>
     <div class="panel-body">
       <div class="status" id="liveState" style="margin-top:0"></div>
+      <div class="timer" id="timer">
+        <span class="tlabel">Stop after</span>
+        <input type="number" id="tH" min="0" max="24" step="1" inputmode="numeric" aria-label="Stop after, hours"><span>h</span>
+        <input type="number" id="tM" min="0" max="59" step="1" inputmode="numeric" aria-label="Stop after, minutes"><span>min</span>
+        <button class="up" id="tSet" type="button" hidden>Set</button>
+      </div>
+      <div class="note" id="tLeft"></div>
       <div class="note" style="margin-top:8px">Live listens to FuelTrans' own live data on the server, as the Pumps tab does: connected in seconds, the watched tanks' exact figures as FuelTrans has them, no pictures (a capture takes one when you need it), until you stop it; the tanks above show it as it comes. If the PC's connection drops, it connects again by itself.</div>
       <label class="line" id="mEveryLine">Read every (seconds) <input type="number" id="mEvery" min="5" max="3600" step="1"></label>
       <label class="line">Send the volume to the decant app as it changes <input type="checkbox" id="mUp"></label>

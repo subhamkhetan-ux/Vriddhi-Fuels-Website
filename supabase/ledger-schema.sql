@@ -73,10 +73,11 @@ create table if not exists public.ledger_customers (
 --   kind 'po'       : one PO list (most Bulk sheets)
 --   kind 'po_units' : one PO list per unit (UNIT 1 / UNIT 2)
 --   kind 'group'    : a group ledger of several billing names, without POs
+--   kind 'single'   : one company, without POs (DBL)
 create table if not exists public.ledger_bulk_groups (
   code            text primary key,                -- the sheet name, e.g. 'SMC_Bulk'
   title           text not null default '',
-  kind            text not null check (kind in ('po', 'po_units', 'group')),
+  kind            text not null check (kind in ('po', 'po_units', 'group', 'single')),
   units           text[] not null default '{}',
   period_from     date,                            -- the sheet's "period from" date
   opening         numeric,                         -- opening balance
@@ -204,6 +205,8 @@ alter table public.ledger_bulk_groups add column if not exists layout jsonb;    
 -- room is taken, more than one shows "Select PO ▼" — or the earlier 'first'
 alter table public.ledger_bulk_groups add column if not exists po_rule text not null default 'first';
 alter table public.ledger_bulk_groups drop constraint if exists ledger_bulk_groups_po_rule_check;
+alter table public.ledger_bulk_groups drop constraint if exists ledger_bulk_groups_kind_check;
+alter table public.ledger_bulk_groups add constraint ledger_bulk_groups_kind_check check (kind in ('po', 'po_units', 'group', 'single'));
 alter table public.ledger_bulk_groups add constraint ledger_bulk_groups_po_rule_check check (po_rule in ('first', 'pick'));
 alter table public.ledger_payments add column if not exists unit text not null default '';  -- *_Bulk payment row's Unit (SMC)
 
@@ -688,7 +691,7 @@ begin
          case when x.po_rule = 'pick' then 'pick' else 'first' end, now()
   from jsonb_to_recordset(coalesce(p_payload -> 'groups', '[]'::jsonb))
        as x(code text, title text, kind text, units text[], period_from date, opening numeric, opening_by_unit jsonb, layout jsonb, po_rule text)
-  where btrim(coalesce(x.code, '')) <> '' and x.kind in ('po', 'po_units', 'group')
+  where btrim(coalesce(x.code, '')) <> '' and x.kind in ('po', 'po_units', 'group', 'single')
   order by btrim(x.code)
   on conflict (code) do update set
     title = excluded.title, kind = excluded.kind, units = excluded.units, po_rule = excluded.po_rule,

@@ -69,8 +69,11 @@
   .pill.on::before { background: #8dffcf; box-shadow: 0 0 0 3px rgba(141,255,207,.25); }
   .tabbar { display: flex; gap: 6px; padding: 8px 10px; background: rgba(12,9,8,.55);
             backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%);
-            border-bottom: 1px solid var(--glass-line-soft); }
-  .tab { flex: 1; font: 700 14px/1 var(--display); color: var(--muted); background: transparent; border: 1px solid transparent;
+            border-bottom: 1px solid var(--glass-line-soft);
+            position: relative; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .tabbar::-webkit-scrollbar { display: none; }
+  .tabbar::after { content: ""; flex: 0 0 4px; }      /* (the end padding a scroller drops) */
+  .tab { flex: 1 0 auto; font: 700 14px/1 var(--display); color: var(--muted); background: transparent; border: 1px solid transparent;
          padding: 11px 6px; min-height: 44px; border-radius: 12px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
          transition: color .15s var(--ease-out), background-color .15s var(--ease-out), border-color .15s var(--ease-out); }
   .tab { white-space: nowrap; }

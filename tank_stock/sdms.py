@@ -76,6 +76,14 @@ def _clean(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
 
+def seen(loc):
+    """Only the matches on screen (a hidden copy in a closed menu never shows)."""
+    try:
+        return loc.filter(visible=True)
+    except TypeError:                                       # (Playwright before 1.51)
+        return loc.and_(loc.page.locator(":visible"))
+
+
 def sap_code(user: str) -> str:
     """The SAP code in an SDMS Pro username: "0000338821_01" -> "338821"."""
     m = re.match(r"0*(\d+)", user.strip())
@@ -227,6 +235,14 @@ class Run:
         except Exception:  # noqa: BLE001
             pass
 
+    def on_screen(self, *texts: str) -> bool:
+        """Every one of these words on the screen now (case and line breaks aside)."""
+        try:
+            shown = re.sub(r"\s+", " ", self.page.locator("body").inner_text(timeout=5000)).upper()
+        except Exception:  # noqa: BLE001
+            return False
+        return all(t.upper() in shown for t in texts)
+
     # ---- login / logout ----
     def login(self, user: str, password: str) -> None:
         page = self.page
@@ -266,17 +282,20 @@ class Run:
                      "input[id*=captcha i], input[name*=answer i], input[formcontrolname*=captcha i]"
                      ).first.fill(answer_sum(body))
         button.click()                                      # once
-        try:                                                # (it shows the SAP code: 338821)
-            page.get_by_text(sap_code(user), exact=False).first.wait_for(state="visible", timeout=DASHBOARD_MS)
-            page.get_by_text("TT Acknowledgement", exact=False).first.wait_for(state="visible", timeout=15000)
-        except Exception:  # noqa: BLE001
+        # the dashboard: the SAP code in its header (338821VRIDDHI FUELS) and its tiles, as
+        # the screen shows them. (Not the first element with the words: the side menu has a
+        # hidden "TT Acknowledgement" of its own, which never shows.)
+        end = time.time() + DASHBOARD_MS / 1000
+        while not self.on_screen(sap_code(user), "TT Acknowledgement") and time.time() < end:
+            page.wait_for_timeout(1000)
+        if not self.on_screen(sap_code(user), "TT Acknowledgement"):
             said = " · ".join(self.dialogs + self.shown())
             if page.locator("input[type=password]").count() and page.locator("input[type=password]").first.is_visible():
                 self.shot("error-login")
-                raise SdmsError(f"SDMS Pro didn't log in ({said or 'it stayed on the login page'})") from None
+                raise SdmsError(f"SDMS Pro didn't log in ({said or 'it stayed on the login page'})")
             self.health()
             self.shot("error-timeout")
-            raise Retry(f"SDMS Pro's dashboard didn't show within {DASHBOARD_MS // 1000} s") from None
+            raise Retry(f"SDMS Pro's dashboard didn't show within {DASHBOARD_MS // 1000} s")
         self.settle(800)
         self.dealer = "VRIDDHI FUELS" in page.locator("body").inner_text().upper()
         self.shot("03-dashboard")
@@ -323,7 +342,7 @@ class Run:
 
     def tile(self, name: str) -> None:
         self.dashboard()
-        self.page.get_by_text(name, exact=True).first.click()
+        seen(self.page.get_by_text(name, exact=True)).first.click()
         self.settle()
 
     def go(self, url: str, ready, tile: str) -> None:
