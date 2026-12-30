@@ -68,7 +68,10 @@ def test_materialize_writes_master_paid_shape(tmp_path, monkeypatch):
     a2 = ws.cell(2, 1)
     assert a2.is_date
     assert (a2.value.date() - EPOCH).days == 45831
-    assert a2.number_format == "dd/mm/yyyy"
+    assert a2.number_format == "[$-14009]dd/mm/yy;@"          # Master Paid's own formats:
+    assert ws.cell(2, 3).number_format == '"₹"#,##0.00'        # a plain paste looks like the rows above
+    assert ws.cell(2, 4).alignment.horizontal == "right"
+    assert ws.cell(2, 2).font.name == "Times New Roman" and ws.cell(2, 2).border.bottom.style == "thin"
     assert ws.cell(2, 2).value == "Sudarshan Minerals And Logistics"
     assert ws.cell(2, 3).value == 125000           # plain number
     assert ws.cell(2, 4).value == "HDFC NEFT"
