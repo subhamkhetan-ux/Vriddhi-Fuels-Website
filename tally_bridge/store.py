@@ -52,6 +52,11 @@ class Store:
             "select guid from objects where kind=? and deleted=0 and replace(json_extract(data,'$.date'),'-','')>=?",
             (kind, day))]
 
+    def lowest_alter(self, kind, day):
+        """The lowest AlterID among live objects dated `day` or later (0 when there are none)."""
+        return self.db.execute("select coalesce(min(alter_id),0) from objects where kind=? and deleted=0"
+                               " and replace(json_extract(data,'$.date'),'-','')>=?", (kind, day)).fetchone()[0]
+
     def count(self, kind):
         return self.db.execute("select count(*) from objects where kind=? and deleted=0", (kind,)).fetchone()[0]
 

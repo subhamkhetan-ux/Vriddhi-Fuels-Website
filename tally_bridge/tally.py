@@ -558,6 +558,9 @@ class Tally:
         # Does this Tally honour the filter on its Day Book? None until seen, then True or False.
         self.filters = None
         self.whole_at = None  # when the whole Day Book was last read although the filter works
+        # Can it be asked for just the vouchers changed since an AlterID? None until tried.
+        self.quick, self.quick_tries = None, 0
+        self.stats = {}  # question -> [times, seconds, longest], for the hourly line on the Activity page
 
     def ask(self, xml, what):
         """One request to Tally, timed: a slow one is named on the Activity page."""
@@ -567,6 +570,8 @@ class Tally:
         finally:
             took = self.clock() - start
             self.spent += took
+            s = self.stats.setdefault(what, [0, 0.0, 0.0])
+            s[0], s[1], s[2] = s[0] + 1, s[1] + took, max(s[2], took)
             if took >= SLOW:
                 self.log(f"Tally took {took:.0f} seconds to answer: {what}")
 
@@ -669,24 +674,73 @@ class Tally:
         return list(parse(self.ask(ET.tostring(env, encoding="unicode"), "a whole day's Day Book")).iter("VOUCHER"))
 
     def daybook_only(self, day, masters):
-        """The same Day Book export holding just the vouchers with these MasterIDs: Tally's
-        documented report filter (Collection : Default : Add : Filter), scoped to this request."""
+        """The same Day Book export holding just the vouchers with these MasterIDs."""
+        return self.daybook_where(day, day, " OR ".join("$MasterID = " + str(int(m)) for m in masters), "a few vouchers")
+
+    def daybook_where(self, start, end, formula, what):
+        """The Day Book export of these days holding just the vouchers `formula` is true for: Tally's
+        documented report filter (Collection : Default : Add : Filter), scoped to this request.
+        A report keeps to its period; a voucher COLLECTION goes through the whole year whatever
+        period it is given, so this is the light way to ask."""
         env = ET.Element("ENVELOPE")
         h = ET.SubElement(env, "HEADER")
         for k, val in (("VERSION", 1), ("TALLYREQUEST", "Export"), ("TYPE", "Data"), ("ID", "Day Book")):
             tag(h, k, val)
         desc = ET.SubElement(ET.SubElement(env, "BODY"), "DESC")
         sv = ET.SubElement(desc, "STATICVARIABLES")
-        for k, val in (("SVCURRENTCOMPANY", self.company), ("SVFROMDATE", day.strftime("%Y%m%d")),
-                       ("SVTODATE", day.strftime("%Y%m%d")), ("SVEXPORTFORMAT", "$$SysName:XML")):
+        for k, val in (("SVCURRENTCOMPANY", self.company), ("SVFROMDATE", start.strftime("%Y%m%d")),
+                       ("SVTODATE", end.strftime("%Y%m%d")), ("SVEXPORTFORMAT", "$$SysName:XML")):
             tag(sv, k, val)
         msg = ET.SubElement(ET.SubElement(desc, "TDL"), "TDLMESSAGE")
         report = ET.SubElement(msg, "REPORT", NAME="Day Book", ISMODIFY="Yes", ISFIXED="No",
                                ISINITIALIZE="No", ISOPTION="No", ISINTERNAL="No")
         tag(report, "LOCAL", "Collection : Default : Add : Filter : VFBridgeOnly")
-        tag(report, "LOCAL", "Collection : Default : Add : Fetch : MasterID")
-        tag(msg, "SYSTEM", " OR ".join("$MasterID = " + str(int(m)) for m in masters), TYPE="Formulae", NAME="VFBridgeOnly")
-        return list(parse(self.ask(ET.tostring(env, encoding="unicode"), "a few vouchers")).iter("VOUCHER"))
+        tag(report, "LOCAL", "Collection : Default : Add : Fetch : MasterID, AlterID, VoucherTypeName, VoucherNumber")
+        tag(msg, "SYSTEM", formula, TYPE="Formulae", NAME="VFBridgeOnly")
+        return list(parse(self.ask(ET.tostring(env, encoding="unicode"), what)).iter("VOUCHER"))
+
+    def changed(self, after, until, start, end):
+        """Vouchers of any type of these days with an AlterID above `after` (and up to `until`), in one
+        question: a fuel bill saved as another type is seen too, and a cash bill explains why the
+        counter moved. None when Tally's answer shows that it did not filter."""
+        formula = "$AlterID > " + str(int(after)) + (" AND $AlterID <= " + str(int(until)) if until else "")
+        nodes = self.daybook_where(start, end, formula, "the changed vouchers")
+        for v in nodes:
+            alter = identity(v)[2]
+            if alter <= after or until and alter > until:
+                self.quick = False
+                return None
+        return [v for v in nodes if series_of(v) is None or complete(v)]
+
+    def probe_quick(self, entry, start, end):
+        """Settle, with a voucher already held, whether this Tally answers changed(), asked for
+        the same days as it will be."""
+        guid, _, alter = identity(entry)
+        try:
+            found = self.changed(alter - 1, alter, start, end)
+        except TallyProblem:
+            found = None
+            self.quick_tries += 1
+            if self.quick_tries < 3:
+                return  # one bad answer settles nothing: tried again at the next list
+        self.quick = found is not None and [identity(v)[0] for v in found] == [guid]
+        if not self.quick:
+            self.log("This Tally cannot be asked for changes alone: its voucher list is read instead, when Tally is not in use")
+
+    def readback(self, p):
+        """The invoice just posted, read straight from its day's Day Book. None when it is not (yet)
+        there or anything is unusual: lookup() then goes through the year and decides."""
+        if not self.filters:
+            return None
+        day = dt.date.fromisoformat(p["date"])
+        try:
+            found = self.daybook_where(day, day, "$VoucherTypeName = " + literal(SERIES[p["series"]][0]) + " AND $VoucherNumber = "
+                                       + literal(p["number"]), "a posted voucher")
+        except TallyProblem:
+            return None
+        if len(found) != 1 or not complete(found[0]) or text(found[0], "VOUCHERNUMBER") != p["number"]:
+            return None
+        return found[0] if not p.get("guid") or text(found[0], "GUID") == p["guid"] else None
 
     def filtered(self, day, wanted):
         """Those of `wanted` {GUID: MasterID} the filtered Day Book returns complete."""

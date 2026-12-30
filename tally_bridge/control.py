@@ -256,5 +256,5 @@ class Controller:
         lines = [f"Vriddhi Tally Bridge {__version__} (background: {snap['installed'] or 'not installed'})",
                  f"Status: {snap['title']} — {snap['detail']} ({snap['at']})",
                  f"Company: {snap['company'] or '—'} · vouchers watched: {snap['vouchers']} · auto-revive: {'on' if snap['autostart'] else 'off'}"]
-        lines += snap["problems"] + ["", "Recent activity:"] + snap["log"][-20:]
+        lines += snap["problems"] + ["", "Recent activity:"] + snap["log"][-40:]
         return "\n".join(lines)
