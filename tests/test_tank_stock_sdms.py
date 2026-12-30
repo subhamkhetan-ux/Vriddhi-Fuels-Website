@@ -726,3 +726,25 @@ def test_a_successful_automatic_ack_tells_telegram_in_text_only(tmp_path):
     assert told and "acknowledged" in told[0] and not photos
     t._tell_auto("7014841962", "OD23U8210", {"ok": False, "error": "no row"}, tmp_path)     # (a failure keeps its picture)
     assert photos and "wasn't acknowledged" in photos[0]
+
+
+def test_ones_acknowledged_by_hand_are_marked_and_leave_the_list_unpressed(tmp_path):
+    runs = []
+    t = _tasks(tmp_path, runs)
+    rows = [{"invoice": "7014845708", "tt": "OD17T8988", "date": "30/12/2026", "at": "2026-12-30T10:00:00+00:00"},
+            {"invoice": "7014814715", "tt": "OD15D2181", "date": "30/12/2026", "at": "2026-12-30T09:00:00+00:00"}]
+    t._decanted = (time.time(), {"rows": rows})                                  # (as last read)
+    sdms_today = sdms.today
+    try:
+        sdms.today = lambda: date(2026, 12, 30)
+        with pytest.raises(ValueError, match="Tick"):
+            t.act("ack_mark", {"invoices": []})
+        with pytest.raises(ValueError, match="Not in the Decanted list now: 7014000000"):
+            t.act("ack_mark", {"invoices": ["7014000000"]})
+        got = t.act("ack_mark", {"invoices": ["7014845708"]})
+        assert [r["invoice"] for r in got["decanted"]["rows"]] == ["7014814715"] and runs == []
+        assert sdms.Latch(tmp_path / "sdms-state.json").get("invoice_ack", "7014845708")["status"] == "done"
+        with pytest.raises(ValueError, match="Not in the Decanted list"):     # (and never acknowledged from here)
+            t.act("ack_bulk", {"invoices": ["7014845708"], "approved": True})
+    finally:
+        sdms.today = sdms_today

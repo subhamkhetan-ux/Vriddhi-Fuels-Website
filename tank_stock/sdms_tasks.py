@@ -422,6 +422,8 @@ class SdmsTasks:
             return self.set_switch("auto_indent", body.get("on"))
         if action == "ack_bulk":
             self.acknowledge_many(body.get("invoices"), bool(body.get("approved")))
+        elif action == "ack_mark":
+            self.mark_acknowledged(body.get("invoices"))
         elif action in ("indents", "status", "train"):
             self._start(action, lambda out: self._simple(action, out))
         elif action == "check":
@@ -620,6 +622,23 @@ class SdmsTasks:
             except Exception:  # noqa: BLE001 - Telegram is a nice-to-have
                 pass
         self._start("ack_bulk", job)
+
+    def mark_acknowledged(self, invoices) -> None:
+        """Invoices acknowledged by hand in SDMS Pro: kept as done (nothing pressed), so they
+        leave the Decanted list and are never acknowledged from here."""
+        listed = {r["invoice"]: r for r in self.decanted()["rows"]}
+        want = [i for i in dict.fromkeys(str(i).strip() for i in invoices or []) if i]
+        if not want:
+            raise ValueError("Tick the ones acknowledged by hand first.")
+        gone = [i for i in want if i not in listed]
+        if gone:
+            raise ValueError(f"Not in the Decanted list now: {', '.join(gone)}. Refresh the page.")
+        with self._lock:                               # (an acknowledgement writes the same file)
+            if self.busy:
+                raise RuntimeError(f"SDMS Pro is busy ({self.busy['what']}); mark them once it's done.")
+            latch = sdms.Latch(self.home / "sdms-state.json")
+            for i in want:
+                latch.set("invoice_ack", i, "done", vehicle=listed[i].get("tt", ""), note="acknowledged by hand in SDMS Pro")
 
     def _tell_auto(self, invoice, vehicle, res, out: Path) -> None:
         """(the automatic one: the page may not be open, so Telegram says how it went)"""
