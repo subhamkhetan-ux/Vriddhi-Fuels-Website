@@ -57,6 +57,13 @@ class Store:
         return self.db.execute("select coalesce(min(alter_id),0) from objects where kind=? and deleted=0"
                                " and replace(json_extract(data,'$.date'),'-','')>=?", (kind, day)).fetchone()[0]
 
+    def samples(self, kind, count=4):
+        """[(guid, master, alter, YYYYMMDD, data)]: a readable voucher of each of the latest `count` dates."""
+        day = "replace(json_extract(data,'$.date'),'-','')"
+        rows = self.db.execute(f"select guid,master_id,max(alter_id) alter_id,{day} day,data from objects where kind=? and deleted=0"
+                               " and json_extract(data,'$.app_voucher') is not null group by day order by day desc limit ?", (kind, count))
+        return [(r["guid"], r["master_id"], r["alter_id"], r["day"], json.loads(r["data"])) for r in rows]
+
     def count(self, kind):
         return self.db.execute("select count(*) from objects where kind=? and deleted=0", (kind,)).fetchone()[0]
 

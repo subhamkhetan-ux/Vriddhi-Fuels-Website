@@ -32,7 +32,7 @@ READ_TRIES = 5
 # Tally's screen waits while it answers, so it is asked as little as possible: one small question
 # this often (seconds), and after a slow answer proportionally later, so that watching takes
 # about 3% of Tally's time at most (LEISURE), never waiting longer than SLOWEST.
-POLL_EVERY = 15
+POLL_EVERY = 5
 LEISURE = 30
 SLOWEST = 300
 # Without $AltVchId every look means listing the two days' vouchers: then only this often.
@@ -78,6 +78,7 @@ class Worker:
         self.unread, self.unread_at = {}, 0  # GUID -> label of vouchers the Day Book has not returned
         self.unread_tries = 0
         self.busy = busy or (lambda pause=2: False)  # True: Tally is in front and was used within `pause` seconds
+        self.used = 0     # when someone was last seen working in Tally
         self.typing = {}  # work held back by typing -> since when
         self.every, self.polled = POLL_EVERY, 0
         self.echoes = []       # [counter before those changes, times they are asked for again]
@@ -170,8 +171,8 @@ class Worker:
         return dt.date.fromtimestamp(self.clock()) - dt.timedelta(days=WINDOW_DAYS - 1)
 
     def days(self):
-        """The days reads of changes ask for: the watched ones, and a bill dated a little ahead."""
-        return self.window(), dt.date.fromtimestamp(self.clock()) + dt.timedelta(days=7)
+        """The days reads of changes ask for: yesterday and today."""
+        return self.window(), dt.date.fromtimestamp(self.clock())
 
     def scan(self, kind, full=False, force_upload=False):
         """Read new and altered fuel vouchers of the two watched days. The days are listed whole
@@ -201,6 +202,8 @@ class Worker:
         optional = {g for g, m in by_guid.items() if yes(text(m, "ISOPTIONAL"))}
         changed = [i for g, i in current.items() if g not in optional and (g in refresh or g not in known
                    or i[2] != known[g]["alter_id"] or known[g]["deleted"])]
+        if not getattr(self.tally, "dated", True):
+            self.tally.settle_dates(self.store.samples(kind))
         filters = getattr(self.tally, "filters", True)
         if filters is None or filters and getattr(self.tally, "quick", True) is None:
             same = next((g for g, i in current.items() if g not in optional and g in known
@@ -244,7 +247,7 @@ class Worker:
         while True:
             last = low + SLICE >= mark
             self.pulse()
-            nodes = self.tally.changed(low, None if last else low + SLICE, since, until)
+            nodes = self.tally.changed(low, None if last else low + SLICE, since, until, enough=mark - low if last else SLICE)
             if nodes is None:
                 self.store.set("quick", None)
                 return False
@@ -563,7 +566,7 @@ class Worker:
             if moved or echo:
                 done = self.look("Voucher", stored, mark)
             elif not (self.relist and self.clock() - self.store.get("scan:Voucher", 0) >= LIST_EVERY
-                      and not self.busy(AWAY)):
+                      and self.clock() - self.used >= AWAY):
                 return False
         elif not (moved or bootstrap or asked or self.initial_scan or self.unread_due()):
             return False
@@ -625,6 +628,8 @@ class Worker:
         # someone works in it; the cloud queue is still checked every 5.
         if self.loading(cloud_ok):
             return
+        if self.busy(POLL_EVERY + 1):
+            self.used = self.clock()
         pause, limit = self.patience()
         if (full or self.clock() - self.polled >= self.every) and not self.held("read", limit, pause):
             self.polled = self.clock()

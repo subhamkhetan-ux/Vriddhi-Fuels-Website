@@ -1,3 +1,10 @@
+Version **1.5.7** brings bills made in Tally to the app quickly again:
+
+- **Bills of every date are read.** Tally's Day Book could keep to the one date Tally itself was on, whatever date the bridge asked for. Bills of another date were then *listed but not returned*, sometimes for hours, and the Activity page said *This Tally does not filter its Day Book*. The bridge now tries several ways of asking at each start, with bills it already holds from different days, and keeps the first that works. The Activity page says which.
+- **Looks every 5 seconds instead of 15.** That question takes Tally a few hundredths of a second. It still backs off when Tally answers slowly.
+- **The full voucher list waits for a real break.** Switching to another window for a moment no longer counts as one; Tally must have been left alone for five minutes.
+- No SQL change. Open the app and choose **Update now**.
+
 Version **1.5.6** keeps out of the way while you work in Tally:
 
 - **Accepting a bill no longer sets off a search.** After every bill saved in Tally (cash bills too), the bridge had Tally go through its whole list of vouchers. Tally's screen waits while it does that. It now asks one small question for just the bill that changed.
