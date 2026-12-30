@@ -226,6 +226,30 @@ def new_invoices(since: datetime, timeout: int = 15) -> list:
                         "&select=invoice_no,invoice_date,tt_no,created_at,dismissed", timeout=timeout) or []
 
 
+def decanted(days: int = 10, now=None, timeout: int = 15) -> list:
+    """Decantations finished in the last ``days``, newest first, with their SAP
+    invoice: [{invoice, tt, date (dd/mm/yyyy), at}] (SDMS TT Acknowledgement)."""
+    since = urllib.parse.quote(((now or datetime.now(timezone.utc)) - timedelta(days=days)).isoformat(timespec="seconds"))
+    rows = _rest("GET", f"dec_sessions?status=eq.done&completed_at=gte.{since}&order=completed_at.desc&limit=40"
+                        "&select=invoice_no,tt_no,completed_at", timeout=timeout) or []
+    rows = [r for r in rows if str(r.get("invoice_no") or "").isdigit()]      # (not a hand-entered 'M-…')
+    if not rows:
+        return []
+    nos = ",".join(sorted({r["invoice_no"] for r in rows}))
+    inv = {i["invoice_no"]: i for i in _rest("GET", f"dec_invoices?invoice_no=in.({nos})&select=invoice_no,invoice_date,tt_no",
+                                             timeout=timeout) or []}
+    out, seen = [], set()
+    for r in rows:
+        no = r["invoice_no"]
+        if no in seen:
+            continue
+        seen.add(no)
+        i = inv.get(no) or {}
+        out.append({"invoice": no, "tt": str(r.get("tt_no") or i.get("tt_no") or "").upper(),
+                    "date": str(i.get("invoice_date") or ""), "at": r.get("completed_at")})
+    return out
+
+
 def session_value(session_id: str, key: str, timeout: int = 10):
     """One key of a decantation's data (a phone's request in it), without the rest."""
     rows = _rest("GET", f"dec_sessions?id=eq.{urllib.parse.quote(session_id)}&select=v:data->{key}", timeout=timeout) or []

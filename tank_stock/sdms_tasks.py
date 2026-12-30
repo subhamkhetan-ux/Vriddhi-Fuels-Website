@@ -40,6 +40,7 @@ REFUSED = "didn't log in"                                # (sdms.py's words for 
 PREPARED_S = 600
 OWN_TTS = ("OD23U8210",)
 AUTO_INDENT = {"product": "HS", "kl": 22.0, "transport": False}    # our own TT's next indent, that day
+DECANTED_S = 60                        # the decant app's finished decantations: read again after
 AUTO_INDENT_LOOK_S = 60                # how often the decant app's new invoices are looked at
 AUTO_INDENT_BACK_S = 12 * 3600         # an invoice older than this places nothing (the server was off)
 LABELS = {"ack": "acknowledging a receipt", "indents": "reading the open indents",
@@ -218,7 +219,9 @@ class SdmsTasks:
         self.prepared = None                   # the checked indent waiting for "Place"
         self._lock = threading.Lock()
         self._turn = threading.Lock()
-        self._auto_reqs: set[str] = set()      # auto-indents started here (one try per invoice)
+        self._auto_reqs: set[str] = set()
+        self._decanted: tuple[float, dict] = (0.0, {"rows": []})
+        self._decanting = threading.Event()      # auto-indents started here (one try per invoice)
 
     # ---- files ----
     def _json(self, name: str, default):
@@ -320,7 +323,30 @@ class SdmsTasks:
                 "auto_ack": self.auto_ack, "auto_indent": self.auto_indent,
                 "busy": self.busy, "session": session,
                 "waiting": self.waiting, "results": self.results, "prepared": prepared,
-                "latch": [{"key": k, "kind": kind, **v} for k, kind, v in recent]}
+                "latch": [{"key": k, "kind": kind, **v} for k, kind, v in recent],
+                "decanted": self.decanted(latch)}
+
+    def decanted(self, latch: dict | None = None) -> dict:
+        """The decant app's decantations of the last 10 days, to acknowledge from a list:
+        {rows: [{invoice, tt, date, at, own, ack}], error?} (read at most once a minute)."""
+        at, got = self._decanted
+        dec = getattr(self.st, "decant", None)
+        if dec and time.time() - at >= DECANTED_S and not self._decanting.is_set():
+            self._decanting.set()                       # read in the background: never holds the page
+
+            def read():
+                try:
+                    new = {"rows": dec.decanted()}
+                except Exception as exc:  # noqa: BLE001 - the list is a help; typing still works
+                    new = {"rows": self._decanted[1].get("rows") or [],
+                           "error": f"the decant app didn't answer ({type(exc).__name__})"}
+                self._decanted = (time.time(), new)
+                self._decanting.clear()
+            threading.Thread(target=read, daemon=True, name="sdms-decanted").start()
+        acks = (latch if latch is not None else self._json("sdms-state.json", {})).get("invoice_ack") or {}
+        own = {sdms._norm(t) for t in OWN_TTS}
+        return {**got, "rows": [{**r, "own": sdms._norm(r.get("tt") or "") in own,
+                                 "ack": (acks.get(r["invoice"]) or {}).get("status", "")} for r in got.get("rows") or []]}
 
     def _clear_recent(self) -> None:
         """The recent indents a read brought leave the page after RECENT_S."""
@@ -392,7 +418,8 @@ class SdmsTasks:
                 tt = tt or OWN_TTS[0]
                 if sdms._norm(tt) not in {sdms._norm(t) for t in OWN_TTS}:
                     raise ValueError(f"{tt} isn't our own TT: choose Transport TT and approve it.")
-            self.acknowledge(inv, tt, own=not transport)
+            known = next((r for r in self._decanted[1].get("rows") or [] if r.get("invoice") == inv), None)
+            self.acknowledge(inv, tt, (known or {}).get("date", ""), own=not transport)
         elif action in ("indents", "status", "train"):
             self._start(action, lambda out: self._simple(action, out))
         elif action == "check":

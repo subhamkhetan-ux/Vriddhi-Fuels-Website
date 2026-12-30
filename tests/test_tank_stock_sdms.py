@@ -657,3 +657,38 @@ def test_the_page_cancels_only_a_not_executed_indent_it_has_just_read(tmp_path):
     with pytest.raises(ValueError, match="isn't an Order Not Executed"):
         t.act("cancel", {"so": "0917700001"})
     assert t._not_executed("917766075") and not t._not_executed("0917700002")
+
+
+def test_the_decanted_tts_are_listed_to_acknowledge_with_their_invoice(tmp_path, monkeypatch):
+    from tank_stock import decant
+    asked = []
+
+    def rest(method, path, *a, **k):
+        asked.append(path)
+        if path.startswith("dec_sessions"):
+            return [{"invoice_no": "7014814715", "tt_no": "od15d2442", "completed_at": "2026-12-30T05:10:00+00:00"},
+                    {"invoice_no": "7014814715", "tt_no": "OD15D2442", "completed_at": "2026-12-30T04:00:00+00:00"},
+                    {"invoice_no": "M-1", "tt_no": "OD02X1111", "completed_at": "2026-12-29T04:00:00+00:00"},
+                    {"invoice_no": "7014748089", "tt_no": "OD23U8210", "completed_at": "2026-12-28T04:00:00+00:00"}]
+        return [{"invoice_no": "7014814715", "invoice_date": "29/12/2026", "tt_no": "OD15D2442"}]
+    monkeypatch.setattr(decant, "_rest", rest)
+    rows = decant.decanted()
+    assert [(r["invoice"], r["tt"], r["date"]) for r in rows] == [("7014814715", "OD15D2442", "29/12/2026"),
+                                                                ("7014748089", "OD23U8210", "")]
+    assert "status=eq.done" in asked[0] and "invoice_no=in.(7014748089,7014814715)" in asked[1]
+    # on the page: whose TT, and which are acknowledged already; its date goes with the ack
+    (tmp_path / "sdms-state.json").write_text(json.dumps({"invoice_ack": {"7014748089": {"status": "done"}}}))
+    ran = []
+    t = sdms_tasks.SdmsTasks(SimpleNamespace(home=tmp_path, decant=SimpleNamespace(decanted=lambda: rows)),
+                             run=lambda *a, **k: ran.append(k) or {"ok": True})
+    t.view()                                                                    # (read in the background)
+    for _ in range(50):
+        if t._decanted[0]:
+            break
+        time.sleep(0.02)
+    got = t.view()["decanted"]["rows"]
+    assert [(r["tt"], r["own"], r["ack"]) for r in got] == [("OD15D2442", False, ""), ("OD23U8210", True, "done")]
+    t.login_saved = lambda: True
+    t.acknowledge = lambda inv, tt, day="", own=True, auto=False: ran.append((inv, tt, day, own))
+    t.act("ack", {"invoice": "7014814715", "tt": "OD15D2442", "transport": True, "approved": True})
+    assert ran == [("7014814715", "OD15D2442", "29/12/2026", False)]

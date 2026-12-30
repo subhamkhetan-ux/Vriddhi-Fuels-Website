@@ -244,6 +244,12 @@ The tasks:
   transport TT that you approve for that invoice. It checks the row's
   invoice, the TT and a shortage of 0, sets Vehicle Condition to Excellent,
   presses Acknowledge once, then checks the status again.
+  - **Decanted** lists the decant app's decantations finished in the last
+    10 days (read at most once a minute), with each one's SAP invoice, its
+    date and whether it's acknowledged already. Tap one: the invoice, the
+    TT and Our TT / Transport TT fill in by themselves (a transport TT
+    still needs its approval ticked). Typing them stays for anything not
+    in the list.
 - **Open indents.** The dashboard's Open Indents, plus recent indents.
   - Recent indents show only Order Not Executed and Shipment Created at
     first. Chips switch to one of the two, or to All; the phone remembers

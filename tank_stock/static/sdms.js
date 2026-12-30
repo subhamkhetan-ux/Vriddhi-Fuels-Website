@@ -170,6 +170,8 @@
       : "Off: indents are placed only from here.";
     const r = s.results || {};
 
+    drawPicks(s.decanted || {}, usable && !busy);
+
     draw("ackResult", r.ack, (box, res) => {
       const a = res.asked || {};
       if (!res.ok) return errorBox(box, res, `Invoice ${a.invoice || ""} not acknowledged`);
@@ -438,6 +440,42 @@
   }
 
   // ---- TT Acknowledgement ----
+  // the decant app's decanted TTs (last 10 days): a tap fills the invoice, the TT and whose TT
+  let picked = "";
+  function drawPicks(d, can) {
+    const box = $("ackList");
+    const rows = d.rows || [];
+    const sig = JSON.stringify([rows, d.error, can, picked]);
+    if (box.dataset.sig === sig) return;                  // (unchanged: no redraw under the finger)
+    box.dataset.sig = sig;
+    box.replaceChildren();
+    box.appendChild(el("div", "head", rows.length ? "Decanted · tap one to acknowledge" : "Decanted"));
+    if (!rows.length) {
+      box.appendChild(el("div", "meta", d.error ? `⚠️ ${d.error}: type the invoice and TT below.`
+        : "No decantation finished in the last 10 days: type the invoice and TT below."));
+      return;
+    }
+    for (const x of rows) {
+      const done = x.ack === "done";
+      const b = el("button", "pick");
+      b.type = "button";
+      b.disabled = done || !can;
+      b.setAttribute("aria-pressed", String(picked === x.invoice));
+      b.appendChild(el("span", "tt", x.tt || "TT ?"));
+      b.appendChild(el("span", `tag${done ? " done" : ""}`, done ? "✅ Acknowledged" : x.own ? "Our TT" : "Transport TT"));
+      b.appendChild(el("span", "sub", [`Invoice ${x.invoice}`, x.date && `of ${x.date}`, x.at && `decanted ${when(x.at)}`,
+        x.ack && !done ? `earlier try: ${x.ack}` : ""].filter(Boolean).join(" · ")));
+      b.addEventListener("click", () => {
+        picked = x.invoice;
+        setAck(x.own ? "own" : "transport");
+        $("ackInv").value = x.invoice;
+        $("ackTT").value = x.tt;
+        drawPicks(d, can);
+        (x.own ? $("ackGo") : $("ackApproveBox")).scrollIntoView({ block: "center", behavior: "smooth" });
+      });
+      box.appendChild(b);
+    }
+  }
   function setAck(kind) {
     ackKind = kind;
     for (const b of document.querySelectorAll("[data-tt]")) b.setAttribute("aria-pressed", String(b.dataset.tt === kind));
