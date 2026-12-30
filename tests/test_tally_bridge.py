@@ -805,7 +805,7 @@ def test_idle_polls_ask_tally_one_small_question(store):
     calls.clear()
     for _ in range(9):
         clock[0]+=5; w.step()
-    assert calls==["mark","mark","mark"]  # every 15 s, and no voucher scan while nothing changed
+    assert calls==["mark"]*9  # one tiny question each time, and no voucher scan while nothing changed
     t.mark=101; clock[0]+=15; w.step()
     assert calls[-2:]==["mark","scan"]
 
@@ -2048,7 +2048,7 @@ def test_whatever_happens_the_bridge_ends_up_matching_tally(tmp_path, mode):
             elif act < .41: db.close(); db = Store(path); w = start()
             step()
         office.calm = True
-        for _ in range(3200): step()   # five hours in which nobody is at Tally
+        for _ in range(700): step(); clock[0] += 20   # five hours in which nobody is at Tally
         truth = {v.findtext("GUID"): int(v.findtext("ALTERID")) for v in office.vouchers if v.findtext("ISOPTIONAL") != "Yes"}
         held = {g: k["alter_id"] for g, k in db.known("Voucher").items() if not k["deleted"]}
         assert held == truth, (mode, seed)
@@ -2142,11 +2142,13 @@ def test_cash_bills_cost_one_small_read_each_and_never_a_list(store):
 
 def test_what_stays_unexplained_is_looked_up_once_tally_is_left_alone(store):
     server = Desk(); away = [False]
-    w, clock = at_desk(store, server, busy=lambda pause=2: not away[0] and pause > 30)
+    w, clock = at_desk(store, server, busy=lambda pause=2: not away[0] and pause > 5)  # used every 6 s
+    store.note("cost", .1)
     w.run_for(20); server.make(); w.run_for(100); server.asked.clear()
     del server.vouchers[0]; server.top += 1; w.run_for(5 * 3600)
-    assert "list" not in server.asked and server.asked.count("changes") == 4  # at once, then three times more
-    away[0] = True; w.run_for(60)
+    assert "list" not in server.asked and server.asked.count("changes") == 8  # both days, at once and three times more
+    away[0] = True; w.run_for(240); assert "list" not in server.asked  # a short look at another window is not a break
+    w.run_for(120)
     assert server.asked.count("list") == 1 and store.known("Voucher")["guid-0001"]["deleted"]
     server.asked.clear(); w.run_for(5 * 3600)
     assert set(server.asked) == {"company"}
@@ -2201,3 +2203,65 @@ def test_a_slow_tally_is_given_longer_pauses(store):
     store.note("cost", .2); assert w.patience() == (5, 60)
     store.note("cost", 4); assert w.patience() == (20, 240)
     store.note("cost", 60); assert w.patience() == (30, 600)
+
+
+class OwnDay(Desk):
+    """A Tally whose Day Book keeps to the date Tally itself is on, unless the dates come as `heeds` says."""
+    def __init__(self, heeds, **kw):
+        super().__init__(**kw); self.heeds, self.on = heeds, "20261018"
+        for v, day in zip(self.vouchers, ("20261015", "20261016", "20261017", "20261018", "20261019")): v.find("DATE").text = day
+    def post(self, xml):
+        import datetime as dt
+        q = parse(xml)
+        if q.findtext(".//ID") != "Day Book" and q.findtext(".//REPORTNAME") != "Day Book":
+            if q.find(".//COLLECTION/FETCH") is None: return super().post(xml)
+            self.asked.append("lines")
+            import re, xml.etree.ElementTree as ET
+            f = q.findtext(".//SYSTEM"); one, low, high = (re.search(x, f) for x in (r"\$MasterID = (\d+)", r"\$AlterID > (\d+)", r"\$AlterID <= (\d+)"))
+            return b"<E><COLLECTION>" + b"".join(ET.tostring(v) for v in self.vouchers if self.heeds == "collection" and (
+                v.findtext("MASTERID") == one[1] if one else int(low[1]) < int(v.findtext("ALTERID")) <= int(high[1] if high else 9999))) + b"</COLLECTION></E>"
+        sv = q.find(".//SVFROMDATE"); form = "plain"
+        if sv.get("TYPE") == "Date": form = "marked" if sv.text.isdigit() else "months"
+        day = self.on
+        if form == self.heeds: day = sv.text if sv.text.isdigit() else dt.datetime.strptime(sv.text, "%d-%b-%Y").strftime("%Y%m%d")
+        self.hidden = {v.findtext("GUID") for v in self.vouchers if v.findtext("DATE") != day}
+        return super().post(xml)
+    def make(self, day="20261019"):
+        super().make(); self.vouchers[-1].find("DATE").text = day
+
+
+def held_from(store, server):
+    store.stage([object_data("Voucher", v) for v in server.vouchers]); store.uploaded(store.upload_batch())
+
+
+@pytest.mark.parametrize("heeds,way", [("marked", 0), ("months", 1), ("plain", 2), ("collection", 3)])
+def test_the_bridge_finds_how_this_tally_takes_dates_and_reads_bills_of_any_day(store, heeds, way):
+    server, logged = OwnDay(heeds), []
+    held_from(store, server); w, clock = at_desk(store, server, log=logged.append)
+    w.run_for(20)
+    assert w.tally.dated and w.tally.way == way and w.tally.quick is True and any("any date" in x for x in logged)
+    server.asked.clear(); server.make("20261019"); server.make("20261018"); w.run_for(10)  # Tally itself is on the 18th
+    assert {"guid-0006", "guid-0007"} <= set(store.known("Voucher")) and "list" not in server.asked
+
+
+def test_a_tally_that_takes_no_dates_at_all_is_said_so_and_read_as_far_as_it_goes(store):
+    server, logged = OwnDay("none"), []
+    held_from(store, server); w, clock = at_desk(store, server, log=logged.append); w.run_for(20)
+    assert w.tally.dated is False and w.tally.quick is False and any("one date only" in x for x in logged)
+    server.make("20261018"); w.run_for(60)
+    assert "guid-0006" in store.known("Voucher")
+    server.make("20261019"); w.run_for(60); assert "guid-0007" not in store.known("Voucher")
+    server.on = "20261019"; w.run_for(600); assert "guid-0007" in store.known("Voucher")  # once Tally is on that day
+
+
+def test_one_bill_deleted_since_does_not_spoil_the_check_of_dates(store):
+    server = OwnDay("marked"); held_from(store, server); del server.vouchers[2]
+    w, clock = at_desk(store, server); w.run_for(20)
+    assert w.tally.dated and w.tally.way == 0
+
+
+def test_a_check_of_dates_that_failed_is_made_again_later(store):
+    server = OwnDay("none"); held_from(store, server); w, clock = at_desk(store, server); w.run_for(20)
+    assert w.tally.dated is False
+    server.heeds = "marked"; server.make("20261019"); w.run_for(3700); server.make("20261018"); w.run_for(60); server.make("20261019"); w.run_for(60)
+    assert w.tally.dated and w.tally.quick is True and len(store.known("Voucher")) == 8
