@@ -13603,6 +13603,27 @@
       },
       "queued_at": "2026-12-31T08:00:32.936468+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "8f7e87de2055efc9",
+      "gmail_msg_id": "1886088330742595601",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "31/12/26",
+      "date_serial": 46387,
+      "amount": 100740.0,
+      "raw_payer": "RSA INFRAPROJECT PRIVATE LIM",
+      "customer": "Rsa Infraproject Private Limited",
+      "candidates": [
+        "Rsa Infraproject Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2026-12-31T11:00:33.729756+00:00",
+      "status": "matched"
     }
   ]
 }
