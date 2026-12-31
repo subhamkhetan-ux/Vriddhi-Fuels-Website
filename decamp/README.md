@@ -29,6 +29,6 @@ the creator can tap their name and let the computer play until they return.
 | `js/room.js` | Dealer and guest roles, saving, resending lost moves |
 | `js/net.js` | Encryption and relays |
 | `js/app.js`, `style.css` | Screens |
-| `vendor/mqtt.min.js` | MQTT.js 5.18.1 (MIT) |
+| `vendor/` | MQTT.js 5.18.1 (MIT); Lilita One and Baloo 2 fonts (OFL) |
 
 Tests: `node --test 'tests/decamp_web/*.test.mjs'`

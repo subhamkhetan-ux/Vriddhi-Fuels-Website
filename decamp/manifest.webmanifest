@@ -2,6 +2,6 @@
   "name": "Decamp", "short_name": "Decamp",
   "description": "Ten camps, one deck, first to the summit. A card game for friends.",
   "start_url": "./", "scope": "./", "display": "standalone", "orientation": "portrait",
-  "background_color": "#16302e", "theme_color": "#16302e",
+  "background_color": "#1d1147", "theme_color": "#1d1147",
   "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
 }

@@ -1,6 +1,6 @@
 /* Decamp — service worker: network first, cached shell when offline. */
-const CACHE = "decamp-v1";
-const SHELL = ["./", "./index.html", "./style.css", "./config.js", "./js/app.js", "./js/engine.js", "./js/net.js", "./js/room.js", "./vendor/mqtt.min.js", "./manifest.webmanifest", "./icon.png"];
+const CACHE = "decamp-v2";
+const SHELL = ["./", "./index.html", "./style.css", "./config.js", "./js/app.js", "./js/engine.js", "./js/net.js", "./js/room.js", "./vendor/mqtt.min.js", "./vendor/lilita-one.woff2", "./vendor/baloo-2.woff2", "./manifest.webmanifest", "./icon.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 // Cache storage is shared with the other apps on this origin: only touch our own.
 self.addEventListener("activate", (e) => e.waitUntil(caches.keys()

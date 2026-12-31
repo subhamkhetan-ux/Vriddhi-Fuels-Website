@@ -19,22 +19,37 @@ const ICONS = [
 ];
 const svg = (i) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${ICONS[i]}</svg>`;
 const cardName = (c) => (c.c === E.GUIDE ? "Guide" : c.c === E.STORM ? "Storm" : `${E.COLOURS[c.c]} ${c.n}`);
-const face = (c) => (c.c < 4 ? c.n + svg(c.c) : svg(c.c) + (c.c === E.GUIDE ? "Guide" : "Storm"));
-const mini = (c) => `<span class="card mini k${c.c}" role="img" aria-label="${cardName(c)}">${face(c)}</span>`;
+// Landscapes: volcano, desert sunrise, sea, forest, compass star, thundercloud, card back.
+const ART = [
+  '<circle cx="50" cy="20" r="9" fill="#ffffff2e"/><path d="M-4 100L24 58h16l34 42z" fill="#8f0f38"/><path d="M24 58h16l4 6-6 9-5-6-5 12-6-14z" fill="#ffd23c"/><path d="M-4 100V84l22-8 20 10 34-12v26z" fill="#6d0a30"/>',
+  '<g stroke="#fff6" stroke-width="3" stroke-linecap="round"><path d="M35 50V42M12 58l-5-6M58 58l5-6M20 52l-3-7M50 52l3-7"/></g><circle cx="35" cy="76" r="20" fill="#fff0a8"/><path d="M-2 100V82c16-12 28-4 38 0s22 4 38-6v24z" fill="#c24f00"/><path d="M-2 100v-8c22-10 40 2 76-6v14z" fill="#983800"/>',
+  '<circle cx="54" cy="18" r="8" fill="#ffffff40"/><path d="M34 60v20H17zM37 64v16h12z" fill="#fff"/><path d="M14 82h40l-7 8H21z" fill="#ffb21f"/><path d="M-2 100V88q9-7 18 0t18 0 18 0 20 0v12z" fill="#0b3c9e"/>',
+  '<circle cx="16" cy="20" r="7" fill="#ffffff33"/><path d="M14 58l13 20h-7l9 14H-1l9-14H1zM54 54l14 22h-7l10 16H37l10-16h-7z" fill="#04593f"/><path d="M34 64l12 17h-6l9 13H19l9-13h-6z" fill="#9df07a"/><path d="M-2 100V90q36-9 76 0v10z" fill="#033f30"/>',
+  '<circle cx="35" cy="42" r="23" fill="#fff"/><path d="M35 14l7 21 21 7-21 7-7 21-7-21-21-7 21-7z" fill="#2a1a5e"/><path d="M35 14l7 21-7 7zM63 42l-21 7-7-7zM35 70l-7-21 7-7zM7 42l21-7 7 7z" fill="#ffc928"/>',
+  '<path d="M16 48a11 11 0 0 1 2-22 16 16 0 0 1 31-1 12 12 0 0 1 4 23z" fill="#dfe6ff"/><path d="M38 42L22 62h11l-6 18 21-25H36l8-13z" fill="#ffd21f"/><g stroke="#8fb4ff" stroke-width="3" stroke-linecap="round"><path d="M14 56l-3 8M56 56l-3 8M18 70l-3 7M58 70l-3 7"/></g>',
+  '<path d="M35 22l27 50H8z" fill="#fff"/><path d="M35 22l9 17-6 5-4-4-6 4-3-4z" fill="#ffc928"/><path d="M35 50l12 22H23z" fill="#2a1a5e"/>',
+];
+const art = (i) => `<span class="art"><svg viewBox="0 0 70 98" preserveAspectRatio="xMidYMax slice" aria-hidden="true">${ART[i]}</svg></span>`;
+const face = (c) => art(c.c) + (c.c < 4 ? `<span class="ix">${c.n}${svg(c.c)}</span><span class="num ${c.n > 9 ? "two" : ""}">${c.n}</span>` : `<span class="ix">${svg(c.c)}</span><span class="word">${c.c === E.GUIDE ? "Guide" : "Storm"}</span>`);
+const mini = (c) => `<span class="card mini k${c.c}" role="img" aria-label="${cardName(c)}"><span class="art"></span>${c.c < 4 ? `<span class="num">${c.n}</span>` : ""}${svg(c.c).replace("<svg", `<svg class="pip ${c.c < 4 ? "" : "solo"}"`)}</span>`;
+const fan = (i, n) => { const k = i - (n - 1) / 2; return `--r:${(k * 2.2).toFixed(1)}deg;--y:${(k * k * 0.55).toFixed(1)}px`; };
+const TINT = ["#f0483e", "#1f86ee", "#10a05c", "#ee7a00", "#d63fa6", "#0aa3a3"];
+const avatar = (p, i) => `<span class="face" style="--a:${TINT[i]}">${esc([...p.name][0].toUpperCase())}</span>`;
+const SHOW = [{ n: 7, c: 0 }, { n: 12, c: 2 }, { n: 0, c: 4 }, { n: 3, c: 1 }, { n: 9, c: 3 }];
 
 // The climb: ten camps up a ridge, with everyone's marker on it.
 const PATH = [[26, 176], [64, 160], [98, 166], [128, 142], [162, 146], [190, 118], [222, 112], [246, 82], [280, 66], [308, 30]];
 function mountain(players = []) {
   const at = {};
-  const people = players.map((p) => {
+  const people = players.map((p, seat) => {
     const i = Math.min(p.camp, 9), [x, y] = PATH[i], k = (at[i] = (at[i] || 0) + 1) - 1;
-    return `<g><circle cx="${x}" cy="${y - 17 - k * 17}" r="8.5" fill="#ffcf5c" stroke="#16302e" stroke-width="1.5"/><text x="${x}" y="${y - 13.500 - k * 17}" text-anchor="middle" font-size="10" font-weight="800" fill="#22302e">${esc([...p.name][0].toUpperCase())}</text></g>`;
+    return `<g><circle cx="${x}" cy="${y - 17 - k * 17}" r="8.5" fill="${TINT[seat]}" stroke="#fff" stroke-width="1.8"/><text x="${x}" y="${y - 13.500 - k * 17}" text-anchor="middle" font-size="10" font-weight="800" fill="#fff">${esc([...p.name][0].toUpperCase())}</text></g>`;
   }).join("");
   return `<svg class="mount" viewBox="0 -30 340 230" role="img" aria-label="The ten camps on the mountain">
-    <path d="M0 200V150L70 95l40 34 74-78 38 30L300 0l40 44v156z" fill="#2c5650"/>
-    <path d="M0 200v-14l26-10 38-16 34 6 30-24 34 4 28-28 32-6 24-30 34-16 28-36 32 60v110z" fill="#3b6b62"/>
-    <polyline points="${PATH.join(" ")}" fill="none" stroke="#f7f0df" stroke-width="2" stroke-dasharray="2 6" stroke-linecap="round"/>
-    ${PATH.map(([x, y], i) => `<path d="M${x - 7} ${y + 6}l7-12 7 12z" fill="${i === 9 ? "#ffcf5c" : "#f7f0df"}"/><text x="${x}" y="${y + 18}" text-anchor="middle" font-size="10" font-weight="700" fill="#f7f0df">${i + 1}</text>`).join("")}${people}</svg>`;
+    <path d="M0 200V150L70 95l40 34 74-78 38 30L300 0l40 44v156z" fill="#4b2aa0"/>
+    <path d="M0 200v-14l26-10 38-16 34 6 30-24 34 4 28-28 32-6 24-30 34-16 28-36 32 60v110z" fill="#2f1a6b"/>
+    <polyline points="${PATH.join(" ")}" fill="none" stroke="#ffffff" stroke-width="2" stroke-dasharray="2 6" stroke-linecap="round"/>
+    ${PATH.map(([x, y], i) => `<path d="M${x - 7} ${y + 6}l7-12 7 12z" fill="${i === 9 ? "#ffc928" : "#ffffff"}"/><text x="${x}" y="${y + 18}" text-anchor="middle" font-size="10" font-weight="700" fill="#ffffff">${i + 1}</text>`).join("")}${people}</svg>`;
 }
 
 let toastTimer;
@@ -53,7 +68,7 @@ function home() {
   app.innerHTML = `<form class="page">
     <h1>Decamp</h1>
     <p>${invite ? "You're invited to a climb. Enter your name to take a seat." : "Ten camps, one deck, first to the summit. A card game for 2 to 6 friends, each on their own phone."}</p>
-    ${mountain()}
+    <div class="show" aria-hidden="true">${SHOW.map((c, i) => `<span class="card k${c.c}" style="--r:${(i - 2) * 8}deg;--y:${(i - 2) ** 2 * 5}px">${face(c)}</span>`).join("")}</div>
     <div class="stack"><label for="name">Your name</label>
     <input class="field" id="name" maxlength="14" autocomplete="nickname" value="${esc(R.myName())}">
     <button class="btn go">${invite ? "Join the climb" : "Start a new room"}</button>
@@ -94,7 +109,7 @@ function lobby() {
     <p>${boss ? "Send the invite link to your friends. Keep this page open while you play: your phone deals the cards." : `${esc(v.players[0].name)} will start the climb when everyone is here.`}</p>
     <p class="net">${netText()}</p>
     ${boss ? '<button class="btn go" data-do="invite">Send invite link</button>' : ""}
-    <div>${v.players.map((p, i) => `<div class="who"><b>${esc(p.name)}</b><small>${i === 0 ? "dealer" : p.bot ? "computer" : p.on ? "ready" : "away"}</small>${boss && i ? `<button class="link" data-do="remove" data-i="${i}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ""}</div>`).join("")}</div>
+    <div>${v.players.map((p, i) => `<div class="who">${avatar(p, i)}<b>${esc(p.name)}</b><small>${i === 0 ? "dealer" : p.bot ? "computer" : p.on ? "ready" : "away"}</small>${boss && i ? `<button class="link" data-do="remove" data-i="${i}" aria-label="Remove ${esc(p.name)}">Remove</button>` : ""}</div>`).join("")}</div>
     ${boss ? `<div class="stack"><button class="btn" data-do="bot" ${v.players.length >= E.MAX_PLAYERS ? "disabled" : ""}>Add a computer player</button>
       <button class="btn go" data-do="start" ${v.players.length < 2 ? "disabled" : ""}>Start the climb</button></div>` : ""}
     <div><button class="link" data-do="rules">How to play</button><button class="link" data-do="leave">Leave</button></div></div>`;
@@ -117,22 +132,52 @@ function table() {
   return `<div class="game">
     <div><div class="bar"><button class="link" data-do="menu">Menu</button><b>Hand ${v.hand}</b><button class="link" data-do="map">Map</button></div>
       <p class="net" ${netText() ? "" : "hidden"}>${netText()}</p></div>
-    <div class="seats">${v.players.map((p, i) => `<button class="seat ${i === v.turn ? "turn" : ""} ${p.on ? "" : "off"}" data-do="seat" data-i="${i}">
-      <b>${i === v.me ? "You" : esc(p.name)}</b><small>Camp ${Math.min(p.camp + 1, 10)}</small><small>${p.count} card${p.count === 1 ? "" : "s"}</small>
-      <small>${p.snow ? "Snowed in" : p.auto ? "Autopilot" : !p.on ? "Away" : p.melds ? "Pitched" : "&nbsp;"}</small></button>`).join("")}</div>
-    <div class="table"><div class="piles">
-      <button class="card big back ${draw ? "can" : ""}" data-do="draw" aria-label="Draw from the pile, ${v.pile} cards left">${svg(4)}</button>
-      ${v.top ? `<button class="card big k${v.top.c} ${canTake ? "can" : ""}" data-do="take" aria-label="Discard pile: ${cardName(v.top)}">${face(v.top)}</button>` : '<span class="card big none"></span>'}
+    <div class="seats">${v.players.map((p, i) => (i === v.me ? "" : `<button class="seat ${i === v.turn ? "turn" : ""} ${p.on ? "" : "off"}" data-do="seat" data-i="${i}">
+      <span class="head">${avatar(p, i)}<span class="held" aria-label="${p.count} cards">${p.count}</span></span><b>${esc(p.name)}</b><small>Camp ${Math.min(p.camp + 1, 10)}</small>
+      <small>${p.snow ? "Snowed in" : p.auto ? "Autopilot" : !p.on ? "Away" : p.melds ? "Pitched" : "&nbsp;"}</small></button>`)).join("")}</div>
+    <div class="table"><div class="piles ${camps.length ? "busy" : ""}">
+      <button class="card big back ${draw ? "can" : ""}" data-do="draw" aria-label="Draw from the pile, ${v.pile} cards left">${art(6)}</button>
+      ${v.top ? `<button class="card big top k${v.top.c} ${canTake ? "can" : ""}" data-do="take" aria-label="Discard pile: ${cardName(v.top)}">${face(v.top)}</button>` : '<span class="card big none"></span>'}
       <div class="say"><b>${headline}</b>${esc(v.log.at(-1) || "")}</div></div>
       ${camps.map(({ p, i }) => `<section class="camp"><h3>${i === v.me ? "Your camp" : esc(p.name) + "'s camp"}</h3><div class="melds">${p.melds.map((m, k) => {
         const ok = play && me.melds && one && E.fits(m, one);
         return `<button class="meld ${ok ? "fits" : ""}" data-do="hit" data-i="${i}" data-k="${k}" aria-label="${E.groupText([m.t, m.cards.length])}${ok ? ", add your card here" : ""}">${m.cards.map(mini).join("")}</button>`;
       }).join("")}</div></section>`).join("")}</div>
-    <div class="goal"><div><b>${me.melds ? "Camp pitched" : `Camp ${camp + 1}: ${E.CAMPS[camp].name}`}</b>${me.melds ? "Pick a card, then tap a glowing group to add it." : E.campText(camp)}</div>
+    <div class="goal"><div><b>${me.snow ? "Snowed in! " : ""}${me.melds ? "Camp pitched" : `Camp ${camp + 1}: ${E.CAMPS[camp].name}`}</b>${me.melds ? "Pick a card, then tap a glowing group to add it." : `<span class="need">${E.CAMPS[camp].need.map((g) => `<span>${E.groupText(g)}</span>`).join("")}</span>`}</div>
       ${me.melds ? "" : ready ? '<button class="btn go" data-do="lay">Pitch camp</button>' : `<button class="btn" data-do="hint">Find it</button>`}</div>
-    <div class="dock"><div class="hand">${sorted().map((c) => `<button class="card k${c.c} ${picked.has(c.id) ? "on" : ""} ${known.size && !known.has(c.id) ? "new" : ""}" data-do="pick" data-id="${c.id}" aria-pressed="${picked.has(c.id)}" aria-label="${cardName(c)}">${face(c)}</button>`).join("")}</div>
+    <div class="dock"><div class="hand" style="--n:${v.mine.length}">${sorted().map((c, i, all) => `<button class="card k${c.c} ${picked.has(c.id) ? "on" : ""}" style="${fan(i, all.length)}" data-do="pick" data-id="${c.id}" aria-pressed="${picked.has(c.id)}" aria-label="${cardName(c)}">${face(c)}</button>`).join("")}</div>
       <div class="acts"><button class="btn" data-do="sort">Sort by ${sortBy === "n" ? "colour" : "number"}</button>
       <button class="btn ${play && one ? "go" : ""}" data-do="discard" ${play && one ? "" : "disabled"}>Discard</button></div></div></div>`;
+}
+
+// Cards travel from where they were to where they are now.
+const box = (q) => $(q)?.getBoundingClientRect();
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+let last = {};
+function spots() {
+  const hand = {};
+  for (const el of app.querySelectorAll(".hand .card")) hand[el.dataset.id] = el.getBoundingClientRect();
+  return { hand, pile: box(".big.back"), top: box(".big.top"), seat: box(".seat.turn .face") };
+}
+function travel(el, from, delay = 0) {
+  if (!el || !from || calm.matches) return;
+  const to = el.getBoundingClientRect(), rest = getComputedStyle(el).transform;
+  const dx = from.x + from.width / 2 - to.x - to.width / 2, dy = from.y + from.height / 2 - to.y - to.height / 2;
+  el.animate([{ transform: `translate(${dx}px, ${dy}px) scale(${from.width / to.width})` }, { transform: rest === "none" ? "translate(0, 0)" : rest }],
+    { duration: 340, delay, easing: "cubic-bezier(.23,1,.32,1)", fill: "backwards" });
+}
+function fly(before) {
+  const now = v.mine.map((c) => c.id), dealt = last.hand !== v.hand;
+  if (dealt || last.phase === "play") {
+    let k = 0;
+    for (const el of app.querySelectorAll(".hand .card")) {
+      const id = +el.dataset.id;
+      if (dealt || !known.has(id)) travel(el, !dealt && id === last.top ? before.top : box(".big.back"), dealt ? 45 * k++ : 0);
+    }
+    if (!dealt && v.top && v.top.id !== last.top && v.under > last.under) travel($(".big.top"), before.hand[v.top.id] || before.seat);
+  }
+  known = new Set(now);
+  last = { hand: v.hand, phase: v.phase, top: v.top?.id, under: v.under };
 }
 
 function render() {
@@ -144,12 +189,14 @@ function render() {
     const ids = new Set(v.mine.map((c) => c.id));
     for (const id of picked) if (!ids.has(id)) picked.delete(id);
     html = table();
-    known = ids;
   }
   if (html !== drawn) {            // heartbeats repeat the same view: leave the page alone
     const was = document.activeElement?.closest?.("[data-do]")?.dataset, old = $(".table")?.scrollTop;
+    const before = spots();
     app.innerHTML = drawn = html;
+    if (v && v.phase !== "lobby") fly(before);
     if (old) $(".table") && ($(".table").scrollTop = old);
+    $(".fits")?.scrollIntoView({ block: "nearest" });
     if (was) app.querySelector(`[data-do="${was.do}"]${was.id ? `[data-id="${was.id}"]` : ""}${was.i ? `[data-i="${was.i}"]` : ""}`)?.focus({ preventScroll: true });
   }
   if (!v) return;
@@ -174,7 +221,7 @@ function showScores() {
   const done = v.phase === "done", names = done && v.winners.map((i) => (i === v.me ? "You" : esc(v.players[i].name)));
   const order = v.players.map((p, i) => ({ p, i, r: v.result?.[i] })).sort((a, b) => b.p.camp - a.p.camp || a.p.score - b.p.score);
   openSheet("scores", `<h2>${done ? `${names.join(" and ")} reached the summit!` : `Hand ${v.hand} is over`}</h2>
-    <div style="background:var(--night);border-radius:14px;overflow:hidden">${mountain(v.players)}</div>
+    <div class="map">${mountain(v.players)}</div>
     <table><tr><th>Climber</th><th>This hand</th><th>Penalty</th><th>Next</th></tr>${order.map(({ p, i, r }) => `<tr><td><b>${i === v.me ? "You" : esc(p.name)}</b><br>${r.out ? "Went out" : r.up ? "Climbed" : "Stayed put"}</td><td>+${r.pts}</td><td>${p.score}</td><td>${p.camp >= 10 ? "Summit" : "Camp " + (p.camp + 1)}</td></tr>`).join("")}</table>
     ${done ? (v.me === 0 ? '<button class="btn go" data-do="start">Climb again</button>' : `<p>${esc(v.players[0].name)} can start another climb.</p>`) : '<button class="btn go" data-do="next">Deal the next hand</button>'}
     ${done ? '<button class="link" data-do="leave">Leave the room</button>' : ""}`);
@@ -212,7 +259,7 @@ const DO = {
   bot: () => room.admin.addBot(), remove: (d) => room.admin.remove(+d.i),
   start: () => room.admin.start(), next: () => room.act({ t: "next" }),
   menu: () => openSheet("menu", `<h2>Menu</h2><button class="btn" data-do="rules">How to play</button><button class="btn" data-do="invite">Share room link</button><button class="btn" data-do="leave">Leave the table</button><p>Your seat is kept. Open the same link to come back.</p><button class="link" data-do="close">Back to the game</button>`),
-  map: () => (v.phase === "play" ? openSheet("map", `<h2>The climb so far</h2><div style="background:var(--night);border-radius:14px">${mountain(v.players)}</div><table><tr><th>Climber</th><th>Camp</th><th>Penalty</th></tr>${v.players.map((p) => `<tr><td>${esc(p.name)}</td><td>${p.camp + 1}</td><td>${p.score}</td></tr>`).join("")}</table>${closeBtn}`) : showScores()),
+  map: () => (v.phase === "play" ? openSheet("map", `<h2>The climb so far</h2><div class="map">${mountain(v.players)}</div><table><tr><th>Climber</th><th>Camp</th><th>Penalty</th></tr>${v.players.map((p) => `<tr><td>${esc(p.name)}</td><td>${p.camp + 1}</td><td>${p.score}</td></tr>`).join("")}</table>${closeBtn}`) : showScores()),
   seat: (d) => {
     const p = v.players[d.i];
     if (v.me !== 0 || p.bot || +d.i === 0) return;
