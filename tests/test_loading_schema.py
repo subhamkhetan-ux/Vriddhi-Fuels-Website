@@ -461,3 +461,16 @@ def test_a_loading_already_shifted_away_cannot_be_deleted(pg, shifts):
     _admin(pg, f"select loading_shift_delete('{sid}')")                                      # undo the shift, then it can go
     _admin(pg, f"select loading_delete('{lid}')")
     assert _fill(pg, SRC) == {"C1": 0}
+
+
+def test_a_login_calls_only_the_apps_functions_not_the_helpers(pg):
+    """Supabase grants every new function to authenticated directly; re-running
+    the schema takes that back, so a staff login can't call a _loading_* helper
+    (e.g. one that reads the admin-only fuel logs) and still has the app's own."""
+    pg.ok("grant execute on all functions in schema public to authenticated")
+    pg.ok(open(SCHEMA, encoding="utf-8").read())
+    staff = dict(user=STAFF, email="ramesh@vriddhi.local")
+    assert "permission denied" in pg.fails("select _loading_fuel_rows('X', false, 0)", **staff)
+    assert "permission denied" in pg.fails("select _loading_close_due(null)", **staff)
+    assert pg.json("select loading_whoami()", **staff)
+    assert pg.json("select loading_tanker_fill()", anon=True) is not None

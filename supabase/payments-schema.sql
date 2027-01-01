@@ -63,7 +63,7 @@ create table if not exists public.pay_credit_aliases (
 
 -- ---- 7-day purge of exported rows ------------------------------------
 create or replace function public.pay_credit_purge_old()
-returns void language sql security definer as $$
+returns void language sql security definer set search_path = public as $$
   delete from public.pay_credit_queue
   where exported = true and exported_at < now() - interval '7 days';
 $$;
@@ -127,7 +127,7 @@ create index if not exists pay_agent_events_created_idx
 
 -- keep the feed light: drop events older than 7 days (app calls this on load)
 create or replace function public.pay_agent_events_purge_old()
-returns void language sql security definer as $$
+returns void language sql security definer set search_path = public as $$
   delete from public.pay_agent_events where created_at < now() - interval '7 days';
 $$;
 
@@ -236,7 +236,7 @@ insert into public.pay_consignment_fy_seq (fy_code, next_val)
 -- the FY that began the previous April. Falls back to today's FY if the date is
 -- missing or unparseable.
 create or replace function public.pay_consignment_fy_code(p_invoice_date text)
-returns text language plpgsql stable as $$
+returns text language plpgsql stable set search_path = public as $$
 declare
   d  date;
   ys int;   -- financial-year start year
@@ -264,7 +264,7 @@ end $$;
 -- The invoice's key: its 10-digit IOCL number (70xxxxxxxx) wherever it appears
 -- in what was passed (a file name, padded text), else the trimmed text.
 create or replace function public.pay_invoice_key(p text)
-returns text language sql immutable as $$
+returns text language sql immutable set search_path = public as $$
   select coalesce(substring(p from '70[0-9]{8}'), nullif(trim(p), ''))
 $$;
 
@@ -328,7 +328,7 @@ create or replace function public.pay_claim_consignment(
   p_columns      jsonb default '{}'::jsonb,
   p_origin       text  default null
 ) returns public.pay_consignment_notes
-language plpgsql security definer as $$
+language plpgsql security definer set search_path = public as $$
 declare
   rec        public.pay_consignment_notes;
   iss        public.pay_consignment_issued;
@@ -408,7 +408,7 @@ end $$;
 -- now restarts each financial year. The counters are separate and never reset,
 -- so numbering continues even as old notes drop off.
 create or replace function public.pay_consignment_purge_old()
-returns void language sql security definer as $$
+returns void language sql security definer set search_path = public as $$
   delete from public.pay_consignment_notes
   where id not in (
     select id from public.pay_consignment_notes
@@ -465,7 +465,7 @@ create table if not exists public.pay_customers (
 -- roster. Blank/duplicate names are dropped; an empty input is ignored (a
 -- guard against wiping the list from a bad upload).
 create or replace function public.pay_replace_customers(p_names text[])
-returns integer language plpgsql security definer as $$
+returns integer language plpgsql security definer set search_path = public as $$
 declare
   n integer;
 begin
@@ -611,7 +611,7 @@ create index if not exists pay_other_deductions_at_idx
 -- app calls this on load. Uses IST for "today". Keeps prices (current) and bank
 -- holidays (future-relevant).
 create or replace function public.pay_fuel_purge_old()
-returns void language sql security definer as $$
+returns void language sql security definer set search_path = public as $$
   delete from public.pay_fuel_invoices
    where invoice_date ~ '^\d{1,2}/\d{1,2}/\d{4}$'
      and to_date(invoice_date, 'DD/MM/YYYY') < ((now() at time zone 'Asia/Kolkata')::date - 7);
