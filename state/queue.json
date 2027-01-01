@@ -13651,6 +13651,27 @@
       },
       "queued_at": "2027-01-01T04:15:46.587313+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "81f01305da727cfe",
+      "gmail_msg_id": "1886190649040699659",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "01/01/27",
+      "date_serial": 46388,
+      "amount": 530497.0,
+      "raw_payer": "JAY MAA MANGALA CONSTR",
+      "customer": "Jaymaa Mangla Construction",
+      "candidates": [
+        "Jaymaa Mangla Construction"
+      ],
+      "match_tier": "alias",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2027-01-01T14:00:45.883736+00:00",
+      "status": "matched"
     }
   ]
 }
