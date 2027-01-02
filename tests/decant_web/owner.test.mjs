@@ -1,5 +1,7 @@
-// The owner's login (store.js): the app syncs for anyone with the link, signed
-// in or not; only the Log and Reports tabs wait for the owner's login.
+// The phone's login and the owner's (store.js): nothing syncs until the phone
+// is signed in with a login on the members list (once: it stays signed in);
+// the Log and Reports tabs wait for the owner's login, which signs in beside
+// the phone's own.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -17,27 +19,57 @@ const S = await import('../../decant/js/store.js');
 ctl.latency = 5;
 db.dec_invoices.set('INV1', { invoice_no: 'INV1', tt_no: 'OD01A0001', created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
 
-test('without any login the app syncs as before; the owner tabs stay shut', async () => {
+test('a phone that never signed in asks for its login and syncs nothing', async () => {
   await S.initStore();
+  assert.equal(S.state.cloud, 'signin');
+  assert.equal(S.state.login.needed, true);
+  assert.equal(S.state.invoices.length, 0);
+  assert.equal(S.state.owner.ok, false);
+});
+
+test('a wrong password, or a login not on the members list, does not get in', async () => {
+  await assert.rejects(S.appSignIn('pump', 'nope'), /Wrong username or password/);
+  await assert.rejects(S.appSignIn('ramesh', 'pw'), /ramesh@vriddhi.local isn't on the app's members list.*dec_add_member\('ramesh@vriddhi.local'\)/);
+  assert.equal(auth.session, null);                                       // signed straight out again
+  assert.equal(S.state.login.needed, true);
+  assert.equal(S.state.invoices.length, 0);
+});
+
+test('a member\'s login syncs, and stays signed in on the phone', async () => {
+  await S.appSignIn('pump', 'pw');
+  assert.equal(S.state.login.needed, false);
+  assert.equal(S.state.login.email, 'pump@vriddhi.local');
   assert.equal(S.state.cloud, 'live');
   assert.equal(S.state.invoices.length, 1);
-  assert.equal(S.state.owner.ok, false);
+  assert.equal(auth.session.user.email, 'pump@vriddhi.local');
+  assert.ok(localStorage.getItem('vriddhi-decant-auth'));
+  assert.equal(S.state.owner.ok, false);                                  // a member, not the owner
 });
 
-test('a wrong password, or a login that is not the owner\'s, does not open them', async () => {
+test('the owner signs in beside the phone\'s login and out again; the phone keeps syncing', async () => {
   await assert.rejects(S.ownerSignIn('owner@example.com', 'nope'), /Wrong username or password/);
-  await assert.rejects(S.ownerSignIn('ramesh', 'pw'), /ramesh@vriddhi.local isn't the owner's login.*dec_add_owner\('ramesh@vriddhi.local'\)/);
-  assert.equal(auth.session, null);                                       // signed straight out again
+  await assert.rejects(S.ownerSignIn('pump', 'pw'), /pump@vriddhi.local isn't the owner's login.*dec_add_owner\('pump@vriddhi.local'\)/);
   assert.equal(S.state.owner.ok, false);
-});
-
-test('the owner signs in (kept on the phone) and out', async () => {
   await S.ownerSignIn('Owner@example.com', 'pw');
   assert.deepEqual(S.state.owner, { email: 'owner@example.com', ok: true });
   assert.equal(localStorage.getItem('vriddhi-decant-owner'), 'owner@example.com');
-  assert.equal(S.state.cloud, 'live');                                    // syncing all along
+  assert.equal(auth.session.user.email, 'pump@vriddhi.local');           // the phone's own login, untouched
   await S.ownerSignOut();
   assert.equal(S.state.owner.ok, false);
   assert.equal(localStorage.getItem('vriddhi-decant-owner'), null);
+  assert.equal(auth.session.user.email, 'pump@vriddhi.local');
+  assert.equal(S.state.login.needed, false);
+  assert.equal(S.state.cloud, 'live');
+});
+
+test('a phone signed in with the owner\'s own login: signing out asks for a login again', async () => {
+  auth.sessions.set('vriddhi-decant-auth', { user: { email: 'owner@example.com' } });
+  await S.appSignIn('owner@example.com', 'pw');
+  S.refreshNow();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(S.state.owner.ok, true);                                   // the phone's login is the owner's
+  await S.ownerSignOut();
   assert.equal(auth.session, null);
+  assert.equal(S.state.login.needed, true);
+  assert.equal(S.state.cloud, 'signin');
 });

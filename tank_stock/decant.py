@@ -2,7 +2,9 @@
 
 The decant app (decant/) keeps each tank's latest stock as one row of its
 Supabase table ``dec_tank_state``: ``{tank_id: 'T1', reading: {...},
-updated_at}``, written with the app's public (publishable) key. This module
+updated_at}``, written with the decant project's secret key (saved on this
+server by infra/fueltrans/decant-key.sh; the app's tables are for its members'
+logins only), else the app's public key as before. This module
 builds the same ``reading`` (core.js ``readingFrom``), runs the same two
 checks the app's photo reader does (automation.js ``settleReading``):
 
@@ -19,6 +21,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import http.client
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -41,14 +44,34 @@ class DecantError(Exception):
     """Safe to show: no key or URL in it."""
 
 
+KEY_FILE = "decant-key"      # in TANK_STOCK_HOME, owner-only: the decant project's secret key
+
+
+def secret_key() -> str:
+    """The decant project's secret key saved on this server, or "" if none."""
+    path = Path(os.environ.get("TANK_STOCK_HOME", "/opt/agents/tank-stock")) / KEY_FILE
+    try:
+        key = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        raise DecantError("The decant project's secret key on this server can't be read "
+                          "(run infra/fueltrans/decant-key.sh again).") from None
+    if not re.fullmatch(r"sb_secret_[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", key):
+        raise DecantError("The decant project's secret key saved on this server isn't one "
+                          "(run infra/fueltrans/decant-key.sh again).")
+    return key
+
+
 def cloud() -> tuple[str, str]:
-    """(project URL, publishable key) from decant/config.js."""
+    """(project URL, key): decant/config.js's project, with the secret key
+    saved on this server, else the app's publishable key."""
     text = (ROOT / "decant" / "config.js").read_text(encoding="utf-8")
     url = re.search(r'SUPABASE_URL:\s*"([^"]+)"', text)
     key = re.search(r'SUPABASE_ANON_KEY:\s*"([^"]+)"', text)
     if not url or not key or "PASTE_" in url.group(1) + key.group(1):
         raise DecantError("decant/config.js has no Supabase project set.")
-    return url.group(1).rstrip("/"), key.group(1)
+    return url.group(1).rstrip("/"), secret_key() or key.group(1)
 
 
 def _rest(method: str, path: str, body=None, prefer: str = "", timeout: int = 30):

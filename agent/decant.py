@@ -7,10 +7,11 @@ chamber table (PL / DIP / QTY per chamber). Rows go to ``dec_invoices`` in
 the decanting app's OWN Supabase project, keyed on the SAP entry number like
 the credit rows.
 
-That project is read from ``decant/config.js`` (its URL and publishable key,
-the same the app uses — the dec_* tables accept that key); the
-``DECANT_SUPABASE_URL`` / ``DECANT_SUPABASE_KEY`` environment variables
-override it. This module never
+That project is read from ``decant/config.js`` (its URL); the key is the
+``DECANT_SUPABASE_KEY`` environment variable — the project's secret key, a
+GitHub secret, since the dec_* tables are for the app's members' logins only
+(the app's publishable key if it isn't set, which then writes nothing).
+``DECANT_SUPABASE_URL`` overrides the URL. This module never
 touches the payments project: it doesn't use the payments secrets, and it
 refuses to run if the decanting project is set to the payments one. Until the
 project is set, the feed is skipped quietly.
@@ -51,6 +52,9 @@ COLUMNS = (
 
 def project() -> tuple[tuple[str, str] | None, str]:
     """``((url, key), "")`` for the decanting project, or ``(None, why)``."""
+    # the URL from decant/config.js unless set; the key from DECANT_SUPABASE_KEY
+    # (the project's secret key, a GitHub secret: its tables are for members'
+    # logins only), else the app's publishable key as before
     url = os.environ.get(URL_ENV, "").strip()
     key = os.environ.get(KEY_ENV, "").strip()
     if not (url and key):
@@ -62,7 +66,7 @@ def project() -> tuple[tuple[str, str] | None, str]:
         def grab(name: str) -> str:
             m = re.search(rf'{name}\s*:\s*"([^"]*)"', text)
             return m.group(1).strip() if m else ""
-        url, key = grab("SUPABASE_URL"), grab("SUPABASE_ANON_KEY")
+        url, key = url or grab("SUPABASE_URL"), key or grab("SUPABASE_ANON_KEY")
     if not (url.startswith("https://") and key) or "PASTE_" in url + key:
         return None, "no Supabase project set for the decanting app (decant/config.js)"
     url = url.rstrip("/")

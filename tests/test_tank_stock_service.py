@@ -1409,3 +1409,19 @@ def test_the_page_gets_the_decant_app_s_decanting_picture_code_and_nothing_else(
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_the_server_uses_the_decant_secret_key_saved_on_it(monkeypatch, tmp_path):
+    """The decant app's tables are for its members' logins: the server writes
+    with the project's secret key from its owner-only file (decant-key.sh),
+    and without one keeps the public key as before. A bad file says so."""
+    monkeypatch.setenv("TANK_STOCK_HOME", str(tmp_path))
+    url, public = decant.cloud()
+    assert public.startswith("sb_publishable_")
+    secret = "sb_secret_" + "A1b2C3d4E5f6G7h8I9j0kL"
+    (tmp_path / "decant-key").write_text(secret + "\n")
+    assert decant.cloud() == (url, secret)
+    (tmp_path / "decant-key").write_text("sb_publishable_not-a-secret-one")
+    with pytest.raises(decant.DecantError) as e:
+        decant.cloud()
+    assert "decant-key.sh" in str(e.value) and "sb_" not in str(e.value)

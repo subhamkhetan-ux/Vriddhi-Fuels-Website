@@ -8,7 +8,7 @@ import { cardBox, fromServer,
 } from './core.js';
 import { DIP_CHART } from './dipchart.js';
 import {
-  cloudEnabled, cloudMonths, clearDevice, dropDraft, initStore, loadMonths, meterNow, monthFiles, onChange, onSessionReplaced, ownerSignIn, ownerSignOut,
+  cloudEnabled, cloudMonths, clearDevice, dropDraft, initStore, loadMonths, meterNow, monthFiles, onChange, onSessionReplaced, ownerSignIn, ownerSignOut, appSignIn,
   refreshNow, saveConfig, saveDevice, saveInvoice, saveTankReading, state,
 } from './store.js';
 import { KEEP_OPTIONS } from './archive.js';
@@ -251,9 +251,10 @@ function renderStatus() {
   const pill = document.getElementById('statusPill');
   const text = document.getElementById('statusText');
   const waiting = state.outbox.length;
-  pill.className = `pill ${state.cloud}`;
+  pill.className = `pill ${state.cloud === 'signin' ? 'offline' : state.cloud}`;
   text.textContent = {
     off: 'this phone', connecting: 'connecting…', live: waiting ? `sending ${waiting}` : 'synced', offline: waiting ? `offline · ${waiting} to send` : 'offline',
+    signin: 'sign in',
   }[state.cloud] || state.cloud;
 }
 
@@ -392,6 +393,42 @@ function ownerGate(el) {
       </form>
     </div>`;
 }
+// The phone's own login (store.js appSignIn): asked for once, then it stays
+// signed in. Until then nothing syncs and the tabs are hidden.
+function signInView(el) {
+  if (el.querySelector('[data-appform]')) {                // (typing: only the note changes)
+    el.querySelector('[data-apperr]').textContent = state.login.error;
+    return;
+  }
+  el.innerHTML = `<div class="card" style="max-width:420px;margin:24px auto 0">
+      <div class="sect-title">🔒 Sign in</div>
+      <div class="hint">Once on this phone: it stays signed in. Ask the owner for the app's login.</div>
+      <form data-appform style="margin-top:10px">
+        <label class="f">Username or email<input type="text" name="u" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+        <label class="f" style="margin-top:10px">Password<input type="password" name="p" autocomplete="current-password" required></label>
+        <div class="hint" data-apperr style="color:var(--bad);margin-top:8px">${esc(state.login.error)}</div>
+        <button class="cta block" type="submit" style="margin-top:10px">Sign in</button>
+      </form>
+    </div>`;
+}
+document.addEventListener('submit', async (e) => {
+  const form = e.target.closest?.('[data-appform]');
+  if (!form) return;
+  e.preventDefault();
+  const err = form.querySelector('[data-apperr]');
+  const btn = form.querySelector('button[type=submit]');
+  btn.disabled = true;
+  err.textContent = 'Signing in…';
+  try {
+    await appSignIn(form.u.value, form.p.value);
+    document.activeElement?.blur();
+    toast('Signed in: this phone syncs again.');
+    render();
+  } catch (x) {
+    err.textContent = x.message;
+    btn.disabled = false;
+  }
+});
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest?.('[data-ownerform]');
   if (!form) return;
@@ -424,6 +461,14 @@ export function render() {
   const logBadge = document.getElementById('logBadge');
   logBadge.hidden = !files;
   logBadge.textContent = files;
+  const signIn = cloudEnabled && state.login.needed;
+  document.getElementById('view-signin').hidden = !signIn;
+  if (signIn) {
+    document.getElementById('tabbar').hidden = true;
+    for (const v of ['wizard', 'home', 'plan', 'monitor', 'log', 'reports']) document.getElementById(`view-${v}`).hidden = true;
+    signInView(document.getElementById('view-signin'));
+    return;
+  }
   const inWizard = wizardActive();
   document.getElementById('tabbar').hidden = inWizard;
   document.getElementById('view-wizard').hidden = !inWizard;
@@ -1124,6 +1169,7 @@ function settingsSheet() {
         <button class="btn" id="stRefresh">↻ Refresh from the cloud</button>
         <button class="btn danger" id="stClear">Clear this phone's copy</button>
       </div>
+      ${cloudEnabled && state.login.email ? `<div class="hint" style="margin-top:8px">This phone's login: <b>${esc(state.login.email)}</b> (it stays signed in).</div>` : ''}
       ${cloudEnabled && state.owner.ok ? `<div class="hint" style="margin-top:8px">Owner: signed in as <b>${esc(state.owner.email)}</b> — the Log and Reports tabs are open on this phone.</div>
         <div class="row-actions" style="justify-content:flex-start"><button class="btn" id="stOwnerOut">Owner: sign out</button></div>` : ''}`;
     // a chamber's time from its minutes and seconds (1–60 min), else as it was
@@ -1281,7 +1327,7 @@ function settingsSheet() {
     body.querySelector('#stOwnerOut')?.addEventListener('click', async () => {
       await ownerSignOut();
       closeSheet();
-      toast('Signed out: the Log and Reports tabs are locked on this phone.');
+      toast(state.login.needed ? 'Signed out: sign in again with the phone\'s login.' : 'Signed out: the Log and Reports tabs are locked on this phone.');
       render();
     });
     body.querySelector('#stClear').onclick = async () => {

@@ -12,6 +12,63 @@
 -- realtime), so it can live in the same Supabase project.
 -- =====================================================================
 
+-- ---- who gets in ------------------------------------------------------
+-- Only a login on the members list (the Payments app, the Ledger's Payments
+-- tab, the Decant app's invoice upload), and the automatic writers (the
+-- GitHub agent, the Mac logger, the IOCL PAD job) with the project's SECRET
+-- key. The public key alone reads and writes nothing. SQL Editor only:
+--   select pay_add_member('you@example.com');
+-- (select pay_remove_member('…'); takes it off.) The login must exist first:
+-- Authentication → Users → Add user, with Auto Confirm.
+create table if not exists public.pay_members (
+  user_id  uuid primary key,
+  email    text not null,
+  added_at timestamptz not null default now()
+);
+alter table public.pay_members enable row level security;
+revoke all on public.pay_members from anon, authenticated;
+
+create or replace function public.pay_is_member() returns boolean
+language sql stable security definer set search_path = public as $$
+  select auth.uid() is not null and exists (select 1 from pay_members where user_id = auth.uid());
+$$;
+-- a member, the secret key, or no web request at all (SQL Editor, pg_cron)
+create or replace function public.pay_can() returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}') = '{}'
+      or coalesce(auth.jwt()->>'role', '') = 'service_role' or public.pay_is_member();
+$$;
+create or replace function public.pay_assert_member() returns void
+language plpgsql stable security definer set search_path = public as $$
+begin
+  if not coalesce(public.pay_can(), false) then
+    raise exception 'Sign in to the Payments app with a login on its members list.' using errcode = '42501';
+  end if;
+end $$;
+create or replace function public.pay_whoami() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('email', coalesce(auth.jwt()->>'email', ''), 'member', public.pay_is_member());
+$$;
+create or replace function public.pay_add_member(p_email text) returns text
+language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_email text;
+begin
+  select u.id, u.email into v_id, v_email from auth.users u where lower(u.email) = lower(btrim(p_email)) limit 1;
+  if v_id is null then
+    return 'No login with that email yet. Create it under Authentication → Users first.';
+  end if;
+  insert into pay_members (user_id, email) values (v_id, lower(v_email))
+  on conflict (user_id) do update set email = excluded.email;
+  return 'Added ' || lower(v_email) || ': it can use the Payments app now.';
+end $$;
+create or replace function public.pay_remove_member(p_email text) returns text
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from pay_members where email = lower(btrim(p_email));
+  if not found then return 'That email was not on the list.'; end if;
+  return 'Removed ' || lower(btrim(p_email)) || '.';
+end $$;
+
 -- ---- the credit queue -------------------------------------------------
 create table if not exists public.pay_credit_queue (
   entry_id     text primary key,          -- stable id (hash of gmail msg id)
@@ -64,6 +121,7 @@ create table if not exists public.pay_credit_aliases (
 -- ---- 7-day purge of exported rows ------------------------------------
 create or replace function public.pay_credit_purge_old()
 returns void language sql security definer set search_path = public as $$
+  select public.pay_assert_member();
   delete from public.pay_credit_queue
   where exported = true and exported_at < now() - interval '7 days';
 $$;
@@ -128,6 +186,7 @@ create index if not exists pay_agent_events_created_idx
 -- keep the feed light: drop events older than 7 days (app calls this on load)
 create or replace function public.pay_agent_events_purge_old()
 returns void language sql security definer set search_path = public as $$
+  select public.pay_assert_member();
   delete from public.pay_agent_events where created_at < now() - interval '7 days';
 $$;
 
@@ -338,6 +397,7 @@ declare
   v_fynum    integer;   -- printed number within the financial year
   v_lifetime integer;   -- total-trips index across all years
 begin
+  perform public.pay_assert_member();
   if v_key is null then
     raise exception 'pay_claim_consignment: the invoice number is required';
   end if;
@@ -409,6 +469,7 @@ end $$;
 -- so numbering continues even as old notes drop off.
 create or replace function public.pay_consignment_purge_old()
 returns void language sql security definer set search_path = public as $$
+  select public.pay_assert_member();
   delete from public.pay_consignment_notes
   where id not in (
     select id from public.pay_consignment_notes
@@ -469,6 +530,7 @@ returns integer language plpgsql security definer set search_path = public as $$
 declare
   n integer;
 begin
+  perform public.pay_assert_member();
   if p_names is null or array_length(p_names, 1) is null then
     return (select count(*)::integer from public.pay_customers);
   end if;
@@ -612,6 +674,7 @@ create index if not exists pay_other_deductions_at_idx
 -- holidays (future-relevant).
 create or replace function public.pay_fuel_purge_old()
 returns void language sql security definer set search_path = public as $$
+  select public.pay_assert_member();
   delete from public.pay_fuel_invoices
    where invoice_date ~ '^\d{1,2}/\d{1,2}/\d{4}$'
      and to_date(invoice_date, 'DD/MM/YYYY') < ((now() at time zone 'Asia/Kolkata')::date - 7);
@@ -661,3 +724,47 @@ begin
     exception when duplicate_object then null; end;
   end loop;
 end $$;
+
+-- =====================================================================
+-- Members only (see "who gets in" at the top). Replaces the old open
+-- policies ("*_all": anyone with the public key) on every table; the secret
+-- key skips these rules altogether.
+-- =====================================================================
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'pay_credit_queue','pay_credit_aliases','pay_agent_events','pay_consignment_notes',
+    'pay_consignment_seq','pay_consignment_fy_seq','pay_customers',
+    'pay_credit_config','pay_fuel_invoices','pay_fuel_prices','pay_fuel_day_overrides',
+    'pay_credit_opening','pay_credit_balances','pay_bank_holidays','pay_other_deductions'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists %I on public.%I', t || '_all', t);
+    execute format('drop policy if exists %I on public.%I', t || '_members', t);
+    execute format(
+      'create policy %I on public.%I for all to authenticated using ((select public.pay_is_member())) with check ((select public.pay_is_member()))',
+      t || '_members', t);
+    execute format('revoke all on public.%I from anon', t);
+  end loop;
+end $$;
+-- the consignment record: members read it; only pay_claim_consignment writes it
+drop policy if exists pay_consignment_issued_read on public.pay_consignment_issued;
+drop policy if exists pay_consignment_issued_members on public.pay_consignment_issued;
+create policy pay_consignment_issued_members on public.pay_consignment_issued
+  for select to authenticated using ((select public.pay_is_member()));
+revoke all on public.pay_consignment_issued from anon;
+
+-- Functions: a login calls the app's ones (each checks the members list);
+-- the public key alone none; the list itself is SQL Editor only.
+revoke execute on all functions in schema public from public, anon, authenticated;
+grant execute on function public.pay_whoami(), public.pay_is_member() to anon, authenticated;
+grant execute on function
+  public.pay_credit_purge_old(), public.pay_agent_events_purge_old(),
+  public.pay_consignment_purge_old(), public.pay_fuel_purge_old(),
+  public.pay_claim_consignment(text, text, text, text, text, text, text, text, bigint, jsonb, text),
+  public.pay_replace_customers(text[]),
+  public.pay_can(), public.pay_assert_member(),
+  public.pay_invoice_key(text), public.pay_consignment_fy_code(text)
+  to authenticated;
+grant execute on all functions in schema public to service_role;
+revoke execute on function public.pay_add_member(text), public.pay_remove_member(text) from service_role;

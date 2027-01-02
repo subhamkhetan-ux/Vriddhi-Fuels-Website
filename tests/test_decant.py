@@ -158,6 +158,10 @@ def test_project_from_the_app_config(monkeypatch, tmp_path):
     monkeypatch.setattr(decant, "APP_CONFIG", _config(tmp_path, "https://Payments.supabase.co", "sb_publishable_pay"))
     cfg, why = decant.project()
     assert cfg is None and "payments project" in why
+    # the secret key alone (the GitHub secret): with the app's own project URL
+    monkeypatch.setattr(decant, "APP_CONFIG", _config(tmp_path, "https://decant-project.supabase.co/", "sb_publishable_dec"))
+    monkeypatch.setenv(decant.KEY_ENV, "sb_secret_dec")
+    assert decant.project() == (("https://decant-project.supabase.co", "sb_secret_dec"), "")
     # secrets win over the file
     monkeypatch.setenv(decant.URL_ENV, "https://other.supabase.co")
     monkeypatch.setenv(decant.KEY_ENV, "sb_secret_x")

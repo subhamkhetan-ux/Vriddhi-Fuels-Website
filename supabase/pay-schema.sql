@@ -12,10 +12,10 @@
 --                       Master.xml), so uploading on one device updates all.
 --  * The exported history AUTO-CLEARS after 7 days: pay_purge_old() deletes
 --    rows older than 7 days, and clients also filter reads to the last 7 days.
---  * This is a personal/owner tool with no login, so the public anon key may
---    read/write these two tables (guarded by RLS below). If you later want it
---    locked to signed-in users, change `to anon, authenticated` to
---    `to authenticated` and add Supabase Auth in the app.
+--  * LOCKED: the /pay app has no login and is no longer used (the Payments
+--    app at /payments replaced it), so these two tables are shut to the
+--    public key and to logins alike (RLS on, no policy). Only the project's
+--    secret key and the SQL Editor reach them.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
@@ -50,7 +50,7 @@ create or replace function public.pay_purge_old() returns void
 language sql security definer set search_path = public as $$
   delete from public.pay_entries where exported_at < now() - interval '7 days';
 $$;
-grant execute on function public.pay_purge_old() to anon, authenticated;
+revoke execute on function public.pay_purge_old() from public, anon, authenticated;
 
 -- Optional: schedule a nightly purge (needs the pg_cron extension enabled).
 -- create extension if not exists pg_cron;
@@ -63,12 +63,8 @@ alter table public.pay_entries enable row level security;
 alter table public.pay_masters enable row level security;
 
 drop policy if exists pay_entries_all on public.pay_entries;
-create policy pay_entries_all on public.pay_entries
-  for all to anon, authenticated using (true) with check (true);
-
 drop policy if exists pay_masters_all on public.pay_masters;
-create policy pay_masters_all on public.pay_masters
-  for all to anon, authenticated using (true) with check (true);
+revoke all on public.pay_entries, public.pay_masters from anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- Realtime — deliver INSERT/UPDATE/DELETE to every device

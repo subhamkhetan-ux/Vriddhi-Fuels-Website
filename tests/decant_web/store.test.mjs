@@ -13,7 +13,8 @@ const realInterval = globalThis.setInterval;
 globalThis.setInterval = (f, ms) => { const h = realInterval(f, ms); h.unref?.(); return h; };
 globalThis.DECANT_TEST_SUPABASE_JS = new URL('./fixtures/mock-supabase.js', import.meta.url).href;
 
-const { db, ctl } = await import('./fixtures/mock-supabase.js');
+const { db, ctl, auth } = await import('./fixtures/mock-supabase.js');
+auth.sessions.set('vriddhi-decant-auth', { user: { email: 'pump@vriddhi.local' } });   // (the phone signed in once)
 const S = await import('../../decant/js/store.js');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ago = (ms) => new Date(Date.now() - ms).toISOString();

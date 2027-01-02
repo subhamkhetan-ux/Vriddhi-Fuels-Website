@@ -26,18 +26,16 @@ end $$;
 drop view if exists public.dec_history;
 drop view if exists public.dec_months;
 drop function if exists public.dec_purge_old(), public.dec_whoami(), public.dec_add_owner(text),
-  public.dec_remove_owner(text);
+  public.dec_remove_owner(text), public.dec_add_member(text), public.dec_remove_member(text);
 drop table if exists public.dec_invoices, public.dec_sessions, public.dec_photos,
-  public.dec_tank_state, public.dec_vehicles, public.dec_config, public.dec_shots, public.dec_owners, public.dec_live;
+  public.dec_tank_state, public.dec_vehicles, public.dec_config, public.dec_shots, public.dec_owners, public.dec_members, public.dec_live;
 
 -- the screenshot bucket (Supabase only)
 do $$
 begin
   if to_regclass('storage.objects') is null then return; end if;
-  if exists (select 1 from pg_policies
-              where schemaname = 'storage' and tablename = 'objects' and policyname = 'dec_shots_files') then
-    execute 'drop policy dec_shots_files on storage.objects';
-  end if;
+  drop policy if exists dec_shots_files on storage.objects;
+  drop policy if exists dec_shots_members on storage.objects;
   begin
     delete from storage.buckets b where b.id = 'dec-shots'
        and not exists (select 1 from storage.objects o where o.bucket_id = 'dec-shots');
@@ -45,3 +43,6 @@ begin
     raise notice 'Delete the empty dec-shots bucket in Storage instead (%).', sqlerrm;
   end;
 end $$;
+
+-- (after the bucket's policy, which uses it)
+drop function if exists public.dec_is_member();
