@@ -367,6 +367,20 @@ shots.js`). A result picture made on any phone that day shows it under the
 figures. Earlier days' are deleted (once a day, by the agent or the first
 phone that opens the app).
 
+**Its key.** The decant app's tables are for its members' logins only
+(`supabase/decant-schema.sql`), so the server uses the decant project's
+**secret key** (Supabase → the decant project → Project Settings → API Keys →
+Secret keys, `sb_secret_…`), saved owner-only in
+`/opt/agents/tank-stock/decant-key`. Save or replace it, in a terminal:
+
+```sh
+ssh -t -i ~/.ssh/oracle_india ubuntu@SERVER_IP "cd ~/Vriddhi-Fuels-Website && git pull -q && bash infra/fueltrans/decant-key.sh"
+```
+
+It asks for the key (hidden), saves it and checks it with a read; nothing to
+restart. Without that file the server uses the app's public key, as before,
+which works only until the decant schema asks for logins.
+
 A card read off the screen is read twice with Tesseract, enlarged (`cards.py`): as it is, which
 gives the figures cleanly, and thresholded, which also gives the grey labels
 and the "Last Updated" time. The figures of both reads must agree.

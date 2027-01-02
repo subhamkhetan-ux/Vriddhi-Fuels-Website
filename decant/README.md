@@ -67,26 +67,34 @@ count it:
   *Dismiss all* — still a **purchase**, shown as *decanted outside the app*.
 - **Not for our tanks** or **Delete** — not counted at all.
 
-## The owner's login (Log and Reports)
+## Logins: each phone once, the owner's for Log and Reports
 
-Anyone with the app's link can decant, plan and monitor without a login. The
-**Log** and **Reports** tabs open only after signing in with the owner's
-login, which the phone remembers. *⚙ → Owner: sign out* locks them again on
-that phone. Set it up once in the decant project:
+The decant project is for its **members' logins** only: the app's public key
+alone reads and writes nothing. Each phone signs in **once** and stays signed
+in (Supabase renews the session by itself). The **Log** and **Reports** tabs
+open only for the **owner's** login: on a phone signed in with another login,
+the owner signs in beside it, and *⚙ → Owner: sign out* shuts the tabs again
+while the phone's own login stays. The automatic writers — the payments agent
+(GitHub secret `DECANT_SUPABASE_KEY`) and the tank stock server
+(`infra/fueltrans/decant-key.sh`) — use the project's **secret key**. The
+Payments app's invoice upload signs in here with the Payments login (the same
+email and password in both projects).
 
-1. **SQL Editor**: run [`supabase/decant-schema.sql`](../supabase/decant-schema.sql)
-   again. It adds the owner's list; nothing else changes.
-2. **Authentication → Providers → Email**: turn off *Allow new users to sign up*.
-3. **Authentication → Users → Add user**: your email (or e.g.
-   `owner@vriddhi.local`, which signs in as `owner`) and a strong password.
-   Tick *Auto Confirm User*.
-4. **SQL Editor**: `select dec_add_owner('you@example.com');`
-   (`select dec_remove_owner('…');` takes it off).
+Set up once in the decant project:
 
-What it protects: the two tabs, in the app. The tables behind them stay
-readable with the app's public key, because the phones that decant without a
-login need them. So someone who digs the key out of the page could still read
-the raw data. Closing that too would need every phone to sign in.
+1. **Authentication → Providers → Email**: turn off *Allow new users to sign up*.
+2. **Authentication → Users → Add user** (tick *Auto Confirm User*): the
+   owner's login (your email, or e.g. `owner@vriddhi.local`, which signs in as
+   `owner`) and one for the pump phones (e.g. `pump@vriddhi.local`, signs in as
+   `pump`), each with a strong password.
+3. **SQL Editor**: run [`supabase/decant-schema.sql`](../supabase/decant-schema.sql),
+   then `select dec_add_owner('you@example.com');` and
+   `select dec_add_member('pump@vriddhi.local');` (an owner is a member too;
+   `dec_remove_member` / `dec_remove_owner` take one off — that phone is asked
+   to sign in again).
+
+Until step 3 the app works as before, without logins; after it, each phone
+asks for its login once.
 
 ## Where the invoices come from
 

@@ -79,6 +79,10 @@ if ! sudo test -s "$HOME_DIR/sdms-login.json"; then
   echo "IOCL SDMS Pro (our own TT's acknowledgement, open indents): save its login with"
   echo "  bash infra/fueltrans/sdms-login.sh   (in a terminal: ssh -t …)"
 fi
+if ! sudo test -s "$HOME_DIR/decant-key"; then
+  echo "The decant app's cloud (members' logins only once its schema is re-run): save its secret key with"
+  echo "  bash infra/fueltrans/decant-key.sh   (in a terminal: ssh -t …)"
+fi
 
 say "4/7 The tank-stock service (replacing the AnyDesk one)"
 TS_NAME="" TS_LOGIN=""

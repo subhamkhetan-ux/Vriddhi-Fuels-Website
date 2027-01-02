@@ -53,8 +53,16 @@ Deno.serve(async (req) => {
 
   const admin = createClient(url, service, { auth: { persistSession: false } });
 
+  // Only a signed-in app user may trigger pushes: staff for any indent, a
+  // customer only for their own (the public key alone is not enough).
+  const { data: who } = await admin.auth.getUser(auth.slice(7));
+  if (!who?.user) return json({ error: "Sign in first" }, 401);
+  const { data: me } = await admin.from("app_users").select("role, is_active, is_blocked").eq("id", who.user.id).maybeSingle();
+  if (!me || me.is_active === false || me.is_blocked) return json({ error: "Not allowed" }, 403);
+
   const { data: indent } = await admin.from("indents").select("*").eq("id", indentId).maybeSingle();
   if (!indent) return json({ error: "Indent not found" }, 404);
+  if (me.role === "customer" && indent.customer_id !== who.user.id) return json({ error: "Not allowed" }, 403);
 
   const { data: cust } = await admin.from("app_users").select("name").eq("id", indent.customer_id).maybeSingle();
   const custName = cust?.name ?? "Customer";

@@ -43,9 +43,14 @@
 -- finished and cancelled decantations and their invoices go; one still open
 -- stays. Stock screenshots are kept for the day they were read only
 -- (dec_shots + the dec-shots bucket), for the result pictures; the first
--- version's dec_photos table is dropped. Personal-owner model:
--- the publishable (anon) key may read/write these tables (RLS policy below);
--- the payments agent writes the invoices with it too.
+-- version's dec_photos table is dropped.
+--
+-- Who gets in: only a login on the members list (dec_members, or an owner on
+-- dec_owners) reads or writes these tables and the screenshots; the public
+-- (publishable) key alone gets nothing. Each phone signs in once and stays
+-- signed in. The payments agent (GitHub Actions) and the tank stock server
+-- use the project's secret key instead, which Supabase lets past these rules;
+-- it is kept in GitHub secrets and on the server, never in this repo.
 -- =====================================================================
 
 create table if not exists public.dec_invoices (
@@ -136,7 +141,7 @@ create table if not exists public.dec_live (
 -- downloaded (Log tab). Kept, doing nothing, so an old nightly job can't
 -- delete anything.
 create or replace function public.dec_purge_old()
-returns void language plpgsql security definer as $$
+returns void language plpgsql security definer set search_path = public as $$
 begin
   null;
 end $$;
@@ -153,7 +158,8 @@ union all
 select 'invoices'::text, to_char(created_at at time zone 'Asia/Kolkata', 'YYYY-MM'), count(*), 0,
        max(coalesce(updated_at, created_at))
   from public.dec_invoices group by 2;
-grant select on public.dec_months to anon, authenticated;
+revoke all on public.dec_months from anon;
+grant select on public.dec_months to authenticated;
 
 -- ---- dec_history: finished decantations, compact, for the FY reports ----
 -- The phone keeps this month and last; for "This FY" / "All" the app reads the
@@ -182,44 +188,12 @@ select s.id, s.invoice_no, s.tt_no, s.status, s.created_at, s.updated_at, s.comp
            '[]'::jsonb)) as data
   from public.dec_sessions s
  where s.status = 'done';
-grant select on public.dec_history to anon, authenticated;
-
--- ---- RLS: personal owner tool, the anon key may read/write these tables ----
-do $$
-declare t text;
-begin
-  foreach t in array array[
-    'dec_invoices','dec_sessions','dec_tank_state','dec_vehicles','dec_config','dec_shots','dec_live'] loop
-    execute format('alter table public.%I enable row level security', t);
-    if not exists (select 1 from pg_policies where policyname = t || '_all') then
-      execute format(
-        'create policy %I on public.%I for all to anon, authenticated using (true) with check (true)',
-        t || '_all', t);
-    end if;
-  end loop;
-end $$;
-
--- ---- the screenshots' files: a private bucket the anon key may use ----
--- (Supabase only: a plain Postgres has no storage schema.) Up to 3 MB each,
--- pictures only; not public, so a file is fetched with the key, not by URL.
-do $$
-begin
-  if to_regclass('storage.buckets') is null then return; end if;
-  insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-  values ('dec-shots', 'dec-shots', false, 3145728, array['image/jpeg', 'image/png', 'image/webp'])
-  on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
-                                 allowed_mime_types = excluded.allowed_mime_types;
-  if not exists (select 1 from pg_policies
-                  where schemaname = 'storage' and tablename = 'objects' and policyname = 'dec_shots_files') then
-    execute $p$create policy dec_shots_files on storage.objects for all to anon, authenticated
-               using (bucket_id = 'dec-shots') with check (bucket_id = 'dec-shots')$p$;
-  end if;
-end $$;
+revoke all on public.dec_history from anon;
+grant select on public.dec_history to authenticated;
 
 -- ---- the owner's login: the Log and Reports tabs ----
--- Anyone with the app's link decants, plans and monitors without a login (the
--- tables above stay open to the public key for that). The Log and Reports tabs
--- open only for a login on this list. Create the login under Authentication →
+-- Every phone signs in (see "The members' logins" below); the Log and Reports
+-- tabs open only for a login on this list. Create the login under Authentication →
 -- Users (tick "Auto Confirm User"), turn off "Allow new users to sign up"
 -- (Authentication → Providers → Email), then in the SQL Editor:
 --   select dec_add_owner('you@example.com');
@@ -233,12 +207,59 @@ create table if not exists public.dec_owners (
 alter table public.dec_owners enable row level security;
 revoke all on public.dec_owners from public, anon, authenticated;
 
--- The signed-in login, and whether it is an owner's (the app asks on sign-in).
+-- ---- the members' logins: every phone ----
+-- The app (and the payments app, which adds an uploaded invoice here) works
+-- only for a login on this list or the owners'. Create the login under
+-- Authentication → Users (tick "Auto Confirm User"; a username like "pump"
+-- is pump@vriddhi.local), keep "Allow new users to sign up" off, then:
+--   select dec_add_member('pump@vriddhi.local');
+-- (select dec_remove_member('…'); takes it off; its phones stop syncing.)
+create table if not exists public.dec_members (
+  user_id  uuid primary key,
+  email    text not null,
+  added_at timestamptz default now()
+);
+alter table public.dec_members enable row level security;
+revoke all on public.dec_members from public, anon, authenticated;
+
+create or replace function public.dec_is_member() returns boolean
+language plpgsql stable security definer set search_path = public as $$
+begin
+  return auth.uid() is not null
+     and (exists (select 1 from dec_members where user_id = auth.uid())
+          or exists (select 1 from dec_owners where user_id = auth.uid()));
+end $$;
+
+-- The signed-in login, whether it is a member's and an owner's (the app asks
+-- on sign-in).
 create or replace function public.dec_whoami() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 begin
   return jsonb_build_object('email', lower(coalesce(auth.jwt() ->> 'email', '')),
+                            'member', dec_is_member(),
                             'owner', auth.uid() is not null and exists (select 1 from dec_owners where user_id = auth.uid()));
+end $$;
+
+-- SQL Editor only: add / take off a member's login.
+create or replace function public.dec_add_member(p_email text) returns text
+language plpgsql security definer set search_path = public as $$
+declare v_id uuid; v_email text;
+begin
+  select u.id, u.email into v_id, v_email from auth.users u where lower(u.email) = lower(btrim(p_email)) limit 1;
+  if v_id is null then
+    return 'No login with that email yet. Create it under Authentication → Users first.';
+  end if;
+  insert into dec_members (user_id, email) values (v_id, lower(v_email))
+  on conflict (user_id) do update set email = excluded.email;
+  return 'Added ' || lower(v_email) || ': it can use the app now.';
+end $$;
+
+create or replace function public.dec_remove_member(p_email text) returns text
+language plpgsql security definer set search_path = public as $$
+begin
+  delete from dec_members where email = lower(btrim(p_email));
+  if not found then return 'That email was not on the list.'; end if;
+  return 'Removed ' || lower(btrim(p_email)) || '.';
 end $$;
 
 -- SQL Editor only: add / take off an owner's login.
@@ -263,8 +284,45 @@ begin
   return 'Removed ' || lower(btrim(p_email)) || '.';
 end $$;
 
-revoke all on function public.dec_add_owner(text), public.dec_remove_owner(text) from public, anon, authenticated;
-grant execute on function public.dec_whoami() to anon, authenticated;
+revoke all on function public.dec_add_owner(text), public.dec_remove_owner(text),
+  public.dec_add_member(text), public.dec_remove_member(text) from public, anon, authenticated;
+revoke all on function public.dec_purge_old() from public, anon;
+grant execute on function public.dec_purge_old() to authenticated;
+grant execute on function public.dec_whoami(), public.dec_is_member() to anon, authenticated;
+
+-- ---- RLS: members only ----
+-- (The open policies of the first versions, "<table>_all" for the public key,
+-- are dropped.) dec_is_member() is asked once per query, not per row.
+do $$
+declare t text;
+begin
+  foreach t in array array[
+    'dec_invoices','dec_sessions','dec_tank_state','dec_vehicles','dec_config','dec_shots','dec_live'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists %I on public.%I', t || '_all', t);
+    execute format('drop policy if exists %I on public.%I', t || '_members', t);
+    execute format(
+      'create policy %I on public.%I for all to authenticated using ((select public.dec_is_member())) with check ((select public.dec_is_member()))',
+      t || '_members', t);
+  end loop;
+end $$;
+
+-- ---- the screenshots' files: a private bucket, members only ----
+-- (Supabase only: a plain Postgres has no storage schema.) Up to 3 MB each,
+-- pictures only; not public, so a file is fetched with a login, not by URL.
+do $$
+begin
+  if to_regclass('storage.buckets') is null then return; end if;
+  insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values ('dec-shots', 'dec-shots', false, 3145728, array['image/jpeg', 'image/png', 'image/webp'])
+  on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
+                                 allowed_mime_types = excluded.allowed_mime_types;
+  drop policy if exists dec_shots_files on storage.objects;
+  drop policy if exists dec_shots_members on storage.objects;
+  execute $p$create policy dec_shots_members on storage.objects for all to authenticated
+             using (bucket_id = 'dec-shots' and (select public.dec_is_member()))
+             with check (bucket_id = 'dec-shots' and (select public.dec_is_member()))$p$;
+end $$;
 
 -- ---- realtime ----
 do $$

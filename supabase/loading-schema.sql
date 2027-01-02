@@ -282,7 +282,7 @@ create table if not exists public.loading_roles (
 -- Emails are stored lower-case whatever case they are typed in (Supabase
 -- logins are case-insensitive), so 'SKhetan@…' and 'skhetan@…' are one login.
 create or replace function public._loading_roles_norm() returns trigger
-language plpgsql as $$
+language plpgsql set search_path = public as $$
 begin
   new.email := lower(trim(new.email));
   return new;
@@ -338,7 +338,7 @@ create trigger loading_roles_push_cleanup after update or delete on public.loadi
 
 -- plpgsql (not sql) so this file still loads into a plain Postgres for testing.
 create or replace function public._loading_email() returns text
-language plpgsql stable as $$
+language plpgsql stable set search_path = public as $$
 begin
   return lower(coalesce(auth.jwt() ->> 'email', ''));
 end $$;
@@ -353,7 +353,7 @@ end $$;
 -- in the "amr" claim, and it stays the same when the token is refreshed
 -- (unlike "iat"), which is what makes a forced logout stick.
 create or replace function public._loading_signed_in_at() returns timestamptz
-language plpgsql stable as $$
+language plpgsql stable set search_path = public as $$
 declare j jsonb := auth.jwt(); t bigint;
 begin
   if jsonb_typeof(j -> 'amr') = 'array' then
@@ -503,7 +503,7 @@ end $$;
 -- Add (sign +1) or subtract (sign -1) a chambers array [{name,qty}] to a fill
 -- object {"C1":qty,...}, clamping at 0 and rounding to 2 dp.
 create or replace function public._fill_apply(p_fill jsonb, p_chambers jsonb, p_sign int)
-returns jsonb language plpgsql immutable as $$
+returns jsonb language plpgsql immutable set search_path = public as $$
 declare c jsonb; nm text; cur numeric; res jsonb := coalesce(p_fill,'{}'::jsonb);
 begin
   for c in select * from jsonb_array_elements(coalesce(p_chambers,'[]'::jsonb)) loop
@@ -643,7 +643,7 @@ create policy loading_shifts_read on public.loading_shifts
 -- listed once, has a positive quantity; p_sign = -1 (taking out: the chamber
 -- must hold it) or +1 (putting in: it must have the room). Returns the litres.
 create or replace function public._loading_shift_side(p_plate text, p_caps jsonb, p_fill jsonb, p_chambers jsonb, p_sign int)
-returns numeric language plpgsql immutable as $$
+returns numeric language plpgsql immutable set search_path = public as $$
 declare c jsonb; nm text; q numeric; i int; cur numeric; cap numeric; tot numeric := 0;
 begin
   if jsonb_typeof(coalesce(p_chambers,'null'::jsonb)) <> 'array' or jsonb_array_length(p_chambers) = 0 then
@@ -1425,7 +1425,10 @@ end $$;
 do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'authenticated') then
-    revoke execute on all functions in schema public from public, anon;
+    -- Supabase also grants every new function to authenticated directly, so take
+    -- that away too: a login may call only the functions listed below (the
+    -- _loading_* helpers run inside them, as their owner).
+    revoke execute on all functions in schema public from public, anon, authenticated;
     grant execute on function
       public.loading_add(text, jsonb, numeric, text, text, text),
       public.loading_dispatch(text, text, text),

@@ -43,7 +43,9 @@ def payments_config() -> tuple[str, str]:
     if bool(url) != bool(key):
         raise PortalError("Set both SUPABASE_URL and SUPABASE_KEY, or leave both empty to use Payments' public configuration.")
     if not url:
-        # Same public connection as the app; never request a service-role key.
+        # The app's public connection: enough only until payments-schema.sql
+        # makes the tables members-only — then the SUPABASE_KEY secret (the
+        # project's secret key) is what writes.
         config = (ROOT / "payments/config.js").read_text(encoding="utf-8")
         def field(name):
             match = re.search(r"\b" + name + r"\s*:\s*[\"']([^\"']+)", config)
@@ -57,7 +59,9 @@ def payments_config() -> tuple[str, str]:
 
 
 def request(method: str, url: str, key: str, path: str, body=None):
-    headers = {"apikey": key, "Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+    headers = {"apikey": key, "Content-Type": "application/json"}
+    if not key.startswith("sb_"):                  # (an sb_ key is not a JWT: apikey only)
+        headers["Authorization"] = f"Bearer {key}"
     if method == "POST":
         headers["Prefer"] = "resolution=ignore-duplicates,return=representation"
     data = json.dumps(body).encode() if body is not None else None
@@ -69,7 +73,9 @@ def request(method: str, url: str, key: str, path: str, body=None):
             raise PortalError("Payments returned an unexpectedly large response.")
         return json.loads(payload) if payload else None
     except HTTPError as exc:
-        raise PortalError(f"Payments rejected the {method} request (HTTP {exc.code}). Check its schema and access settings.") from None
+        hint = (" Its tables are for members only: set the SUPABASE_KEY secret to the Payments project's secret key."
+                if exc.code in (401, 403) else " Check its schema and access settings.")
+        raise PortalError(f"Payments rejected the {method} request (HTTP {exc.code}).{hint}") from None
     except (URLError, OSError, ValueError):
         raise PortalError("Payments is unreachable or returned invalid data. The job did not confirm a saved balance.") from None
 

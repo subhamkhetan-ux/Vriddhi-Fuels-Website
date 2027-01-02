@@ -38,11 +38,9 @@ def enabled() -> bool:
 
 def _request(method: str, path: str, key: str, url: str,
              body: object | None = None, prefer: str | None = None) -> object:
-    headers = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-    }
+    headers = {"apikey": key, "Content-Type": "application/json"}
+    if not key.startswith("sb_"):   # (an sb_ key is not a JWT: apikey only; a legacy JWT key goes in Authorization too)
+        headers["Authorization"] = f"Bearer {key}"
     if prefer:
         headers["Prefer"] = prefer
     data = json.dumps(body).encode() if body is not None else None

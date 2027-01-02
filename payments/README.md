@@ -212,9 +212,19 @@ IOC invoice PDF ─┘             → Supabase (pay_consignment_notes) → this
    Supabase project (`SUPABASE_URL` + anon key). `CUSTOMERS_URL` defaults to the
    committed `state/customers.json` for the review autocomplete.
 3. **Agent secrets** — add repo secrets `SUPABASE_URL` and `SUPABASE_KEY` so the
-   Actions runner can write the queue and read aliases. Use the **service_role**
-   key (kept secret in Actions) or the anon key — both work with the schema's
-   RLS. The workflow already passes them through.
+   Actions runner can write the queue and read aliases. `SUPABASE_KEY` is the
+   project's **secret key** (Project Settings → API Keys → Secret keys,
+   `sb_secret_…`): the tables are for members only, so the public key can't.
+   The workflow already passes them through (the IOCL PAD job too). The Mac
+   logger takes the same key: `bash local_agent/agentctl.sh set-key`.
+4. **Logins** — the app, and the Ledger's Payments tab, are for the members'
+   logins only. **Authentication → Providers → Email**: turn off sign-ups;
+   **Authentication → Users → Add user** (tick *Auto Confirm User*); then in
+   the SQL Editor `select pay_add_member('you@example.com');`
+   (`pay_remove_member` takes one off). Each device signs in once and stays
+   signed in; tap the status pill to sign out. Create the **same email and
+   password in the decant project** too (`select dec_add_member(…)` there): the
+   sign-in here also signs the invoice upload into the decant app.
 
 ## Notes
 
@@ -222,7 +232,8 @@ IOC invoice PDF ─┘             → Supabase (pay_consignment_notes) → this
   Ready list — verify before exporting; nothing is auto-dropped.
 - **Skip** leaves a review row for later; **drop** removes an alert entirely.
 - **Undo** on an exported row brings it back to Ready (within the 7-day window).
-- The anon key is safe in the client; access is limited to the two payment
-  tables by RLS. Never put a `service_role` / `sb_secret_` key in `config.js`.
+- The anon key is safe in the client: on its own it reads and writes nothing
+  (RLS: members' logins only). Never put a `service_role` / `sb_secret_` key
+  in `config.js`.
 - `.xlsx` cell types (date serials, plain amounts, sheet "Master Paid") match
   the agent's `materialize.py` and the `/pay` app exactly, so imports drop in.

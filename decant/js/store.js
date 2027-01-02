@@ -22,6 +22,7 @@ export const state = {
   cloud: 'off',           // off | connecting | live | offline
   cloudError: '',
   owner: { email: '', ok: false },   // signed in with the owner's login: the Log and Reports tabs open
+  login: { needed: false, error: '', email: '' },   // this phone isn't signed in (or its login isn't a member's): nothing syncs
   invoices: [],           // dec_invoices rows
   sessions: [],           // dec_sessions rows ({id, invoice_no, tt_no, status, data, …})
   tankState: {},          // tank id -> latest reading
@@ -144,44 +145,109 @@ let client = null;
 // shots.js keeps the day's screenshots in its storage bucket.
 export const cloudClient = () => client;
 
-// The owner's login (dec_whoami, supabase/decant-schema.sql): the Log and
-// Reports tabs open only for it. Everything else syncs with the public key,
-// signed in or not, as before. The owner's email as last confirmed is kept on
-// the phone, so the tabs open offline too; it is checked again each time the
-// app connects.
+// The phone's login (dec_whoami, supabase/decant-schema.sql): nothing syncs
+// without a login on the app's members list; each phone signs in once and
+// stays signed in (Supabase renews it by itself). The owner's login is a
+// member's too, and opens the Log and Reports tabs. On a phone signed in with
+// another login, the owner signs in beside it (ownerClient), so signing the
+// owner out leaves the phone's own login as it was. The owner's email as last
+// confirmed is kept on the phone, so the tabs open offline too; it is checked
+// again each time the app connects.
 const AUTH_KEY = 'vriddhi-decant-auth';
 const OWNER_KEY = 'vriddhi-decant-owner';
+const OWNER_AUTH_KEY = 'vriddhi-decant-owner-auth';
+let ownerClient = null;
 const loginEmail = (u) => { const x = String(u || '').trim().toLowerCase(); return x.includes('@') ? x : `${x}@vriddhi.local`; };
 function setOwner(email) {
   state.owner = { email: email || '', ok: Boolean(email) };
   try { if (email) localStorage.setItem(OWNER_KEY, email); else localStorage.removeItem(OWNER_KEY); } catch { /* ignore */ }
   emit();
 }
+async function signedIn(c) {
+  const { data } = await c.auth.getSession();
+  return Boolean(data?.session);
+}
+async function getOwnerClient() {
+  if (!ownerClient) {
+    const { createClient } = await import(SUPABASE_JS);
+    ownerClient = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: OWNER_AUTH_KEY } });
+  }
+  return ownerClient;
+}
+const hasOwnerLogin = () => { try { return Boolean(localStorage.getItem(OWNER_AUTH_KEY)); } catch { return false; } };
 async function checkOwner() {
-  const { data } = await client.auth.getSession();
-  if (!data?.session) { if (state.owner.ok) setOwner(null); return; }
+  // the phone's own login, else the owner's beside it
+  for (const c of [client, hasOwnerLogin() ? await getOwnerClient() : null]) {
+    if (!c || !(await signedIn(c))) continue;
+    const who = await c.rpc('dec_whoami');
+    if (who.error) return;                       // (no answer: as it was; asked again next time)
+    if (who.data?.owner) { setOwner(who.data.email); return; }
+  }
+  if (state.owner.ok) setOwner(null);
+}
+// Is the phone's login on the members list? False only when the cloud says
+// no; with no answer (no signal, a schema from before logins) the phone
+// carries on as before — without a login too, until the cloud asks for one.
+async function checkMember() {
+  const me = await signedIn(client);
   const who = await client.rpc('dec_whoami');
-  if (who.error) return;                         // (no answer: as it was; asked again next time)
-  setOwner(who.data?.owner ? who.data.email : null);
+  if (!who.error && who.data?.member === false) {
+    return { ok: false, error: me ? `${who.data.email} isn't on the app's members list. In the Supabase SQL Editor: select dec_add_member('${who.data.email}');` : '' };
+  }
+  if (who.data?.email) state.login.email = who.data.email;
+  return { ok: true, error: '' };
+}
+function needLogin(error = '') {
+  state.login = { needed: true, error, email: '' };
+  setCloud('signin');
+}
+// The phone's login, once: it stays signed in.
+export async function appSignIn(user, password) {
+  if (!client) await connect();
+  if (!client) throw new Error('The cloud could not be reached — try again with a signal.');
+  const { error } = await client.auth.signInWithPassword({ email: loginEmail(user), password });
+  if (error) throw new Error(/invalid/i.test(error.message || '') ? 'Wrong username or password.' : error.message);
+  const m = await checkMember();
+  if (!m.ok) {
+    await client.auth.signOut().catch(() => {});
+    throw new Error(m.error || 'Signed in, but the cloud could not confirm it — try again.');
+  }
+  state.login = { needed: false, error: '', email: state.login.email };
+  await startSync();
 }
 export async function ownerSignIn(user, password) {
   if (!client) await connect();
   if (!client) throw new Error('The cloud could not be reached — try again with a signal.');
   const email = loginEmail(user);
-  const { error } = await client.auth.signInWithPassword({ email, password });
+  const c = await getOwnerClient();
+  const { error } = await c.auth.signInWithPassword({ email, password });
   if (error) throw new Error(/invalid/i.test(error.message || '') ? 'Wrong username or password.' : error.message);
-  const who = await client.rpc('dec_whoami');
+  const who = await c.rpc('dec_whoami');
   if (who.error || !who.data?.owner) {
-    await client.auth.signOut().catch(() => {});
+    await c.auth.signOut().catch(() => {});
     throw new Error(who.error
       ? (/dec_whoami/.test(who.error.message || '') ? 'Run supabase/decant-schema.sql in the decant project again first: it adds the owner\'s list.' : who.error.message)
       : `${email} isn't the owner's login. In the Supabase SQL Editor: select dec_add_owner('${email}');`);
   }
   setOwner(who.data.email);
 }
+// The owner's login beside the phone's goes; a phone signed in with the
+// owner's own login is signed out altogether (it asks for a login again).
 export async function ownerSignOut() {
   setOwner(null);
+  if (hasOwnerLogin()) {
+    try { await (await getOwnerClient()).auth.signOut(); } catch { /* signed out here either way */ }
+    try { localStorage.removeItem(OWNER_AUTH_KEY); } catch { /* ignore */ }
+    return;
+  }
   try { await client?.auth.signOut(); } catch { /* signed out here either way */ }
+  await relogin();
+}
+// Signed out: a login again, if the cloud asks for one (before the schema
+// asks for logins, the phone carries on without).
+async function relogin() {
+  const m = await checkMember().catch(() => ({ ok: true }));
+  if (!m.ok) needLogin(m.error);
 }
 let adopted = false;               // this phone's copy has been moved into this project (adoptProject)
 const later = (a, b) => (Date.parse(a || 0) || 0) > (Date.parse(b || 0) || 0);
@@ -347,6 +413,7 @@ function sent(table, key, row) {
 
 let flushing = false;
 export async function flushOutbox() {
+  if (state.login.needed) return;                // (not signed in: they wait)
   if (!client || flushing || !state.outbox.length) return;
   flushing = true;
   try {
@@ -425,7 +492,8 @@ function mergeRows(table, local, remote, keyOf) {
 // first only each row's key and edit time, then just the rows that are new or
 // changed — a phone opening the app again downloads next to nothing.
 async function pull(which = 'all', { light = false } = {}) {
-  if (!client) return;
+  // (not signed in: the cloud would answer with nothing, which is not "nothing there")
+  if (!client || state.login.needed) return;
   try {
     if (!adopted) await adoptProject();
     // this month and last; older months come on demand (loadHistory)
@@ -647,7 +715,7 @@ export async function initStore() {
   if (!cloudEnabled) { setCloud('off'); return; }
   try {                                          // (the owner's tabs open offline too)
     const was = localStorage.getItem(OWNER_KEY);
-    if (was && localStorage.getItem(AUTH_KEY)) state.owner = { email: was, ok: true };
+    if (was && (localStorage.getItem(AUTH_KEY) || localStorage.getItem(OWNER_AUTH_KEY))) state.owner = { email: was, ok: true };
   } catch { /* ignore */ }
   setCloud('connecting');
   await connect();
@@ -674,7 +742,11 @@ function connect() {
     try {
       const { createClient } = await import(SUPABASE_JS);
       client = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, storageKey: AUTH_KEY } });
-      client.auth.onAuthStateChange((event) => { if (event === 'SIGNED_OUT' && state.owner.ok) setOwner(null); });
+      client.auth.onAuthStateChange((event) => {
+        if (event !== 'SIGNED_OUT') return;
+        if (state.owner.ok && !hasOwnerLogin()) setOwner(null);
+        relogin();                               // (e.g. its session ended elsewhere)
+      });
     } catch (e) {
       setCloud('offline', e?.message || String(e));
       return;
@@ -682,17 +754,24 @@ function connect() {
       connecting = null;
     }
     try {
-      // (old months are no longer deleted unseen: see tidyMonths)
-      await pull('all', { light: true });
-      subscribe();
-      await flushOutbox();
-      tidyMonths().catch(() => {});
-      checkOwner().catch(() => {});
+      const m = await checkMember();
+      if (!m.ok) { needLogin(m.error); return; }
+      await startSync();
     } catch (e) {
       setCloud('offline', e?.message || String(e));
     }
   })();
   return connecting;
+}
+
+let syncing = false;
+async function startSync() {
+  // (old months are no longer deleted unseen: see tidyMonths)
+  await pull('all', { light: true });
+  if (!syncing) { syncing = true; subscribe(); }
+  await flushOutbox();
+  tidyMonths().catch(() => {});
+  checkOwner().catch(() => {});
 }
 
 export function refreshNow() {

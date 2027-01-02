@@ -40,11 +40,9 @@ class SupabaseClient:
         body: object | None = None,
         prefer: str | None = None,
     ) -> Any:
-        headers = {
-            "apikey": self.key,
-            "Authorization": f"Bearer {self.key}",
-            "Content-Type": "application/json",
-        }
+        headers = {"apikey": self.key, "Content-Type": "application/json"}
+        if not self.key.startswith("sb_"):   # (an sb_ key is not a JWT: apikey only; a legacy JWT key goes in Authorization too)
+            headers["Authorization"] = f"Bearer {self.key}"
         if prefer:
             headers["Prefer"] = prefer
         data = json.dumps(body).encode() if body is not None else None
