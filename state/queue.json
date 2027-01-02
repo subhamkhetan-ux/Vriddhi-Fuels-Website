@@ -13729,6 +13729,27 @@
       },
       "queued_at": "2027-01-02T05:15:25.911993+00:00",
       "status": "matched"
+    },
+    {
+      "entry_id": "065ea984380d0c6b",
+      "gmail_msg_id": "1886255996777387793",
+      "account": "bank1",
+      "bank": "ICICI",
+      "mode": "ICICI BANK LTD",
+      "date_str": "02/01/27",
+      "date_serial": 46389,
+      "amount": 695803.0,
+      "raw_payer": "HARNOOR LOGISTICS PRIV",
+      "customer": "Harnoor Logistics Private Limited",
+      "candidates": [
+        "Harnoor Logistics Private Limited"
+      ],
+      "match_tier": "substring",
+      "flags": {
+        "outlier": false
+      },
+      "queued_at": "2027-01-02T07:15:27.817561+00:00",
+      "status": "matched"
     }
   ]
 }
