@@ -241,7 +241,13 @@ export async function ownerSignOut() {
     return;
   }
   try { await client?.auth.signOut(); } catch { /* signed out here either way */ }
-  needLogin();
+  await relogin();
+}
+// Signed out: a login again, if the cloud asks for one (before the schema
+// asks for logins, the phone carries on without).
+async function relogin() {
+  const m = await checkMember().catch(() => ({ ok: true }));
+  if (!m.ok) needLogin(m.error);
 }
 let adopted = false;               // this phone's copy has been moved into this project (adoptProject)
 const later = (a, b) => (Date.parse(a || 0) || 0) > (Date.parse(b || 0) || 0);
@@ -739,7 +745,7 @@ function connect() {
       client.auth.onAuthStateChange((event) => {
         if (event !== 'SIGNED_OUT') return;
         if (state.owner.ok && !hasOwnerLogin()) setOwner(null);
-        needLogin();                             // (e.g. taken off the list, or signed out elsewhere)
+        relogin();                               // (e.g. its session ended elsewhere)
       });
     } catch (e) {
       setCloud('offline', e?.message || String(e));

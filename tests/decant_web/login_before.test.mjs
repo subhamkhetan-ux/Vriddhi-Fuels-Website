@@ -25,3 +25,13 @@ test('the schema from before logins: no sign-in asked, the phone syncs', async (
   assert.equal(S.state.cloud, 'live');
   assert.equal(S.state.invoices.length, 1);
 });
+
+test('the owner signing out there: still no sign-in asked, the phone keeps syncing', async () => {
+  await S.ownerSignIn('owner@example.com', 'pw');
+  assert.equal(S.state.owner.ok, true);
+  await S.ownerSignOut();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(S.state.owner.ok, false);
+  assert.equal(S.state.login.needed, false);
+  assert.equal(S.state.cloud, 'live');
+});
