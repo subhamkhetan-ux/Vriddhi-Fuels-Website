@@ -59,7 +59,7 @@ let logBound = null;
 function logList() {
   const all = entriesFrom(state.sessions, state.settings);
   const [from, to] = periodRange(F.log.period, today());
-  return { all, from, to, list: filterEntries(all, { from, to, tt: F.log.tt, product: F.log.product }) };
+  return { all, from, to, list: filterEntries(all, { from, to, tt: F.log.tt, product: F.log.product, by: 'decantDay' }) };
 }
 
 export function renderLog(el) {

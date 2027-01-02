@@ -4,6 +4,12 @@
 // litres decanted (the chambers' quantity), what the tank actually gained and
 // the variation between the two. Entries roll up by day, by truck, by product,
 // by month, and make the variation trend.
+//
+// An entry's day (and month) is the day it was decanted, except a truck
+// bought in an earlier month — on the month's last day, decanted the next
+// morning: it counts on its invoice's day, in the month it was bought (as its
+// purchase does). decantDay is always the day it was decanted (the Log's
+// periods go by it).
 
 import { DEFAULT_SETTINGS, PRODUCTS, dmyToIso, istDate, pctOf, productKey, round2, stockProof, tankResult } from './core.js';
 
@@ -13,6 +19,9 @@ export function entriesFrom(sessions, settings = DEFAULT_SETTINGS) {
     if (s.status !== 'done') continue;
     const d = s.data || {};
     const at = d.decantedAt || d.startedAt || s.created_at;
+    const decantDay = istDate(at);
+    const bought = dmyToIso(d.invoice?.invoice_date);
+    const day = bought && bought.slice(0, 7) < decantDay.slice(0, 7) ? bought : decantDay;
     for (const t of d.tanks || []) {
       const r = tankResult({ litres: t.litres, before: t.before, after: t.after, salesL: t.salesL }, settings);
       if (!r) continue;
@@ -20,8 +29,9 @@ export function entriesFrom(sessions, settings = DEFAULT_SETTINGS) {
         id: `${s.id}:${t.tank}`,
         sessionId: s.id,
         at,
-        day: istDate(at),
-        month: istDate(at).slice(0, 7),
+        day,
+        month: day.slice(0, 7),
+        decantDay,
         tt: s.tt_no || d.invoice?.tt_no || '',
         invoiceNo: s.invoice_no || '',
         product: t.product,
@@ -42,8 +52,10 @@ export function entriesFrom(sessions, settings = DEFAULT_SETTINGS) {
   return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
-export function filterEntries(entries, { from = '', to = '', tt = '', product = '', tank = '' } = {}) {
-  return entries.filter((e) => (!from || e.day >= from) && (!to || e.day <= to)
+// by: 'day' (the Reports: a month-end truck in the month it was bought) or
+// 'decantDay' (the Log: when it was decanted)
+export function filterEntries(entries, { from = '', to = '', tt = '', product = '', tank = '', by = 'day' } = {}) {
+  return entries.filter((e) => (!from || e[by] >= from) && (!to || e[by] <= to)
     && (!tt || e.tt === tt) && (!product || e.product === product) && (!tank || e.tank === tank));
 }
 
@@ -147,7 +159,7 @@ export function exportRows(entries) {
   const rows = entries.map((e) => {
     const t = new Date(Date.parse(e.at) + 330 * 60000).toISOString();
     return [
-      `${e.day.slice(8, 10)}/${e.day.slice(5, 7)}/${e.day.slice(0, 4)}`, t.slice(11, 16), e.tt, e.invoiceNo, e.product,
+      `${t.slice(8, 10)}/${t.slice(5, 7)}/${t.slice(0, 4)}`, t.slice(11, 16), e.tt, e.invoiceNo, e.product,
       e.tankNo ? `Tank ${e.tankNo}` : e.tank, e.chambers.map((c) => `C${c}`).join(' + '), e.litres,
       e.before, e.after, e.gain, e.variation, e.pct, { ok: 'OK', watch: 'Watch', high: 'High' }[e.band], e.value ?? '',
       e.beforeFrom?.label ?? '', e.afterFrom?.label ?? '', proof(e),
@@ -306,7 +318,7 @@ export function purchaseSummary(invoices, sessions, { from = '', to = '', tt = '
   return { byProduct, total, transit };
 }
 
-// Litres decanted per product in [from, to] (by decanting date).
+// Litres decanted per product in [from, to] (entries by their day: see entriesFrom).
 export function decantedByProduct(entries) {
   const out = Object.fromEntries(Object.keys(PRODUCTS).map((k) => [k, { litres: 0, variation: 0, count: 0 }]));
   for (const e of entries) {

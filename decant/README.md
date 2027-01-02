@@ -500,7 +500,10 @@ each tank so the loads I've placed an indent for fit?*
   (from 1 April), **all** (this FY and the last) or any dates, and any truck /
   product:
   - a **card per product**: KL **decanted** (by the day it went into the
-    tank), net variation, and KL **purchased** (by invoice date) split into
+    tank — except a truck bought in an earlier month, e.g. invoiced on the
+    31st and decanted on the 1st: it counts on its invoice date, in the month
+    it was bought, with its purchase; the Log still lists it on the day it
+    was decanted), net variation, and KL **purchased** (by invoice date) split into
     *decanted in the app*, *decanted outside the app* and **in transit** —
     with each truck in transit: TT no., KL, chambers left, invoice no., date
     and time, and whether it is part-decanted, being decanted now or days old

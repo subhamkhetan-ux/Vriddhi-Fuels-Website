@@ -242,3 +242,23 @@ test('a CSV cell a spreadsheet would run as a formula comes out as text; numbers
   const out = toCsv([['=HYPERLINK("x")', '+1', '@SUM(A1)', '-5', -5, '12.5', 'OD23U8210']]);
   assert.equal(out, `"'=HYPERLINK(""x"")",'+1,'@SUM(A1),-5,-5,12.5,OD23U8210`);
 });
+
+test('a truck bought on the month\'s last day and decanted the next morning counts in the month it was bought', () => {
+  const s = (id, invoiceDate, at) => ({ ...session(id, 'OD23U8210', at, [tankRow('T3', 3, 'HSD', 9000, 1000, 10000)]),
+    data: { decantedAt: at, invoice: { invoice_date: invoiceDate }, tanks: [tankRow('T3', 3, 'HSD', 9000, 1000, 10000)] } });
+  const es = entriesFrom([
+    s('m', '31/10/2026', '2026-11-01T03:00:00Z'),   // bought 31 Oct, decanted 1 Nov 08:30 IST
+    s('n', '01/11/2026', '2026-11-01T06:00:00Z'),   // bought and decanted 1 Nov
+    s('o', '30/11/2026', '2026-11-30T20:00:00Z'),   // bought 30 Nov, decanted 1 Dec 01:30 IST
+  ]);
+  const by = Object.fromEntries(es.map((e) => [e.sessionId, e]));
+  assert.deepEqual([by.m.day, by.m.month, by.m.decantDay], ['2026-10-31', '2026-10', '2026-11-01']);
+  assert.deepEqual([by.n.day, by.n.month, by.n.decantDay], ['2026-11-01', '2026-11', '2026-11-01']);
+  assert.deepEqual([by.o.day, by.o.month, by.o.decantDay], ['2026-11-30', '2026-11', '2026-12-01']);
+  // the Reports' October takes it, November's doesn't; the Log's "1 Nov" still shows it
+  assert.deepEqual(filterEntries(es, { from: '2026-10-01', to: '2026-10-31' }).map((e) => e.sessionId), ['m']);
+  assert.deepEqual(filterEntries(es, { from: '2026-11-01', to: '2026-11-30' }).map((e) => e.sessionId).sort(), ['n', 'o']);
+  assert.deepEqual(filterEntries(es, { from: '2026-11-01', to: '2026-11-01', by: 'decantDay' }).map((e) => e.sessionId).sort(), ['m', 'n']);
+  assert.deepEqual(byMonth(es).map((m) => [m.key, m.count]), [['2026-11', 2], ['2026-10', 1]]);
+  assert.equal(exportRows(filterEntries(es, { from: '2026-10-01', to: '2026-10-31' }))[1][0], '01/11/2026');   // when it was decanted
+});
