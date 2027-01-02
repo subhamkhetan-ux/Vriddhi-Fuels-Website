@@ -3755,10 +3755,13 @@ async function preparePeriod(kind, { from, to, filter = '' }, outId) {
 const APP_STATE = { ready: 'Ready', queued: 'Queued for Excel', excel: 'In Excel' };
 const PAYMENTS_CONFIG = '../payments/config.js';
 
-// A read-only client for the payments app's project, using the same public
-// key the payments app itself uses (payments/config.js). Demo: made-up rows.
-async function paymentsQueue() {
-  if (state.demo) return state.demoPayQueue || [];
+// A read-only client for the payments app's project (payments/config.js).
+// That project is for its members' logins only: this device signs in to it
+// once, here, and stays signed in (its own login, apart from the ledger's).
+// Until its schema asks for logins it reads with the public key, as before.
+// Demo: made-up rows.
+class PayLoginNeeded extends Error {}
+async function payClient() {
   if (!state.payClient) {
     if (!window.VRIDDHI_PAYMENTS_CONFIG) {
       await new Promise((resolve, reject) => {
@@ -3773,10 +3776,22 @@ async function paymentsQueue() {
     if (!cfg.SUPABASE_URL || !cfg.SUPABASE_ANON_KEY) throw new Error('The payments app isn\'t set up (payments/config.js).');
     const { createClient } = await import(SUPABASE_JS);
     state.payClient = createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
-      auth: { persistSession: false, autoRefreshToken: false, storageKey: 'vriddhi-payments-readonly' },
+      auth: { persistSession: true, autoRefreshToken: true, storageKey: 'vriddhi-ledger-payments-auth' },
     });
   }
-  const { data, error } = await state.payClient.from('pay_credit_queue').select('*')
+  return state.payClient;
+}
+async function paymentsQueue() {
+  if (state.demo) return state.demoPayQueue || [];
+  const c = await payClient();
+  const who = await c.rpc('pay_whoami');
+  if (!who.error && who.data?.member === false) {
+    const { data: s } = await c.auth.getSession();
+    throw new PayLoginNeeded(s?.session
+      ? `${who.data.email} isn't on the payments app's members list. In its Supabase SQL Editor: select pay_add_member('${who.data.email}');`
+      : '');
+  }
+  const { data, error } = await c.from('pay_credit_queue').select('*')
     .order('date_serial', { ascending: false }).limit(2000);
   if (error) throw new Error(`Couldn't read the payments app: ${error.message}`);
   return data || [];
@@ -3789,8 +3804,44 @@ const LEDGER_STATE = {
   discarded: '<span class="faint">Discarded</span>',
 };
 
+// The payments app's login, once on this device.
+function payLoginCard(message) {
+  setMain(`
+    ${payTabsHtml('')}
+    <section class="card">
+      <h2>Sign in to the payments app</h2>
+      <p class="muted">Its list is for its members' logins only. Once on this device: it stays signed in.</p>
+      <form id="pay-login" class="stack" autocomplete="on">
+        <label>Username or email <input name="email" type="text" required autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+        <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+        <button class="btn" type="submit">Sign in</button>
+        <p class="form-msg bad-text" role="alert">${esc(message)}</p>
+      </form>
+    </section>`);
+  const form = document.getElementById('pay-login');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('button');
+    btn.disabled = true;
+    btn.textContent = 'Signing in…';
+    const u = form.email.value.trim().toLowerCase();
+    const { error } = await (await payClient()).auth.signInWithPassword({
+      email: u.includes('@') ? u : `${u}@vriddhi.local`, password: form.password.value,
+    });
+    if (error) return payLoginCard(error.message === 'Invalid login credentials' ? 'Wrong username or password.' : error.message);
+    return guard(viewPayments);
+  });
+}
+
 async function viewPayments() {
-  const [queue, appPays] = await Promise.all([paymentsQueue(), state.store.appPaymentsList()]);
+  let queue;
+  try {
+    queue = await paymentsQueue();
+  } catch (e) {
+    if (e instanceof PayLoginNeeded) return payLoginCard(e.message);
+    throw e;
+  }
+  const appPays = await state.store.appPaymentsList();
   const { payments, review } = fromQueue(queue);
   const checks = payments.length
     ? await state.store.appPaymentsCheck(payments.map(({ ref, pay_date, customer, amount }) => ({ ref, pay_date, customer, amount })))

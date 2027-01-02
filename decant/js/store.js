@@ -186,12 +186,13 @@ async function checkOwner() {
   if (state.owner.ok) setOwner(null);
 }
 // Is the phone's login on the members list? False only when the cloud says
-// no; with no answer (no signal, an older schema) the phone carries on.
+// no; with no answer (no signal, a schema from before logins) the phone
+// carries on as before — without a login too, until the cloud asks for one.
 async function checkMember() {
-  if (!(await signedIn(client))) return { ok: false, error: '' };
+  const me = await signedIn(client);
   const who = await client.rpc('dec_whoami');
   if (!who.error && who.data?.member === false) {
-    return { ok: false, error: `${who.data.email} isn't on the app's members list. In the Supabase SQL Editor: select dec_add_member('${who.data.email}');` };
+    return { ok: false, error: me ? `${who.data.email} isn't on the app's members list. In the Supabase SQL Editor: select dec_add_member('${who.data.email}');` : '' };
   }
   if (who.data?.email) state.login.email = who.data.email;
   return { ok: true, error: '' };

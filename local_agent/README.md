@@ -163,7 +163,7 @@ python3 -m local_agent.mac_agent --once
 |---|---|---|---|
 | `MASTER_LEDGER_PATH` | ✅ | — | Full path to `Master Ledger.xlsm` (spaces OK) |
 | `SUPABASE_URL` | ✅ | — | Same project as the `/payments` app |
-| `SUPABASE_KEY` | ✅ | — | anon or service_role key |
+| `SUPABASE_KEY` | ✅ | — | the Payments project's **secret key** (`sb_secret_…`; the public key reads nothing). Set it with `bash local_agent/agentctl.sh set-key` |
 | `MASTER_PAID_SHEET` | | `Master Paid` | Sheet name to append into |
 | `AGENT_POLL_SECONDS` | | `20` | How often to check for pushed entries |
 | `AGENT_HEARTBEAT_SECONDS` | | `120` | How often to report "online" |

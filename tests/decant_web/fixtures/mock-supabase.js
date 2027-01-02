@@ -5,7 +5,7 @@ export const ctl = { latency: 50, log: [], fail: null };   // fail(table, op, ro
 // one signed in to start with. dec_whoami: "member" for a login on the members
 // list or the owners', "owner" for the owner's.
 export const auth = {
-  sessions: new Map(), owners: new Set(['owner@example.com']), members: new Set(['pump@vriddhi.local']), password: 'pw',
+  sessions: new Map(), before: false, owners: new Set(['owner@example.com']), members: new Set(['pump@vriddhi.local']), password: 'pw',
   get session() { return this.sessions.get('vriddhi-decant-auth') || null; },
 };
 const KEY = { dec_sessions: 'id', dec_invoices: 'invoice_no', dec_tank_state: 'tank_id', dec_config: 'id' };
@@ -46,8 +46,9 @@ export function createClient(url, key, opts = {}) {
     channel: () => ({ on() { return this; }, subscribe() { return this; } }),
     rpc: async (fn) => {
       const email = mine()?.user.email || '';
-      return fn === 'dec_whoami'
-        ? { data: { email, member: Boolean(email && (auth.members.has(email) || auth.owners.has(email))), owner: Boolean(email && auth.owners.has(email)) }, error: null }
+      const member = Boolean(email && (auth.members.has(email) || auth.owners.has(email)));
+      return fn === 'dec_whoami'   // (auth.before: the schema from before logins, no "member" yet)
+        ? { data: { email, ...(auth.before ? {} : { member }), owner: Boolean(email && auth.owners.has(email)) }, error: null }
         : { data: null, error: { code: 'PGRST202', message: `no ${fn}` } };
     },
     auth: {

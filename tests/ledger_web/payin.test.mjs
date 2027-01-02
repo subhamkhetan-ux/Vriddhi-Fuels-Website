@@ -27,11 +27,14 @@ test('the payments app list: matched entries with where they are there', () => {
 });
 
 test('the payments app itself is not touched by the ledger', () => {
-  // the ledger only ever reads pay_credit_queue — no insert/update/upsert/delete/rpc on it
+  // the ledger only ever reads pay_credit_queue — no insert/update/upsert/delete
+  // on it, and no function but pay_whoami (is this device's login a member?)
   const src = fs.readFileSync(new URL('../../ledger/js/app.js', import.meta.url), 'utf8');
-  const uses = [...src.matchAll(/payClient[^;]*/g)].map((m) => m[0]).join('\n');
+  const body = (name) => src.slice(src.indexOf(`async function ${name}(`)).split('\n}\n')[0];
+  const uses = [body('payClient'), body('paymentsQueue'), ...[...src.matchAll(/payClient\(\)[^;]*/g)].map((m) => m[0])].join('\n');
   assert.ok(uses.includes(".from('pay_credit_queue').select('*')"));
-  assert.ok(!/\.(insert|update|upsert|delete|rpc)\(/.test(uses), uses);
+  assert.ok(!/\.(insert|update|upsert|delete)\(/.test(uses), uses);
+  assert.deepEqual([...uses.matchAll(/\.rpc\('([^']+)'/g)].map((m) => m[1]), ['pay_whoami']);
 });
 
 test('ledger side: check, log once, and Excel takes over at the next upload', async () => {

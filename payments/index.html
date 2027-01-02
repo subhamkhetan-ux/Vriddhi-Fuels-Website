@@ -437,6 +437,19 @@ a{color:var(--accent)}
 .presets-modal .foot{display:flex;justify-content:flex-end;gap:8px;padding:14px 16px;border-top:1px solid var(--glass-line);background:var(--glass);border-radius:0 0 16px 16px;backdrop-filter:var(--glass-blur);-webkit-backdrop-filter:var(--glass-blur)}
 .presets-modal .hint{font-size:12px;color:var(--faint);margin:8px 0 0;line-height:1.4}
 .presets-modal .hint kbd{font-family:var(--mono);background:var(--glass-2);border:1px solid var(--glass-line);border-radius:4px;padding:1px 5px;font-size:11px;color:var(--muted)}
+/* this device's sign-in: over the app until a member's login is in */
+.signin{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:20px;
+  background:rgba(15,23,42,.35);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.signin[hidden]{display:none}
+body.locked{overflow:hidden}
+.signin-card{width:min(400px,100%);display:grid;gap:10px}
+.signin-card form{display:grid;gap:10px}
+.signin-card label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
+.signin-card input{font-size:16px;padding:10px 12px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.signin-card input:focus{outline:none;border-color:var(--accent)}
+.si-hint{font-size:12.5px;color:var(--faint)}
+.si-err{min-height:1.2em;font-size:12.5px;color:var(--bad)}
+#statusPill{cursor:pointer}
 </style>
 </head>
 <body>
@@ -453,6 +466,7 @@ a{color:var(--accent)}
   <button class="tab" id="tabCust" onclick="showView('customers')">Customers</button>
 </nav>
 
+<div id="signin" class="signin" hidden></div>
 <div class="wrap">
   <div id="setup" style="display:none"></div>
   <input type="file" id="invPdfFile" accept="application/pdf,.pdf" hidden onchange="onInvoicePdf(this)">
@@ -753,19 +767,66 @@ document.addEventListener("keydown", e=>{
 window.addEventListener("scroll", ()=>{ if(AC_INPUT) acPlace(); }, true);
 window.addEventListener("resize", ()=>{ if(AC_INPUT) acPlace(); });
 
-/* ---------- Supabase cloud ---------- */
+/* ---------- Supabase cloud ----------
+   Members only (supabase/payments-schema.sql): this device signs in once and
+   stays signed in (Supabase renews the session by itself). The same sign-in
+   signs the invoice upload into the Decant project (DecCloud) too. Cloud.client
+   is set only once the login is confirmed on the members list, so everything
+   below waits for it. */
+const PAY_AUTH_KEY="vriddhi-payments-auth", DEC_AUTH_KEY="vriddhi-payments-decant-auth";
+const loginEmail = u => { u=String(u||"").trim().toLowerCase(); return u.includes("@") ? u : u+"@vriddhi.local"; };
+const supabaseJs = () => import("https://esm.sh/@supabase/supabase-js@2").then(m=>m.createClient);
 const Cloud = {
   enabled: !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY &&
               !/PASTE_/.test(CFG.SUPABASE_URL) && !/PASTE_/.test(CFG.SUPABASE_ANON_KEY)),
-  client:null, state:"off",
+  client:null, auth:null, email:"", state:"off",
   setState(s){ this.state=s; const p=document.getElementById("statusPill"), t=document.getElementById("statusText");
-    p.className="pill "+s; t.textContent={off:"local",connecting:"connecting…",live:"synced",offline:"offline"}[s]||s; },
+    p.className="pill "+(s==="signin"?"offline":s); t.textContent={off:"local",connecting:"connecting…",live:"synced",offline:"offline",signin:"sign in"}[s]||s; },
   async init(){
     if(!this.enabled){ showSetup(); return; }
     this.setState("connecting");
     try{
-      const createClient = await import("https://esm.sh/@supabase/supabase-js@2").then(m=>m.createClient);
-      this.client = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {auth:{persistSession:false}});
+      const createClient = await supabaseJs();
+      this.auth = createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, {auth:{persistSession:true, autoRefreshToken:true, storageKey:PAY_AUTH_KEY}});
+      this.auth.auth.onAuthStateChange(ev=>{ if(ev==="SIGNED_OUT" && this.client){ this.client=null; showSignIn(); } });
+      const who = await this.member();
+      if(!who.ok){ showSignIn(who.error); return; }
+      await this.start();
+    }catch(e){ this.setState("offline"); showError("Could not connect to Supabase: "+(e&&e.message||e)); }
+  },
+  // Is this device's login on the members list? No only when the cloud says so;
+  // with no answer (no signal, a schema from before logins) it carries on as
+  // before — without a login too, until the cloud asks for one.
+  async member(){
+    const { data } = await this.auth.auth.getSession();
+    const me = data && data.session;
+    this.email = me && me.user && me.user.email || "";
+    const who = await this.auth.rpc("pay_whoami");
+    if(!who.error && who.data && who.data.member===false){
+      return {ok:false, error: me ? `${who.data.email} isn't on the Payments app's members list. In the Supabase SQL Editor: select pay_add_member('${who.data.email}');` : ""};
+    }
+    return {ok:true, error:""};
+  },
+  async signIn(user, password){
+    const email = loginEmail(user);
+    const { error } = await this.auth.auth.signInWithPassword({email, password});
+    if(error) throw new Error(/invalid/i.test(error.message||"") ? "Wrong username or password." : error.message);
+    const who = await this.member();
+    if(!who.ok){ await this.auth.auth.signOut().catch(()=>{}); throw new Error(who.error || "Signed in, but the cloud could not confirm it — try again."); }
+    // the invoice upload's Decant project: the same login, signed in once too
+    const dec = await DecCloud.signIn(email, password).then(()=>"", e=>e.message);
+    await this.start();
+    return dec;
+  },
+  async signOut(){
+    this.client = null;
+    await Promise.all([this.auth.auth.signOut().catch(()=>{}), DecCloud.signOut()]);
+    showSignIn();
+  },
+  async start(){
+    hideSignIn();
+    this.client = this.auth;
+    {
       const ok = await this.pull();          // sets live/offline itself
       this.subscribe();
       this.pullConsign();
@@ -777,7 +838,7 @@ const Cloud = {
       this.pullCredit();
       this.subscribeCredit();
       if(ok) clearError();
-    }catch(e){ this.setState("offline"); showError("Could not connect to Supabase: "+(e&&e.message||e)); }
+    }
   },
   subscribe(){
     if(!this.client||!this.client.channel) return;
@@ -1110,9 +1171,30 @@ const DecCloud = {
     const M = await invUpMod();
     const prj = M.decantProject(window.VRIDDHI_DECANT_CONFIG, CFG);
     if(!prj.url) throw new Error(prj.why);
-    const createClient = await import("https://esm.sh/@supabase/supabase-js@2").then(m=>m.createClient);
-    this.client = createClient(prj.url, prj.key, {auth:{persistSession:false}});
+    const createClient = await supabaseJs();
+    this.client = createClient(prj.url, prj.key, {auth:{persistSession:true, autoRefreshToken:true, storageKey:DEC_AUTH_KEY}});
     return this.client;
+  },
+  // The Decant project is members only too: the Payments sign-in signs in here
+  // with the same login (it must exist in both projects), and it stays signed in.
+  async signIn(email, password){
+    const c = await this.get();
+    const { error } = await c.auth.signInWithPassword({email, password});
+    if(error) throw new Error(/invalid/i.test(error.message||"")
+      ? `${email} has no login in the Decant project (or another password): create it there with the same password, then sign out and in again here.`
+      : error.message);
+    const who = await c.rpc("dec_whoami");
+    if(!who.error && who.data && who.data.member===false){
+      throw new Error(`${email} isn't on the Decant app's members list. In the Decant project's SQL Editor: select dec_add_member('${email}');`);
+    }
+  },
+  async signOut(){ if(this.client) await this.client.auth.signOut().catch(()=>{}); },
+  // what to say when the Decant project refused the upload
+  async why(error){
+    const c = await this.get();
+    const { data } = await c.auth.getSession();
+    return data && data.session ? error
+      : new Error("The Decant app's cloud needs a login: tap the status pill to sign out, then sign in again (the same login must exist in the Decant project).");
   },
   // {existing, twin} for this invoice: already there under its number, or a
   // hand-typed ("M-…") invoice of the same TT and date.
@@ -1121,7 +1203,7 @@ const DecCloud = {
     const { data, error } = await c.from("dec_invoices")
       .select("invoice_no,tt_no,invoice_date,source,dismissed,dismiss_reason")
       .eq("tt_no", inv.tt_no).limit(200);
-    if(error) throw error;
+    if(error) throw await this.why(error);
     const rows = data||[];
     return { existing: rows.find(r=>r.invoice_no===inv.invoice_no) || null, twin: M.typedTwin(rows, inv) };
   },
@@ -1129,7 +1211,7 @@ const DecCloud = {
     const c = await this.get();
     // insert-if-absent, as agent/decant.py: a row the decant app has stays its own
     const { error } = await c.from("dec_invoices").upsert([row], {onConflict:"invoice_no", ignoreDuplicates:true});
-    if(error) throw error;
+    if(error) throw await this.why(error);
   },
 };
 
@@ -3193,8 +3275,8 @@ async function doExport(){
   ids.forEach(id=>PENDING_EXPORT.delete(id));  // confirmed persisted; release guard
 }
 
-function toast(msg){ const t=document.getElementById("toast"); t.textContent=msg; t.classList.add("show");
-  clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("show"),2600); }
+function toast(msg, ms){ const t=document.getElementById("toast"); t.textContent=msg; t.classList.add("show");
+  clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove("show"),ms||2600); }
 
 function showSetup(){
   const el=document.getElementById("setup"); el.style.display="block";
@@ -3206,6 +3288,46 @@ function showError(msg, kind){
   el.className="setup"; el.innerHTML = (kind==="warn"?"⚠️ ":"❌ ")+esc(msg);
 }
 function clearError(){ const el=document.getElementById("setup"); el.style.display="none"; el.innerHTML=""; }
+
+/* ---------- this device's login (Cloud.signIn): once, then it stays ---------- */
+function showSignIn(msg){
+  Cloud.setState("signin");
+  const el=document.getElementById("signin");
+  document.body.classList.add("locked");
+  el.hidden=false;
+  if(!el.querySelector("form")){
+    el.innerHTML = `<div class="card signin-card" role="dialog" aria-modal="true" aria-labelledby="siTitle">
+      <div id="siTitle" style="font-weight:700;font-size:17px">🔒 Sign in</div>
+      <div class="si-hint">Once on this device: it stays signed in. The same login also lets invoice uploads reach the Decant app.</div>
+      <form id="siForm">
+        <label>Username or email<input type="text" name="u" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+        <label>Password<input type="password" name="p" autocomplete="current-password" required></label>
+        <div class="si-err" id="siErr" role="alert"></div>
+        <button class="cta" type="submit">Sign in</button>
+      </form></div>`;
+    el.querySelector("form").addEventListener("submit", async e=>{
+      e.preventDefault();
+      const f=e.target, b=f.querySelector("button"), err=document.getElementById("siErr");
+      b.disabled=true; err.textContent="Signing in…";
+      try{
+        const dec = await Cloud.signIn(f.u.value, f.p.value);
+        f.p.value="";
+        toast(dec ? "Signed in. Invoice uploads to the Decant app: "+dec : "Signed in: this device stays signed in.", dec ? 9000 : undefined);
+      }catch(x){ err.textContent=x.message; }
+      b.disabled=false;
+    });
+  }
+  document.getElementById("siErr").textContent = msg||"";
+  setTimeout(()=>{ const u=el.querySelector("input[name=u]"); if(u && !u.value) u.focus(); }, 50);
+}
+function hideSignIn(){
+  document.body.classList.remove("locked");
+  const el=document.getElementById("signin"); el.hidden=true;
+}
+document.getElementById("statusPill").addEventListener("click", ()=>{
+  if(!Cloud.client) return;
+  if(confirm(`Signed in as ${Cloud.email||"this device's login"}. Sign out of the Payments app on this device?`)) Cloud.signOut();
+});
 
 /* ---------- dependency-free .xlsx writer (verbatim from the pay app) ---------- */
 function buildXlsx(header, rows){

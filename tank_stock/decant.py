@@ -111,7 +111,8 @@ def why_unreachable(exc: BaseException, url: str = "") -> str:
 
 def _http(method: str, path: str, data, headers: dict, timeout: int = 30):
     url, key = cloud()
-    headers = {"apikey": key, "Authorization": f"Bearer {key}", **headers}
+    # (an sb_ key is not a JWT: apikey only; a legacy JWT key goes in Authorization too)
+    headers = {"apikey": key, **({} if key.startswith("sb_") else {"Authorization": f"Bearer {key}"}), **headers}
     req = urllib.request.Request(f"{url}/{path}", data=data, method=method, headers=headers)
     # a read is tried again after a short blip; a write never (a conditional one
     # that went through but whose answer was lost would look refused the second time)
